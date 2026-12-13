@@ -1,13 +1,15 @@
-"""Bestehende Audio-/Embedding-Dateien nachträglich versiegeln (Stufe 2).
+"""Bestehende Audio-/Embedding-Dateien versiegeln bzw. auf Envelope (v2) umstellen.
 
-Idempotent: bereits verschlüsselte Dateien werden übersprungen. Der Dienst
-sollte dabei **gestoppt** sein (kein zweiter Schreiber auf den Dateien)::
+Idempotent; der Dienst sollte dabei **gestoppt** sein::
 
     docker compose stop api
-    python scripts/encrypt_files.py            # alle Dateien unter data/
+    python scripts/encrypt_files.py                 # Klartext -> v2
+    python scripts/encrypt_files.py --upgrade-legacy # zusätzlich v1 -> v2
     docker compose start api
 
-``--dry-run`` zeigt nur, was verschlüsselt würde.
+``--upgrade-legacy`` entschlüsselt alte Dateien (globaler Schlüssel, v1)
+einmalig und schreibt sie mit einem objekteigenen DEK neu; die Chunks selbst
+bleiben bei späteren Rotationen unangetastet.
 """
 
 from __future__ import annotations
@@ -22,27 +24,7 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app.crypto.keys import Keyring  # noqa: E402
-from app.vault import FileVault  # noqa: E402
-
-SUFFIXES = {
-    ".wav",
-    ".pcm",
-    ".mp3",
-    ".m4a",
-    ".flac",
-    ".ogg",
-    ".oga",
-    ".opus",
-    ".webm",
-    ".aac",
-    ".wma",
-    ".mp4",
-    ".aiff",
-    ".npy",
-}
-BASE_DIRS = ("raw", "work", "profiles")
-TEMP_SUFFIXES = (".sealing", ".opening")
+from app.key_maintenance import KeyMaintenance  # noqa: E402
 
 
 def default_data_dir() -> Path:
@@ -51,43 +33,37 @@ def default_data_dir() -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Smemo-Dateien verschlüsseln (Stufe 2).")
-    parser.add_argument("--data-dir", type=Path, default=None, help="Datenordner (Default: ./data)")
-    parser.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts ändern")
+    parser = argparse.ArgumentParser(description="Smemo-Dateien versiegeln (Envelope v2).")
+    parser.add_argument("--data-dir", type=Path, default=None)
+    parser.add_argument("--dry-run", action="store_true", help="nur anzeigen")
+    parser.add_argument(
+        "--upgrade-legacy",
+        action="store_true",
+        help="bestehende v1-Dateien einmalig auf Envelope (v2) umstellen",
+    )
     args = parser.parse_args(argv)
 
     data_dir = (args.data_dir or default_data_dir()).resolve()
     if not data_dir.is_dir():
         raise SystemExit(f"Datenordner nicht gefunden: {data_dir}")
-    keyring = Keyring(data_dir / "keys" / "master.key")
-    vault = FileVault(
-        key=keyring.file_key,
-        root=data_dir,
-        tmp_dir=data_dir / "tmp",
-        key_id=keyring.key_id,
-    )
-
-    sealed = skipped = 0
-    for base in BASE_DIRS:
-        folder = data_dir / base
-        if not folder.is_dir():
-            continue
-        for path in folder.rglob("*"):
-            if not path.is_file() or path.name.endswith(TEMP_SUFFIXES):
-                continue
-            if path.suffix.lower() not in SUFFIXES:
-                continue
-            if vault.is_sealed(path):
-                skipped += 1
-                continue
-            if args.dry_run:
-                print(f"[dry-run] würde versiegeln: {path}")
-            else:
-                vault.seal_in_place(path)
-                print(f"versiegelt: {path}")
-            sealed += 1
+    maintenance = KeyMaintenance.build(data_dir)
+    try:
+        print(
+            f"Master {maintenance.keyring.active_version} "
+            f"({', '.join(maintenance.keyring.versions)}), "
+            f"Admin-KEK {maintenance.admin_keyring.active_version}"
+        )
+        result = maintenance.rewrap_files(
+            upgrade_legacy=args.upgrade_legacy, dry_run=args.dry_run
+        )
+    finally:
+        maintenance.close()
     prefix = "[dry-run] " if args.dry_run else ""
-    print(f"{prefix}{sealed} Datei(en) versiegelt, {skipped} bereits verschlüsselt.")
+    print(
+        f"{prefix}{result['rewrapped']} Datei(en) umverpackt, "
+        f"{result['upgraded']} neu versiegelt/umgestellt, "
+        f"{result['skipped']} unverändert."
+    )
     return 0
 
 

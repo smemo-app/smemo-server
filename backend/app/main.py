@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,8 +30,11 @@ from .api import (
     routes_users,
 )
 from .api.deps import AppContext
+from . import repository as repo
 from .auth import AuthService
 from .config import Settings, __version__ as app_version, get_settings
+from .crypto.audit import AuditLog
+from .crypto.owners import KeyService
 from .crypto import Keyring
 from .db import Database
 from .db_crypto import FieldCodec
@@ -256,10 +260,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     database = Database(settings.db_path)
     database.init_schema()
+    # Envelope-Verschlüsselung: Master-Key (versioniert) + separater Admin-KEK.
     keyring = Keyring(settings.keyring_path)
-    # Stufe 3: inhaltliche DB-Texte versiegeln (Transkripte, Analysen, Titel …).
+    admin_keyring = Keyring(settings.admin_key_path, info_prefix="smemo/admin-kek")
+    audit_log = AuditLog(database, keyring)
+    keys = KeyService(database, keyring, admin_keyring, audit_log)
+    keys.ensure_all()
+    # Stufe 3: inhaltliche DB-Texte versiegeln (pro Wert ein eigener DEK).
     database.codec = FieldCodec(
-        keyring.db_key, key_id=keyring.key_id, enabled=settings.encrypt_fields
+        keyring.db_key,
+        key_id=keyring.key_id,
+        enabled=settings.encrypt_fields,
+        keys=keys,
     )
     storage = Storage(settings)
     storage.attach_vault(
@@ -269,6 +281,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tmp_dir=storage.tmp_dir,
             key_id=keyring.key_id,
             enabled=settings.encrypt_files,
+            keys=keys,
+            owner_for=lambda relative: repo.owner_for_path(database, relative),
         )
     )
     engines = build_engines(settings)
@@ -276,7 +290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if keyring.created:
         _warn_orphaned_files(storage)
     analysis = AnalysisService(settings, database, llm)
-    auth = AuthService(settings, database, keyring)
+    auth = AuthService(settings, database, keyring, keys=keys)
     # Ein Arbeits-Thread für alle CPU-intensiven Schritte: ihm bleiben einige
     # Kerne für den HTTP-Server frei, damit die Web-UI erreichbar bleibt.
     worker = PipelineWorker(
@@ -296,6 +310,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         live=live,
         worker=worker,
         keyring=keyring,
+        keys=keys,
+        audit=audit_log,
         auth=auth,
     )
 
@@ -351,6 +367,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        # 0) Request-ID für Audit-Einträge (Dedupe je Anfrage).
+        request.state.request_id = secrets.token_hex(8)
         # 1) Pre-Secret: im Modus „drop" verrät der Server ohne gültigen Token nichts.
         if (
             settings.token_required
@@ -387,6 +405,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if settings.multi_user:
         auth.bootstrap_admin()
+        # Der Bootstrap legt ggf. den Admin an – KEK dafür nachziehen.
+        keys.ensure_all()
+    logger.info(
+        "Schlüssel: Master %s (aktiv, %d Version(en)), Admin-KEK %s",
+        keyring.active_version,
+        len(keyring.versions),
+        admin_keyring.active_version,
+    )
     _recover_interrupted_sessions(database)
     return app
 

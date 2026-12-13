@@ -97,26 +97,39 @@ Implementiert (`backend/app/crypto/`, `backend/app/vault.py`):
 * **Master-Key** (32 Byte) außerhalb der DB: `<data>/keys/master.key` (0600) oder
   Docker-Secret über `SMEMO_MASTER_KEY_FILE`. Er wird beim ersten Start erzeugt
   und **einmalig als Warnung geloggt** – ohne ihn sind verschlüsselte Dateien verloren.
-* **Schlüsselhierarchie:** `Master-Key → HKDF-SHA256 → KEK → DEK je Benutzer`
-  (AES-256-GCM, AAD = `user:<id>:dek`). Der verpackte DEK liegt in
-  `users.dek_wrapped`; das Klartext-Passwort ist daran **nicht** beteiligt.
-* **Feld-Sealing** (`crypto/sealing.py`): AES-256-GCM mit kontextgebundener AAD
-  (`tabelle:<id>:spalte`); Klartext-Altbestand wird weiterhin gelesen.
-* **Datei-Verschlüsselung (Stufe 2, `crypto/files.py`)**: Audio (`upload.*`,
-  `*.pcm`, `*.wav`, `mix.wav`) und Sprecher-Embeddings (`*.npy`) liegen als
-  **AES-256-GCM-Ciphertext** auf der Platte.
-  * Format: `SMEMOENC1` + JSON-Header + Chunks (1 MiB; Nonce je Chunk,
-    AAD = `file:<relativer Pfad>#<chunk>` → erkennt Vertauschen/Manipulation).
-  * Schlüssel: `Master-Key → HKDF(info="smemo/files/v1")` (`Keyring.file_key`),
-    damit Pipeline, Wiedergabe und Aufräumen ihn ohne Benutzer-Passwort nutzen.
-  * Lesen/Wiedergabe/Verarbeitung entschlüsseln transparent nach `data/tmp/`
-    (Klartext-Kopien werden vom Wartungslauf gemäß `temp_ttl_minutes` entfernt).
-  * Abschaltbar über `encrypt_files=false` (config.json/`SMEMO_ENCRYPT_FILES`).
-    Bestehende Klartext-Dateien bleiben lesbar.
-  * Bestand migrieren: `python scripts/encrypt_files.py`
-    (idempotent, Dienst vorher stoppen).
-* Passwort-Reset verändert nur den Passwort-Hash – der DEK bleibt nutzbar
-  (Admin kann Daten weiterhin lesen; bewusste „Escrow“-Variante).
+* **Envelope-Hierarchie:** `Master-Key (versioniert) → KEK_vN → User-KEK → DEK je
+  Objekt`. Jede Datei und jeder versiegelte Textwert hat einen **eigenen**
+  zufälligen DEK (AES-256-GCM). Der DEK wird mit dem User-KEK des Besitzers
+  verpackt und im Datei-Header bzw. Feld-Envelope gespeichert
+  (`crypto/envelope.py`); das Klartext-Passwort ist daran **nicht** beteiligt.
+* **User-KEKs** (`crypto/owners.py`, Tabellen `keyrings`/`keyring_versions`):
+  zufällig je Owner (Benutzer, Session-/Profil-Besitzer, `system`) und zweifach
+  verpackt – mit dem Master-Key (Normalbetrieb) **und** mit einem separaten
+  **Admin-KEK** (`<data>/keys/admin-kek.key`, `SMEMO_ADMIN_KEY_FILE`).
+* **Rotation/Versionierung:** Master-Datei kann mehrere Versionen halten
+  (`v1`, `v2`, …). Ein Master-Wechsel verpackt **nur** die KEK-Verpackungen neu
+  (`scripts/rotate_keys.py --rotate-master`); Nutzdaten und DEKs bleiben
+  unverändert. Ein User-KEK-Wechsel (`--rotate-owner <id>`) tauscht nur die
+  DEK-Verpackungen (Header/Envelope), nicht den Ciphertext.
+* **Admin-Zugriff (Recovery/Support):** Ein Admin kann fremde User-KEKs über den
+  Admin-KEK öffnen (`POST /api/users/{id}/key-access`) – ohne das Passwort des
+  Nutzers zu kennen. Fremde Sessions/Audio/Exporte verlangen zusätzlich den
+  Header `X-Smemo-Reason` (die Web-UI fragt danach und merkt die Begründung in
+  einem kurzlebigen Same-Site-Cookie, damit auch Audio/Downloads sie tragen).
+* **Audit-Pflicht:** Jeder Admin-Zugriff auf fremde Daten oder User-Keys schreibt
+  einen Eintrag in `key_access_log` – **HMAC-SHA256-verkettet** (Wer, Wann,
+  Owner, Objekt, Grund, Request-ID). `GET /api/system/audit` (Admin) listet,
+  `GET /api/system/audit/verify` prüft die Kette; Manipulationen/Löschungen
+  fallen auf. Der Audit-Schlüssel kommt aus der Master-Version des Eintrags.
+* **Feld-/Datei-Formate:** v2 trägt den DEK im Envelope/Header; Altbestand
+  (v1, globale Schlüssel `file_key`/`db_key`) wird weiter gelesen. Migration:
+  `python scripts/seal_db.py --upgrade-legacy` bzw.
+  `python scripts/encrypt_files.py --upgrade-legacy` (Dienst vorher stoppen).
+* **Abschaltbar** über `encrypt_files`/`encrypt_fields` (config.json bzw.
+  `SMEMO_ENCRYPT_FILES`/`SMEMO_ENCRYPT_FIELDS`); bestehende Klartextdaten
+  bleiben lesbar.
+* Passwort-Reset verändert nur den Passwort-Hash – der User-KEK bleibt nutzbar
+  (bewusste „Escrow“-Variante über Master-/Admin-Versiegelung).
 
 **DB-Felder (Stufe 3, umgesetzt):** Transkripte, Analysen, Titel, Sprecher-Labels,
 Profilnamen, Prompt-Texte und Ereignis-Meldungen liegen als **Envelope** in SQLite
@@ -226,10 +239,12 @@ Mandantentrennung bleibt davon unberührt.
 
 ## 8. Bewusste Grenzen (Prototyp)
 
-* **Verschlüsselung:** Stufe 2 (Dateien) und Stufe 3 (DB-Felder) sind umgesetzt.
-  Offen: zeilenweise AAD-Bindung, Rotation des Master-Keys und Krypto-Löschung je
-  Benutzer (DEK ist vorhanden, wird aber noch nicht pro Zeile verwendet). Ohne
-  Master-Key sind verschlüsselte Daten verloren – Key getrennt sichern.
+* **Verschlüsselung:** Envelope (DEK je Objekt, User-KEK, Master-/Admin-KEK) und
+  Rotation sind umgesetzt. Offen: zeilenweise AAD-Bindung in der DB
+  (aktuell Tabelle+Spalte), automatisches Krypto-Shredding beim Löschen eines
+  Kontos (User-KEK wird noch nicht gelöscht), externe KMS/HSM-Anbindung und
+  automatisches Entfernen alter Master-Versionen. Ohne Master-/Admin-KEK sind
+  die jeweiligen Daten verloren – Schlüssel getrennt sichern.
   Ergänzend bleibt Festplattenverschlüsselung (BitLocker/FileVault/LUKS) sinnvoll.
 * **Lokale CA:** Das Setup erzeugt eine eigene CA; sie muss auf jedem Gerät
   installiert werden (Anleitung in `certs/INSTALL.txt`). Android/iOS vertrauen

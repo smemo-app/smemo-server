@@ -1,17 +1,19 @@
-"""Benutzer-Datenschlüssel (DEK) nach einem Master-Key-Verlust neu ausstellen.
+"""Schlüssel prüfen und fehlende KEKs nachziehen.
 
-Hintergrund: ``data/keys/master.key`` verpackt die DEKs der Benutzer. Geht der
-Master-Key verloren, bleibt der Login gültig (Passwörter sind Argon2-Hashes),
-aber die alten DEKs sind nicht mehr entpackbar. Da bislang nichts mit den DEKs
-verschlüsselt ist, lassen sie sich gefahrlos durch **neue** DEKs ersetzen.
+Neue Struktur: Jeder Owner (Benutzer, Session-/Profil-Besitzer, ``system``) hat
+einen zufälligen **User-KEK**, der mit dem Master-Key **und** dem separaten
+Admin-KEK verpackt in ``keyring_versions`` liegt. Geht der Master-Key verloren,
+sind die damit verpackten KEKs nicht mehr lesbar – die betroffenen Daten sind
+dann verloren (bewusste Grenze der Envelope-Verschlüsselung).
 
     docker compose stop api
-    python scripts/repair_keys.py            # DEKs neu ausstellen + Bericht
+    python scripts/repair_keys.py                 # prüfen, fehlende KEKs anlegen
+    python scripts/repair_keys.py --force-renew-keks
     docker compose start api
 
-Das Script prüft außerdem, wie viele versiegelte Dateien (Audio/Embeddings)
-mit dem aktuellen Master-Key lesbar sind – nicht lesbare Dateien stammen aus der
-Zeit vor dem Key-Verlust und müssen neu hochgeladen werden.
+``--force-renew-keks`` stellt für kaputte Owner einen **neuen** User-KEK aus.
+Achtung: Alte, mit dem verlorenen KEK verschlüsselte Daten bleiben dann
+unlesbar – nur für Neuaufbau/Testdaten sinnvoll.
 """
 
 from __future__ import annotations
@@ -26,95 +28,56 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app import repository as repo  # noqa: E402
-from app.crypto import CryptoError, Keyring  # noqa: E402
-from app.crypto.files import is_sealed_file, open_file  # noqa: E402
-from app.db import Database  # noqa: E402
-from app.vault import FileVault  # noqa: E402
-
-CHECK_DIRS = ("raw", "work", "profiles")
-CHECK_LIMIT = 500
+from app.key_maintenance import KeyMaintenance  # noqa: E402
 
 
-def _dek_aad(user_id: str) -> str:
-    return f"user:{user_id}:dek"
-
-
-def repair(data_dir: Path, *, keyring: Keyring, check_files: bool) -> dict[str, int]:
-    db = Database(data_dir / "smemo.sqlite3")
-    db.init_schema()
-    renewed = healthy = 0
-    for user in repo.list_users(db):
-        user_id = str(user["id"])
-        try:
-            keyring.unwrap_dek(str(user["dek_wrapped"]), aad=_dek_aad(user_id))
-            healthy += 1
-            continue
-        except CryptoError:
-            repo.update_user(
-                db,
-                user_id,
-                dek_wrapped=keyring.wrap_dek(keyring.new_dek(), aad=_dek_aad(user_id)),
-            )
-            renewed += 1
-            print(f"DEK neu ausgestellt: {user['username']}")
-
-    readable = unreadable = 0
-    if check_files:
-        vault = FileVault(
-            key=keyring.file_key,
-            root=data_dir,
-            tmp_dir=data_dir / "tmp",
-            key_id=keyring.key_id,
-        )
-        seen = 0
-        for base in CHECK_DIRS:
-            folder = data_dir / base
-            if not folder.is_dir():
-                continue
-            for path in folder.rglob("*"):
-                if not path.is_file() or seen >= CHECK_LIMIT:
-                    continue
-                seen += 1
-                if not is_sealed_file(path):
-                    continue
-                target = data_dir / "tmp" / f"check-{path.parent.name}-{path.name}"
-                try:
-                    open_file(keyring.file_key, path, target, aad=vault.aad_for(path))
-                    readable += 1
-                except CryptoError:
-                    unreadable += 1
-                finally:
-                    target.unlink(missing_ok=True)
-    return {"renewed": renewed, "healthy": healthy, "readable": readable, "unreadable": unreadable}
+def default_data_dir() -> Path:
+    env = (os.environ.get("SMEMO_DATA_DIR") or "").strip()
+    return Path(env).expanduser() if env else ROOT / "data"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Benutzer-DEKs neu ausstellen (Master-Key-Reset).")
-    parser.add_argument("--data-dir", type=Path, default=None, help="Datenordner (Default: ./data)")
-    parser.add_argument("--no-file-check", action="store_true", help="keine Leseprobe der Dateien")
+    parser = argparse.ArgumentParser(description="Smemo-Schlüssel prüfen/reparieren.")
+    parser.add_argument("--data-dir", type=Path, default=None)
+    parser.add_argument(
+        "--force-renew-keks",
+        action="store_true",
+        help="für kaputte Owner einen neuen User-KEK ausstellen (Datenverlust!)",
+    )
     args = parser.parse_args(argv)
 
-    env = (os.environ.get("SMEMO_DATA_DIR") or "").strip()
-    data_dir = (args.data_dir or (Path(env) if env else ROOT / "data")).resolve()
-    if not (data_dir / "smemo.sqlite3").is_file():
-        raise SystemExit(f"Datenbank nicht gefunden: {data_dir / 'smemo.sqlite3'}")
-
-    keyring = Keyring(data_dir / "keys" / "master.key")
-    print(f"Master-Key: {keyring.path} (Key-ID {keyring.key_id}, neu erzeugt: {keyring.created})")
-    if keyring.created:
-        print("WARNUNG: Es wurde ein NEUER Master-Key erzeugt – Dateien aus der Zeit")
-        print("         davor sind nicht mehr lesbar (Report unten).")
-
-    result = repair(data_dir, keyring=keyring, check_files=not args.no_file_check)
-    print(
-        f"Benutzer: {result['healthy']} DEK(s) unverändert, {result['renewed']} neu ausgestellt."
-    )
-    if not args.no_file_check:
+    data_dir = (args.data_dir or default_data_dir()).resolve()
+    maintenance = KeyMaintenance.build(data_dir)
+    try:
+        created = maintenance.keys.ensure_all()
         print(
-            f"Dateien (Stichprobe): {result['readable']} lesbar, "
-            f"{result['unreadable']} nicht lesbar (ohne alten Master-Key verloren)."
+            f"Master {maintenance.keyring.active_version} "
+            f"({', '.join(maintenance.keyring.versions)}), "
+            f"Admin-KEK {maintenance.admin_keyring.active_version}"
         )
+        print(f"Fehlende KEKs angelegt: {created}")
+        broken_owners = 0
+        for owner in maintenance.owners():
+            report = maintenance.keys.verify_owner(owner)
+            if report["broken"] or report["readable"] != report["versions"]:
+                broken_owners += 1
+                print(
+                    f"[!!] {owner}: {len(report['broken'])} kaputte KEK-Version(en) "
+                    f"{report['broken']}, Admin-Verpackung lesbar: "
+                    f"{report['admin_readable']}/{report['versions']}"
+                )
+                if args.force_renew_keks:
+                    version = maintenance.keys.rotate_owner_kek(owner)
+                    print(f"     neuer User-KEK {version} ausgestellt (alte Daten unlesbar).")
+        if not broken_owners:
+            print("Alle User-KEKs lesbar (Master- und Admin-Verpackung).")
+        audit = maintenance.status()["audit"]
+        print(
+            f"Audit: ok={audit['ok']} geprüft={audit['checked']} "
+            f"{audit['error'] or ''}"
+        )
+    finally:
+        maintenance.close()
     return 0
 
 

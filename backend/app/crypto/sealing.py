@@ -16,7 +16,10 @@ import secrets
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .keys import ENVELOPE_VERSION, CryptoError, _b64decode, _b64encode
+from .envelope import _b64decode, _b64encode
+from .errors import CryptoError
+
+FIELD_VERSION = 1
 
 
 def is_envelope(value: object) -> bool:
@@ -37,7 +40,7 @@ def seal_text(key: bytes, plaintext: str, *, aad: str, key_id: str = "") -> str:
     nonce = secrets.token_bytes(12)
     sealed = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), aad.encode("utf-8"))
     envelope: dict[str, object] = {
-        "v": ENVELOPE_VERSION,
+        "v": FIELD_VERSION,
         "kind": "field",
         "n": _b64encode(nonce),
         "c": _b64encode(sealed),

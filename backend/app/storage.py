@@ -153,12 +153,16 @@ class Storage:
             target = self.root / base / session_id
             if target.is_dir() and (target.resolve().parent == (self.root / base).resolve()):
                 shutil.rmtree(target, ignore_errors=True)
+            if self.vault is not None and hasattr(self.vault, "forget"):
+                self.vault.forget(f"{base}/{session_id}/")
 
     def delete_file(self, path: Path) -> None:
         try:
             resolved = self.resolve(path)
             if resolved.is_file():
                 resolved.unlink()
+            if self.vault is not None and hasattr(self.vault, "forget"):
+                self.vault.forget(self.vault.relative(resolved))
         except (OSError, ValueError):
             pass
 

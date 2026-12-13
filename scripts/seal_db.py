@@ -1,15 +1,15 @@
-"""Bestehende DB-Texte nachträglich versiegeln (Stufe 3).
+"""Bestehende DB-Texte versiegeln bzw. auf Envelope (v2) umstellen.
 
-Idempotent: bereits versiegelte Werte werden übersprungen. Der Dienst sollte
-dabei **gestoppt** sein (kein zweiter Schreiber auf der SQLite-Datei)::
+Idempotent. Der Dienst sollte dabei **gestoppt** sein (kein zweiter Schreiber
+auf der SQLite-Datei)::
 
     docker compose stop api
-    python scripts/seal_db.py --data-dir data          # oder --dry-run
+    python scripts/seal_db.py --data-dir data            # Klartext -> v2
+    python scripts/seal_db.py --upgrade-legacy           # zusätzlich v1 -> v2
     docker compose start api
 
-Versiegelt werden nur inhaltliche Spalten (Transkripte, Analysen, Titel,
-Sprecher-Labels, Profilnamen, Prompt-Texte, Ereignis-Meldungen) – siehe
-``backend/app/db_crypto.py``. Technische Spalten bleiben Klartext.
+``--upgrade-legacy`` entschlüsselt alte v1-Werte einmalig und schreibt sie mit
+einem objekteigenen DEK neu; danach sind sie pro Nutzer getrennt.
 """
 
 from __future__ import annotations
@@ -24,21 +24,7 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app.crypto import is_envelope  # noqa: E402
-from app.crypto.keys import Keyring  # noqa: E402
-from app.db import Database  # noqa: E402
-from app.db_crypto import FieldCodec, SEALED_COLUMNS  # noqa: E402
-
-# Primärschlüssel je Tabelle (für die Zeilen-Updates).
-PRIMARY_KEYS = {
-    "sessions": "id",
-    "segments": "id",
-    "speaker_clusters": "id",
-    "voice_profiles": "id",
-    "analyses": "id",
-    "events": "id",
-    "custom_prompts": "key",
-}
+from app.key_maintenance import KeyMaintenance  # noqa: E402
 
 
 def default_data_dir() -> Path:
@@ -47,49 +33,34 @@ def default_data_dir() -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Smemo-DB-Felder verschlüsseln (Stufe 3).")
-    parser.add_argument("--data-dir", type=Path, default=None, help="Datenordner (Default: ./data)")
-    parser.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts ändern")
+    parser = argparse.ArgumentParser(description="Smemo-DB-Texte versiegeln (Envelope v2).")
+    parser.add_argument("--data-dir", type=Path, default=None)
+    parser.add_argument("--dry-run", action="store_true", help="nur anzeigen")
+    parser.add_argument(
+        "--upgrade-legacy",
+        action="store_true",
+        help="bestehende v1-Werte einmalig auf Envelope (v2) umstellen",
+    )
     args = parser.parse_args(argv)
 
     data_dir = (args.data_dir or default_data_dir()).resolve()
-    db_path = data_dir / "smemo.sqlite3"
-    if not db_path.is_file():
-        raise SystemExit(f"Datenbank nicht gefunden: {db_path}")
-
-    key_file = Path(os.environ.get("SMEMO_MASTER_KEY_FILE") or data_dir / "keys" / "master.key")
-    keyring = Keyring(key_file, create=False)
-    codec = FieldCodec(keyring.db_key, key_id=keyring.key_id)
-
-    db = Database(db_path)
-    db.codec = codec
-
-    sealed_count = skipped = 0
-    for table, columns in SEALED_COLUMNS.items():
-        pk = PRIMARY_KEYS[table]
-        for column in columns:
-            rows = db.query(f"SELECT {pk} AS rowid, {column} AS value FROM {table}")
-            for row in rows:
-                value = row["value"]
-                if not isinstance(value, str) or not value:
-                    skipped += 1
-                    continue
-                if is_envelope(value):
-                    skipped += 1
-                    continue
-                if args.dry_run:
-                    print(f"[dry-run] würde versiegeln: {table}.{column} ({row['rowid']})")
-                else:
-                    db.execute(
-                        f"UPDATE {table} SET {column} = ? WHERE {pk} = ?",
-                        (codec.seal(table, column, value), row["rowid"]),
-                    )
-                sealed_count += 1
-
+    maintenance = KeyMaintenance.build(data_dir)
+    try:
+        print(
+            f"Master {maintenance.keyring.active_version} "
+            f"({', '.join(maintenance.keyring.versions)}), "
+            f"Admin-KEK {maintenance.admin_keyring.active_version}"
+        )
+        result = maintenance.rewrap_fields(
+            upgrade_legacy=args.upgrade_legacy, dry_run=args.dry_run
+        )
+    finally:
+        maintenance.close()
     prefix = "[dry-run] " if args.dry_run else ""
     print(
-        f"{prefix}{sealed_count} Wert(e) versiegelt, {skipped} bereits verschlüsselt/leer. "
-        f"Schlüssel-ID: {keyring.key_id}"
+        f"{prefix}{result['rewrapped']} Wert(e) umverpackt, "
+        f"{result['upgraded']} neu versiegelt/umgestellt, "
+        f"{result['skipped']} unverändert."
     )
     return 0
 

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from ..auth import ROLE_ADMIN, ROLE_USER, AuthError
+from ..crypto import CryptoError
 from .deps import context, current_user, is_admin, require_admin
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -88,6 +89,24 @@ async def delete_user(
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{user_id}/key-access")
+async def user_key_access(
+    request: Request,
+    user_id: str,
+    _admin: None = Depends(require_admin),
+) -> dict:
+    """Admin-Recovery: User-KEK über den Admin-KEK öffnen (nur Metadaten + Audit)."""
+    ctx = context(request)
+    _require_enabled(request)
+    reason = (request.headers.get("X-Smemo-Reason") or "").strip()
+    try:
+        return ctx.keys.admin_key_access(user_id, reason=reason)
+    except PermissionError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (CryptoError, ValueError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.get("/me")

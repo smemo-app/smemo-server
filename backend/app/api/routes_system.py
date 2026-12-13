@@ -10,7 +10,7 @@ import asyncio
 import logging
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -411,10 +411,15 @@ async def system_info(
         "ffmpeg_available": ffmpeg_available(settings),
         "profile_count": _profile_count(request, ctx),
         "multi_user": settings.multi_user,
-        # Verschlüsselung: Dateien (Stufe 2) und Master-Key-Status.
+        # Verschlüsselung: Envelope (DEK/KEK), Dateien und Key-Versionen.
         "encryption": {
             "files": bool(settings.encrypt_files),
+            "fields": bool(settings.encrypt_fields),
+            "envelope": True,
             "key_id": ctx.keyring.key_id,
+            "master_version": ctx.keyring.active_version,
+            "master_versions": list(ctx.keyring.versions),
+            "admin_key_version": ctx.keys.admin_keyring.active_version,
             "master_key_created_now": bool(getattr(ctx.keyring, "created", False)),
         },
         "user": {key: value for key, value in (current_user(request) or {}).items()
@@ -434,3 +439,22 @@ async def export_formats() -> dict:
             for item in FORMATS.values()
         ]
     }
+
+
+# --- Audit-Log (Admin-Zugriffe, manipulationssicher) ------------------------
+@router.get("/system/audit")
+async def audit_entries(
+    request: Request,
+    limit: int = Query(100, ge=1, le=1000),
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Letzte Audit-Einträge (Metadaten, keine Nutzdaten)."""
+    return {"entries": context(request).audit.entries(limit)}
+
+
+@router.get("/system/audit/verify")
+async def audit_verify(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Hash-Kette und HMACs des Audit-Logs prüfen."""
+    return context(request).audit.verify()

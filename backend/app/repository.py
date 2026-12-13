@@ -7,6 +7,7 @@ Stufe 3): Schreiben versiegelt, Lesen entsiegelt – Aufrufer sehen Klartext.
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 from typing import Any
 
 from .db import Database
@@ -14,24 +15,67 @@ from .db_crypto import sealed_columns
 from .utils import utcnow_iso
 
 
-def _seal(db: Database, table: str, column: str, value: Any) -> Any:
-    return db.codec.seal(table, column, value)
+def _seal(
+    db: Database, table: str, column: str, value: Any, *, owner_id: str | None = None
+) -> Any:
+    return db.codec.seal(table, column, value, owner_id=owner_id)
 
 
-def _seal_fields(db: Database, table: str, fields: dict[str, Any]) -> dict[str, Any]:
+def _seal_fields(
+    db: Database, table: str, fields: dict[str, Any], *, owner_id: str | None = None
+) -> dict[str, Any]:
     sealed = sealed_columns(table)
     return {
-        key: _seal(db, table, key, value) if key in sealed else value
+        key: _seal(db, table, key, value, owner_id=owner_id) if key in sealed else value
         for key, value in fields.items()
     }
+
+
+#: Tabellen, deren Inhalt über ``session_id`` einem Benutzer gehört.
+SESSION_OWNED = ("segments", "speaker_clusters", "analyses", "events")
+
+
+def session_owner(db: Database, session_id: str | None) -> str | None:
+    """Besitzer einer Session (``None`` = Altbestand/System)."""
+    if not session_id:
+        return None
+    row = db.query_one("SELECT user_id FROM sessions WHERE id = ?", (str(session_id),))
+    return str((row or {}).get("user_id") or "") or None
+
+
+def owner_for_row(db: Database, table: str, row: dict[str, Any] | None) -> str | None:
+    """Owner eines Datensatzes (für Envelope-Verschlüsselung pro Nutzer)."""
+    if not row:
+        return None
+    if row.get("user_id"):
+        return str(row["user_id"])
+    if table in SESSION_OWNED:
+        return session_owner(db, str(row.get("session_id") or "") or None)
+    return None
+
+
+def owner_for_path(db: Database, relative: str) -> str | None:
+    """Besitzer einer Datei anhand des relativen Pfads (Session/Profil)."""
+    parts = Path(relative).parts
+    if not parts:
+        return None
+    if parts[0] in {"raw", "work", "exports"} and len(parts) > 1:
+        return session_owner(db, parts[1])
+    if parts[0] == "profiles" and len(parts) > 1:
+        row = db.query_one(
+            "SELECT user_id FROM voice_profiles WHERE id = ?", (Path(parts[1]).stem,)
+        )
+        return str((row or {}).get("user_id") or "") or None
+    return None
 
 
 def _open_row(db: Database, table: str, row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row is None:
         return None
+    owner = owner_for_row(db, table, row)
     for column in sealed_columns(table):
         if column in row:
-            row[column] = db.codec.open(table, column, row[column])
+            row[column] = db.codec.open(table, column, row[column], owner_id=owner)
     return row
 
 
@@ -91,7 +135,7 @@ def create_session(
         """,
         (
             identifier,
-            _seal(db, "sessions", "title", title),
+            _seal(db, "sessions", "title", title, owner_id=user_id),
             status,
             language,
             source,
@@ -183,7 +227,9 @@ def update_session(db: Database, session_id: str, **fields: Any) -> None:
     updates = {key: value for key, value in fields.items() if key in SESSION_FIELDS}
     if not updates:
         return
-    updates = _seal_fields(db, "sessions", updates)
+    updates = _seal_fields(
+        db, "sessions", updates, owner_id=session_owner(db, session_id)
+    )
     updates["updated_at"] = utcnow_iso()
     assignments = ", ".join(f"{key} = ?" for key in updates)
     db.execute(
@@ -264,6 +310,7 @@ def delete_segments(db: Database, session_id: str, *, partial_only: bool = False
 def insert_segments(db: Database, session_id: str, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
+    owner = session_owner(db, session_id)
     db.execute_many(
         """
         INSERT INTO segments (session_id, track_id, start_ms, end_ms, text,
@@ -276,9 +323,15 @@ def insert_segments(db: Database, session_id: str, rows: list[dict[str, Any]]) -
                 row["track_id"],
                 int(row["start_ms"]),
                 int(row["end_ms"]),
-                _seal(db, "segments", "text", row["text"]),
+                _seal(db, "segments", "text", row["text"], owner_id=owner),
                 row.get("speaker_key", ""),
-                _seal(db, "segments", "speaker_label", row.get("speaker_label", "")),
+                _seal(
+                    db,
+                    "segments",
+                    "speaker_label",
+                    row.get("speaker_label", ""),
+                    owner_id=owner,
+                ),
                 int(bool(row.get("is_partial", False))),
             )
             for row in rows
@@ -310,7 +363,13 @@ def set_segment_labels(
     Wert seinen eigenen Nonce bekommt – daher je Zeile ein Update mit demselben
     versiegelten Envelope.
     """
-    sealed = _seal(db, "segments", "speaker_label", label)
+    sealed = _seal(
+        db,
+        "segments",
+        "speaker_label",
+        label,
+        owner_id=session_owner(db, session_id),
+    )
     rows = db.query(
         "SELECT id FROM segments WHERE session_id = ? AND speaker_key = ?",
         (session_id, speaker_key),
@@ -335,6 +394,7 @@ def upsert_cluster(
         "SELECT id FROM speaker_clusters WHERE session_id = ? AND track_id = ? AND cluster_key = ?",
         (session_id, track_id, cluster_key),
     )
+    owner = session_owner(db, session_id)
     if existing:
         db.execute(
             """
@@ -344,7 +404,7 @@ def upsert_cluster(
              WHERE id = ?
             """,
             (
-                _seal(db, "speaker_clusters", "label", label),
+                _seal(db, "speaker_clusters", "label", label, owner_id=owner),
                 profile_id,
                 embedding_path,
                 segment_count,
@@ -365,7 +425,7 @@ def upsert_cluster(
             session_id,
             track_id,
             cluster_key,
-            _seal(db, "speaker_clusters", "label", label),
+            _seal(db, "speaker_clusters", "label", label, owner_id=owner),
             profile_id,
             embedding_path,
             segment_count,
@@ -411,7 +471,13 @@ def update_cluster(
     db.execute(
         "UPDATE speaker_clusters SET label = ?, profile_id = ? WHERE session_id = ? AND cluster_key = ?",
         (
-            _seal(db, "speaker_clusters", "label", new_label),
+            _seal(
+                db,
+                "speaker_clusters",
+                "label",
+                new_label,
+                owner_id=session_owner(db, str(cluster["session_id"])),
+            ),
             new_profile,
             cluster["session_id"],
             cluster["cluster_key"],
@@ -478,7 +544,17 @@ def update_segment_speaker(
         return False
     db.execute(
         "UPDATE segments SET speaker_key = ?, speaker_label = ? WHERE id = ?",
-        (speaker_key, _seal(db, "segments", "speaker_label", speaker_label), segment_id),
+        (
+            speaker_key,
+            _seal(
+                db,
+                "segments",
+                "speaker_label",
+                speaker_label,
+                owner_id=session_owner(db, session_id),
+            ),
+            segment_id,
+        ),
     )
     db.execute(
         "UPDATE speaker_clusters SET segment_count = ("
@@ -508,7 +584,7 @@ def add_profile(
         (
             identifier,
             user_id,
-            _seal(db, "voice_profiles", "name", name),
+            _seal(db, "voice_profiles", "name", name, owner_id=user_id),
             embedding_path,
             float(sample_seconds),
             utcnow_iso(),
@@ -620,11 +696,13 @@ def finish_analysis(
     error: str = "",
     duration_ms: int = 0,
 ) -> None:
+    row = db.query_one("SELECT session_id FROM analyses WHERE id = ?", (analysis_id,))
+    owner = session_owner(db, str((row or {}).get("session_id") or "") or None)
     db.execute(
         "UPDATE analyses SET status = ?, content = ?, error = ?, duration_ms = ? WHERE id = ?",
         (
             status,
-            _seal(db, "analyses", "content", content),
+            _seal(db, "analyses", "content", content, owner_id=owner),
             error,
             int(duration_ms),
             analysis_id,
@@ -643,7 +721,13 @@ def add_event(db: Database, session_id: str, message: str, level: str = "info") 
         (
             session_id,
             level,
-            _seal(db, "events", "message", message[:2000]),
+            _seal(
+                db,
+                "events",
+                "message",
+                message[:2000],
+                owner_id=session_owner(db, session_id),
+            ),
             utcnow_iso(),
         ),
     )

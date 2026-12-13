@@ -291,6 +291,10 @@ class Settings(BaseSettings):
     # Master-Key für die Envelope-Verschlüsselung. Leer = <data>/keys/master.key.
     # Für Container empfohlen: Docker-Secret, z. B. /run/secrets/smemo_mk
     master_key_file: Path | None = None
+    # Separater Admin-KEK (Recovery/Support): Leer = <data>/keys/admin-kek.key.
+    # Getrennt vom Master-Key sichern – ohne ihn ist der Admin-Notzugang nicht
+    # möglich; mit ihm (und dem Datenbestand) kann ein Admin fremde Daten öffnen.
+    admin_key_file: Path | None = None
     # Stufe 2: Audio-Dateien, Embeddings und Sprecherprofile auf der Platte
     # verschlüsseln (AES-256-GCM, Schlüssel aus dem Master-Key abgeleitet).
     encrypt_files: bool = True
@@ -323,7 +327,11 @@ class Settings(BaseSettings):
         return tuple(sources)
 
     @field_validator(
-        "whisper_download_root", "diarization_model_dir", "master_key_file", mode="before"
+        "whisper_download_root",
+        "diarization_model_dir",
+        "master_key_file",
+        "admin_key_file",
+        mode="before",
     )
     @classmethod
     def _blank_to_none(cls, value: object) -> object:
@@ -404,6 +412,13 @@ class Settings(BaseSettings):
         if self.master_key_file:
             return Path(self.master_key_file).expanduser()
         return self.data_root / "keys" / "master.key"
+
+    @property
+    def admin_key_path(self) -> Path:
+        """Ablage des Admin-KEKs (separater Recovery-Schlüssel)."""
+        if self.admin_key_file:
+            return Path(self.admin_key_file).expanduser()
+        return self.data_root / "keys" / "admin-kek.key"
 
     @property
     def initial_admin_password_file(self) -> Path:

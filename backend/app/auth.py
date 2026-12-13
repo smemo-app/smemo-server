@@ -127,10 +127,18 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
 
 
 class AuthService:
-    def __init__(self, settings: Settings, db: Database, keyring: Keyring) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        keyring: Keyring,
+        *,
+        keys: Any | None = None,
+    ) -> None:
         self.settings = settings
         self.db = db
         self.keyring = keyring
+        self.keys = keys
 
     # -- Schlüssel -----------------------------------------------------------
     @staticmethod
@@ -237,6 +245,10 @@ class AuthService:
             role=role,
             must_change_password=must_change_password,
         )
+        if self.keys is not None:
+            # User-KEK (mit Master- und Admin-KEK verpackt) für die Envelope-
+            # Verschlüsselung anlegen.
+            self.keys.ensure_all([user_id])
         logger.info("Benutzer angelegt: %s (%s)", name, role)
         return public_user(user)
 

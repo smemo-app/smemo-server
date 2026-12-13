@@ -52,16 +52,39 @@
       }
     }
     const response = await fetch(path, init);
-    if (response.status === 401) {
+    let finalResponse = response;
+    // Admin-Zugriff auf fremde Daten: Server verlangt eine Begründung im Header.
+    // Einmal nachfragen und mit X-Smemo-Reason erneut senden (wird auditiert).
+    if (response.status === 400) {
+      const payload = await response.clone().json().catch(function () { return null; });
+      const detail = payload && payload.detail;
+      if (typeof detail === "string" && detail.indexOf("X-Smemo-Reason") !== -1) {
+        const reason = window.prompt(
+          "Admin-Zugriff auf fremde Daten – Begründung (wird audit-protokolliert):",
+          ""
+        );
+        if (reason && reason.trim().length >= 3) {
+          // Cookie, damit auch <audio>/Downloads ohne Header die Begründung tragen.
+          document.cookie =
+            "smemo_reason=" + encodeURIComponent(reason.trim()) +
+            "; path=/; SameSite=Strict";
+          init.headers = Object.assign({}, init.headers || {}, {
+            "X-Smemo-Reason": reason.trim(),
+          });
+          finalResponse = await fetch(path, init);
+        }
+      }
+    }
+    if (finalResponse.status === 401) {
       const next = encodeURIComponent(window.location.pathname + window.location.search);
       window.location.href = "/login?next=" + next;
       throw new Error("Anmeldung erforderlich");
     }
-    if (response.status === 204) return null;
-    const contentType = response.headers.get("content-type") || "";
+    if (finalResponse.status === 204) return null;
+    const contentType = finalResponse.headers.get("content-type") || "";
     const isJson = contentType.indexOf("application/json") !== -1;
-    const body = isJson ? await response.json() : await response.text();
-    if (!response.ok) {
+    const body = isJson ? await finalResponse.json() : await finalResponse.text();
+    if (!finalResponse.ok) {
       const detail = body && body.detail ? body.detail : typeof body === "string" && body ? body : "Unbekannter Fehler";
       throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
     }
@@ -306,6 +329,8 @@
     } catch (error) {
       /* Abmelden darf nicht blockieren */
     }
+    // Admin-Begründung nicht über die Sitzung hinaus behalten.
+    document.cookie = "smemo_reason=; Max-Age=0; path=/; SameSite=Strict";
     window.location.href = "/login";
   }
 

@@ -10,6 +10,8 @@ from fastapi import HTTPException, Request, status
 from ..auth import ROLE_ADMIN, AuthService
 from ..config import Settings
 from ..crypto import Keyring
+from ..crypto.audit import AuditLog
+from ..crypto.owners import KeyService
 from ..db import Database
 from ..engines import Engines
 from ..llm import LLMRouter
@@ -29,6 +31,8 @@ class AppContext:
     live: LiveTranscriber
     worker: PipelineWorker
     keyring: Keyring
+    keys: KeyService
+    audit: AuditLog
     auth: AuthService
 
 
@@ -81,4 +85,44 @@ async def require_admin_in_multi_user(request: Request) -> None:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail="Nur für Administratoren.",
+        )
+
+
+REASON_HEADER = "X-Smemo-Reason"
+
+
+def admin_reason(request: Request) -> str:
+    """Begründung eines Admin-Zugriffs (Header, UI-Cookie oder Query)."""
+    for value in (
+        request.headers.get(REASON_HEADER),
+        request.cookies.get("smemo_reason"),
+        request.query_params.get("reason"),
+    ):
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def is_cross_user_access(request: Request, session: dict[str, Any]) -> bool:
+    """Admin greift auf Daten eines anderen Kontos zu?"""
+    user = current_user(request)
+    if not is_admin(user):
+        return False
+    owner = str(session.get("user_id") or "")
+    return bool(owner) and owner != str(user.get("id") or "")
+
+
+def require_admin_reason(request: Request, session: dict[str, Any]) -> None:
+    """Admin-Zugriff auf fremde (entschlüsselte) Daten nur mit Begründung."""
+    if not is_cross_user_access(request, session):
+        return
+    if len(admin_reason(request)) < 3:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Admin-Zugriff auf fremde Daten benötigt eine Begründung im "
+                f"Header {REASON_HEADER} (mindestens 3 Zeichen); sie wird "
+                "audit-protokolliert."
+            ),
         )

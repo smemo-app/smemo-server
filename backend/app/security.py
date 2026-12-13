@@ -17,8 +17,9 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile, status
 
-from .auth import CSRF_HEADER, ROLE_ADMIN, SESSION_COOKIE
+from .auth import CSRF_HEADER, ROLE_ADMIN, ROLE_USER, SESSION_COOKIE
 from .config import Settings
+from .crypto.context import Actor, set_actor
 
 TOKEN_HEADER = "X-API-Token"
 TOKEN_COOKIE = "smemo_token"
@@ -224,6 +225,32 @@ def shared_token_ok(request: Request, settings: Settings) -> bool:
 
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+REASON_HEADER = "X-Smemo-Reason"
+REASON_COOKIE = "smemo_reason"
+
+
+def admin_reason(request: Request) -> str:
+    """Begründung eines Admin-Zugriffs: Header, Cookie (UI) oder Query."""
+    for value in (
+        request.headers.get(REASON_HEADER),
+        request.cookies.get(REASON_COOKIE),
+        request.query_params.get("reason"),
+    ):
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _actor_for(request: Request, user: dict) -> Actor:
+    """Audit-Kontext für Krypto-Zugriffe (inkl. Begründung/Request-ID)."""
+    return Actor(
+        user_id=str(user.get("id")) if user.get("id") else None,
+        username=str(user.get("username") or ""),
+        role=str(user.get("role") or ROLE_USER),
+        reason=admin_reason(request),
+        request_id=str(getattr(request.state, "request_id", "") or ""),
+    )
 
 
 async def require_token(request: Request) -> None:
@@ -254,6 +281,7 @@ async def require_token(request: Request) -> None:
             "role": ROLE_ADMIN,
             "via": "token",
         }
+        set_actor(_actor_for(request, request.state.user))
         return
 
     auth = request.app.state.context.auth
@@ -265,6 +293,7 @@ async def require_token(request: Request) -> None:
             headers={"WWW-Authenticate": "Bearer"},
         )
     request.state.user = user
+    set_actor(_actor_for(request, user))
 
     # CSRF-Schutz für zustandsändernde Anfragen, die über das Cookie kommen.
     if request.method not in SAFE_METHODS and request.cookies.get(SESSION_COOKIE):

@@ -1061,31 +1061,28 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
   (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
   `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS` = 300 s) → `429` mit `Retry-After`.
 
-**Master-Key (wichtig!):** Für die Verschlüsselung wird beim ersten Start
-`data/keys/master.key` erzeugt (oder `SMEMO_MASTER_KEY_FILE` / Docker-Secret).
-Diese Datei **getrennt von `data/` sichern** – ohne sie sind verschlüsselte Daten
-später nicht mehr lesbar.
+**Schlüssel (wichtig!):** Beim ersten Start entstehen zwei Dateien:
+`data/keys/master.key` (Master, versioniert) und `data/keys/admin-kek.key`
+(separater Admin-KEK für Recovery/Support). Beide **getrennt von `data/`
+sichern** – ohne Master sind Dateien und versiegelte DB-Felder nicht lesbar;
+ohne Admin-KEK ist der Admin-Notzugang nicht möglich
+(`SMEMO_MASTER_KEY_FILE`/`SMEMO_ADMIN_KEY_FILE` überschreiben die Pfade).
 
-**Wenn der Master-Key fehlt (kein Backup):** Smemo startet automatisch mit einem
-**neuen** Key und läuft normal weiter – mit folgenden Folgen:
+* **Envelope:** Jede Datei/jeder Textwert hat einen **eigenen DEK** (AES-256-GCM),
+  verpackt mit dem User-KEK des Besitzers (`keyrings`/`keyring_versions`). Der
+  User-KEK ist mit dem Master **und** dem Admin-KEK verpackt.
+* **Rotation ohne Neuverschlüsselung:** `python scripts/rotate_keys.py
+  --rotate-master` (nur KEK-Verpackungen) bzw. `--rotate-owner <id>` (nur
+  DEK-Verpackungen; `--rewrap-objects` zieht den Bestand nach).
+* **Admin-Zugriff:** Fremde Sessions/Audio verlangen `X-Smemo-Reason` (die
+  Web-UI fragt danach) und werden in `key_access_log` protokolliert.
+  `POST /api/users/{id}/key-access` öffnet den User-KEK über den Admin-KEK;
+  `GET /api/system/audit/verify` prüft die HMAC-Kette des Logs.
 
-* **Verloren:** alle Stufe-2-verschlüsselten **Dateien** (`raw/`, `work/`,
-  Embeddings, `profiles/`). Audio-Wiedergabe antwortet mit `409`, die Pipeline
-  markiert betroffene Aufnahmen als `failed` („Audio kann nicht entschlüsselt
-  werden …“), Sprecher-Profile werden übersprungen. Das Log enthält beim Start
-  eine `ERROR`-Zeile mit Beispielpfad.
-* **Erhalten:** die **Datenbank-Inhalte** (Titel, Transkripte, Analysen,
-  Sprecher-Labels, Verlauf) – sie liegen unverschlüsselt in `smemo.sqlite3`.
-  Exporte (PDF/Markdown/TXT/JSON/SRT) funktionieren weiter.
-* **Benutzer:** Login/Passwörter bleiben gültig (Argon2-Hashes, unabhängig vom
-  Master-Key). Die pro Benutzer verpackten **DEKs** (`users.dek_wrapped`) sind
-  jedoch nicht mehr entpackbar; da damit noch keine Daten verschlüsselt werden,
-  lassen sie sich gefahrlos neu ausstellen:
-  ```powershell
-  docker compose stop api
-  python scripts/repair_keys.py      # DEKs neu + Bericht lesbarer Dateien
-  docker compose start api
-  ```
+**Wenn der Master-Key fehlt (kein Backup):** Smemo startet mit einem neuen Key,
+aber **Dateien und versiegelte DB-Texte sind verloren** (die User-KEKs sind nicht
+mehr entpackbar). `python scripts/repair_keys.py` berichtet die betroffenen
+Owner; `--force-renew-keks` stellt neue User-KEKs aus (nur für Neuaufbau).
 
 **Einstellungen/Systemstatus** (`/settings`, `/api/system/info`) sind im
 Mehrbenutzer-Betrieb **nur für Admins** erreichbar (normale Benutzer bekommen
@@ -1101,15 +1098,16 @@ docker compose start api
 python scripts/set_password.py --user admin --password "MeinSicheresPasswort123"
 ```
 
-> Stand: Verschlüsselung ist **Stufe 2 + 3** aktiv. Stufe 1 = Master-Key, KEK,
-> Benutzer-DEK und Feld-Sealing; Stufe 2 = **Audio-Dateien und Sprecher-Embeddings
-> liegen verschlüsselt auf der Platte** (AES-256-GCM, Schlüssel aus dem Master-Key,
-> abschaltbar mit `encrypt_files=false`); Stufe 3 = **Transkripte, Analysen, Titel,
-> Sprecher-Labels und Prompt-Texte in SQLite versiegelt** (`encrypt_fields=false`
-> schaltet ab). Bestand nachträglich versiegeln:
-> `docker compose stop api` → `python scripts/encrypt_files.py` und
-> `python scripts/seal_db.py --data-dir data` → `docker compose start api`.
-> Zusätzlich `data/` mit BitLocker/FileVault/LUKS schützen.
+> Stand: **Envelope-Verschlüsselung** ist aktiv. Jede Datei/jeder Textwert nutzt
+> einen eigenen DEK; User-KEKs sind mit Master **und** Admin-KEK verpackt;
+> Master- und User-KEK-Versionen sind rotierbar, ohne die Nutzdaten neu zu
+> verschlüsseln (`scripts/rotate_keys.py`). Admin-Zugriffe sind verpflichtend
+> audit-protokolliert (`key_access_log`, HMAC-Kette). Dateien und DB-Felder sind
+> über `encrypt_files`/`encrypt_fields` abschaltbar. Altbestand (v1) bleibt
+> lesbar; Migration:
+> `docker compose stop api` → `python scripts/encrypt_files.py --upgrade-legacy`
+> und `python scripts/seal_db.py --data-dir data --upgrade-legacy` →
+> `docker compose start api`. Zusätzlich `data/` mit BitLocker/FileVault/LUKS schützen.
 
 ## 6. Sicherheit & Datenschutz
 

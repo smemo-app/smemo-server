@@ -23,7 +23,14 @@ from ..languages import label, normalize_language
 from ..profiles import remember_voice
 from ..security import store_upload, validate_upload_name
 from ..storage import is_valid_session_id
-from .deps import can_access_session, context, current_user, is_admin, session_owner_id
+from .deps import (
+    can_access_session,
+    context,
+    current_user,
+    is_admin,
+    require_admin_reason,
+    session_owner_id,
+)
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
@@ -93,7 +100,13 @@ def _ensure_mix(storage: Any, session_id: str, rows: list[dict]) -> Path:
 def _require_session(request: Request, session_id: str) -> dict:
     if not is_valid_session_id(session_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session nicht gefunden.")
-    session = repo.get_session(context(request).db, session_id)
+    db = context(request).db
+    raw = db.query_one("SELECT user_id FROM sessions WHERE id = ?", (session_id,))
+    if raw is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session nicht gefunden.")
+    # Admin-Zugriff auf fremde Daten: Begründung + Audit-Pflicht (vor dem Entschlüsseln).
+    require_admin_reason(request, raw)
+    session = repo.get_session(db, session_id)
     # Mandantentrennung: fremde Sessions sehen aus wie „nicht vorhanden“.
     if session is None or not can_access_session(request, session):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session nicht gefunden.")
@@ -103,6 +116,10 @@ def _require_session(request: Request, session_id: str) -> dict:
 def session_detail(request: Request, session_id: str) -> dict:
     """Vollständiges Session-Paket für UI/Polling."""
     ctx = context(request)
+    raw = ctx.db.query_one("SELECT user_id FROM sessions WHERE id = ?", (session_id,))
+    if raw is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session nicht gefunden.")
+    require_admin_reason(request, raw)
     session = repo.get_session(ctx.db, session_id)
     if session is None or not can_access_session(request, session):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session nicht gefunden.")

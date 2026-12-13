@@ -39,6 +39,7 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_MULTI_USER", "Betrieb", "Benutzerkonten statt gemeinsamem Token"),
     EnvKey("SMEMO_ENCRYPT_FILES", "Betrieb", "Audio/Embeddings verschlüsseln"),
     EnvKey("SMEMO_MASTER_KEY_FILE", "Betrieb", "Master-Key (z. B. Docker-Secret)"),
+    EnvKey("SMEMO_ADMIN_KEY_FILE", "Sicherheit", "Separater Admin-KEK (Recovery)"),
     EnvKey("SMEMO_REMOTE_LLM_API_KEY", "Betrieb", "API-Key Remote-LLM", True),
     # -- Container -----------------------------------------------------------
     EnvKey("SMEMO_RUN_UID", "Container", "UID des Container-Benutzers"),

@@ -1,30 +1,46 @@
-"""Master-Key-Verwaltung und Verpacken der Benutzer-Datenschlüssel (DEK)."""
+"""Schlüsselverwaltung: Master-Key (versioniert), KEK-Ableitung, Admin-KEK.
+
+Dateiformat ``master.key``:
+
+* **Altbestand:** exakt 32 Byte (wird als Version ``v1`` gelesen).
+* **Versioniert:** JSON ``{"v":2,"active":"v2","keys":{"v1":"<b64>","v2":"<b64>"}}``
+  (Rechte 0600). Beim Rotieren kommt eine neue Version hinzu, die alte bleibt
+  lesbar; erst nach der Migration darf sie entfernt werden.
+
+Ableitung:
+
+* ``KEK_vN = HKDF(master[N], info="smemo/kek/vN")``
+* ``Admin-KEK_vN = HKDF(admin_key[N], info="smemo/admin-kek/vN")``
+* ``Audit-Key_vN = HKDF(master[N], info="smemo/audit/v1")``
+* ``file_key``/``db_key`` (Altbestand) bleiben aus der **ersten** Version
+  abgeleitet, damit vorhandene Dateien/Felder lesbar bleiben.
+"""
 
 from __future__ import annotations
 
 import base64
 import json
 import logging
-import os
 import secrets
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from .envelope import fingerprint, open_key, parse, seal_key
+from .errors import CryptoError
 
 logger = logging.getLogger(__name__)
 
 MASTER_KEY_BYTES = 32
 DEK_BYTES = 32
-KEK_INFO = b"smemo/kek/v1"
-FILE_KEY_INFO = b"smemo/files/v1"
-DB_KEY_INFO = b"smemo/db/v1"
-ENVELOPE_VERSION = 1
-
-
-class CryptoError(RuntimeError):
-    """Schlüssel fehlt, ist beschädigt oder passt nicht."""
+DEFAULT_VERSION = "v1"
+STATE_FORMAT = 2
+KEK_INFO = "smemo/kek"
+ADMIN_KEK_INFO = "smemo/admin-kek"
+AUDIT_INFO = "smemo/audit/v1"
+LEGACY_FILE_KEY_INFO = "smemo/files/v1"
+LEGACY_DB_KEY_INFO = "smemo/db/v1"
 
 
 def _b64encode(raw: bytes) -> str:
@@ -32,154 +48,227 @@ def _b64encode(raw: bytes) -> str:
 
 
 def _b64decode(text: str) -> bytes:
-    padding = "=" * (-len(text) % 4)
     try:
-        return base64.urlsafe_b64decode(text + padding)
+        return base64.urlsafe_b64decode(str(text) + "=" * (-len(str(text)) % 4))
     except (ValueError, TypeError) as exc:
         raise CryptoError("Ungültiger Base64-Inhalt im Schlüssel-Envelope.") from exc
 
 
-class Keyring:
-    """Hält den Master-Key und verpackt damit Benutzer-Datenschlüssel."""
+def _derive(master: bytes, info: str) -> bytes:
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=info.encode("utf-8"),
+    ).derive(master)
 
-    def __init__(self, path: Path | str, *, create: bool = True) -> None:
+
+class Keyring:
+    """Hält eine oder mehrere Master-Key-Versionen und leitet KEKs daraus ab."""
+
+    def __init__(
+        self,
+        path: Path | str,
+        *,
+        create: bool = True,
+        info_prefix: str = KEK_INFO,
+    ) -> None:
         self.path = Path(path)
         self.create = bool(create)
-        self._master: bytes | None = None
-        self._kek: bytes | None = None
-        self._file_key: bytes | None = None
-        self._db_key: bytes | None = None
-        # True, wenn beim Laden ein NEUER Master-Key angelegt wurde. Dann sind
-        # bereits verschlüsselte Dateien (Stufe 2) nicht mehr lesbar.
-        self._created: bool = False
+        self.info_prefix = info_prefix
+        self._keys: dict[str, bytes] = {}
+        self._active: str = DEFAULT_VERSION
+        self._loaded = False
+        self._created = False
 
-    # -- Master-Key ----------------------------------------------------------
-    @property
-    def master(self) -> bytes:
-        if self._master is None:
-            self._master = self._load_or_create()
-        return self._master
-
-    def _load_or_create(self) -> bytes:
-        if self.path.is_file():
-            raw = self.path.read_bytes()
-            if len(raw) != MASTER_KEY_BYTES:
+    # -- Datei ---------------------------------------------------------------
+    def _ensure_state(self) -> None:
+        if self._loaded:
+            return
+        if not self.path.is_file():
+            if not self.create:
                 raise CryptoError(
-                    f"Master-Key hat {len(raw)} statt {MASTER_KEY_BYTES} Byte: {self.path}"
+                    f"Master-Key fehlt ({self.path}). Datei anlegen oder "
+                    "SMEMO_MASTER_KEY_FILE setzen."
                 )
-            return raw
-        if not self.create:
-            raise CryptoError(
-                f"Master-Key fehlt ({self.path}). Datei anlegen oder SMEMO_MASTER_KEY_FILE setzen."
+            self._keys = {DEFAULT_VERSION: secrets.token_bytes(MASTER_KEY_BYTES)}
+            self._active = DEFAULT_VERSION
+            self._created = True
+            self._write_state()
+            logger.warning(
+                "Neuer %s erzeugt: %s – bitte getrennt von data/ sichern. "
+                "Ohne diese Datei sind verschlüsselte Daten nicht lesbar.",
+                "Admin-KEK" if self.info_prefix != KEK_INFO else "Master-Key",
+                self.path,
             )
+        else:
+            raw = self.path.read_bytes()
+            if len(raw) == MASTER_KEY_BYTES:
+                self._keys = {DEFAULT_VERSION: raw}
+                self._active = DEFAULT_VERSION
+            else:
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    stored = {
+                        str(version): _b64decode(value)
+                        for version, value in dict(payload["keys"]).items()
+                    }
+                    active = str(payload.get("active") or DEFAULT_VERSION)
+                except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+                    raise CryptoError(
+                        f"Master-Key-Datei ist beschädigt: {self.path}"
+                    ) from exc
+                if not stored or active not in stored:
+                    raise CryptoError(f"Master-Key-Datei ist unvollständig: {self.path}")
+                for version, key in stored.items():
+                    if len(key) != MASTER_KEY_BYTES:
+                        raise CryptoError(
+                            f"Master-Key {version} hat {len(key)} statt "
+                            f"{MASTER_KEY_BYTES} Byte: {self.path}"
+                        )
+                self._keys = stored
+                self._active = active
+        self._loaded = True
+
+    def _write_state(self) -> None:
+        """Zustand atomar schreiben (Altbestand als 32-Byte-Rohdatei)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        raw = secrets.token_bytes(MASTER_KEY_BYTES)
+        if set(self._keys) == {DEFAULT_VERSION} and self._active == DEFAULT_VERSION:
+            payload = self._keys[DEFAULT_VERSION]
+        else:
+            payload = json.dumps(
+                {
+                    "v": STATE_FORMAT,
+                    "active": self._active,
+                    "keys": {
+                        version: _b64encode(key) for version, key in self._keys.items()
+                    },
+                },
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_bytes(payload)
         try:
-            handle = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:  # paralleler Start
-            return self.path.read_bytes()
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(raw)
-        self._created = True
-        try:
-            os.chmod(self.path, 0o600)
+            tmp.chmod(0o600)
         except OSError:  # pragma: no cover - Windows/Container
             pass
-        logger.warning(
-            "Neuer Master-Key erzeugt: %s – bitte getrennt von data/ sichern. "
-            "Ohne diese Datei sind verschlüsselte Daten nicht lesbar.",
-            self.path,
-        )
-        return raw
+        tmp.replace(self.path)
+
+    # -- Versionen -----------------------------------------------------------
+    @property
+    def created(self) -> bool:
+        self._ensure_state()
+        return self._created
+
+    @property
+    def active_version(self) -> str:
+        self._ensure_state()
+        return self._active
+
+    @property
+    def versions(self) -> tuple[str, ...]:
+        self._ensure_state()
+        return tuple(sorted(self._keys))
+
+    def master_for(self, version: str | None = None) -> bytes:
+        self._ensure_state()
+        name = str(version or self._active)
+        key = self._keys.get(name)
+        if key is None:
+            raise CryptoError(f"Unbekannte Key-Version: {name} ({self.path})")
+        return key
+
+    @property
+    def master(self) -> bytes:
+        return self.master_for(self._active)
+
+    def key_id_for(self, version: str | None = None) -> str:
+        return fingerprint(self.master_for(version))
 
     @property
     def key_id(self) -> str:
-        """Kurzer Fingerabdruck des Master-Keys (für Diagnose/Logs)."""
-        return _fingerprint(self.master)
+        return self.key_id_for(self._active)
 
-    @property
-    def created(self) -> bool:
-        """True, wenn dieser Instanz den Master-Key **neu angelegt** hat.
+    # -- KEK -----------------------------------------------------------------
+    def kek_for(self, version: str | None = None) -> bytes:
+        name = str(version or self._active)
+        return _derive(self.master_for(name), f"{self.info_prefix}/{name}")
 
-        Der Zugriff lädt (bzw. erzeugt) den Key, damit das Flag verlässlich ist.
-        """
-        _ = self.master
-        return self._created
-
-    # -- Schlüsselableitung --------------------------------------------------
     @property
     def kek(self) -> bytes:
-        if self._kek is None:
-            self._kek = HKDF(
-                algorithm=hashes.SHA256(), length=32, salt=None, info=KEK_INFO
-            ).derive(self.master)
-        return self._kek
+        return self.kek_for(self._active)
+
+    def audit_key_for(self, version: str | None = None) -> bytes:
+        return _derive(self.master_for(version), AUDIT_INFO)
+
+    @property
+    def audit_key(self) -> bytes:
+        return self.audit_key_for(self._active)
+
+    # -- Altbestand (Stufe 2/3, globale Schlüssel) ---------------------------
+    @property
+    def legacy_version(self) -> str:
+        self._ensure_state()
+        return DEFAULT_VERSION if DEFAULT_VERSION in self._keys else self._active
 
     @property
     def file_key(self) -> bytes:
-        """Schlüssel für die Datei-Verschlüsselung (Audio, Embeddings, Profile).
-
-        Aus dem Master-Key abgeleitet (HKDF), damit Pipeline, Wiedergabe und
-        Aufräumen ihn ohne Benutzer-Passwort nutzen können. Der Master-Key ist
-        damit der eigentliche Schutz der Dateien auf der Platte.
-        """
-        if self._file_key is None:
-            self._file_key = HKDF(
-                algorithm=hashes.SHA256(), length=32, salt=None, info=FILE_KEY_INFO
-            ).derive(self.master)
-        return self._file_key
+        return _derive(self.master_for(self.legacy_version), LEGACY_FILE_KEY_INFO)
 
     @property
     def db_key(self) -> bytes:
-        """Schlüssel für die Feld-Verschlüsselung in SQLite (Stufe 3)."""
-        if self._db_key is None:
-            self._db_key = HKDF(
-                algorithm=hashes.SHA256(), length=32, salt=None, info=DB_KEY_INFO
-            ).derive(self.master)
-        return self._db_key
+        return _derive(self.master_for(self.legacy_version), LEGACY_DB_KEY_INFO)
 
+    # -- DEK-Helfer (Altbestand) --------------------------------------------
     def new_dek(self) -> bytes:
         return secrets.token_bytes(DEK_BYTES)
 
     def wrap_dek(self, dek: bytes, *, aad: str) -> str:
-        """Verpackt einen DEK mit dem KEK (AES-256-GCM) → JSON-Envelope."""
-        if len(dek) != DEK_BYTES:
-            raise CryptoError("DEK muss 32 Byte lang sein.")
-        nonce = secrets.token_bytes(12)
-        sealed = AESGCM(self.kek).encrypt(nonce, dek, aad.encode("utf-8"))
-        return json.dumps(
-            {
-                "v": ENVELOPE_VERSION,
-                "kind": "dek",
-                "kid": self.key_id,
-                "n": _b64encode(nonce),
-                "c": _b64encode(sealed),
-            },
-            separators=(",", ":"),
-        )
+        """DEK mit dem aktiven KEK verpacken (Version steht im Envelope)."""
+        return seal_key(self.kek, dek, aad=aad, version=self._active, kid=self.key_id)
 
     def unwrap_dek(self, envelope: str, *, aad: str) -> bytes:
-        try:
-            payload = json.loads(envelope)
-        except (TypeError, ValueError) as exc:
-            raise CryptoError("DEK-Envelope ist kein gültiges JSON.") from exc
-        try:
-            nonce = _b64decode(str(payload["n"]))
-            sealed = _b64decode(str(payload["c"]))
-        except KeyError as exc:
-            raise CryptoError("DEK-Envelope ist unvollständig.") from exc
-        try:
-            return AESGCM(self.kek).decrypt(nonce, sealed, aad.encode("utf-8"))
-        except Exception as exc:  # noqa: BLE001 - GCM-Fehler sind alle "falscher Schlüssel"
-            raise CryptoError(
-                "Datenschlüssel konnte nicht entpackt werden (Master-Key passt nicht?)."
-            ) from exc
+        payload = parse(envelope)
+        version = str((payload or {}).get("ver") or self._active)
+        return open_key(self.kek_for(version), envelope, aad=aad)
+
+    # -- Rotation ------------------------------------------------------------
+    def rotate_master(self) -> str:
+        """Neue Master-Key-Version anlegen und aktivieren (alte bleibt lesbar)."""
+        self._ensure_state()
+        numbers = [
+            int(version[1:])
+            for version in self._keys
+            if version.startswith("v") and version[1:].isdigit()
+        ]
+        new_version = f"v{max(numbers, default=1) + 1}"
+        self._keys[new_version] = secrets.token_bytes(MASTER_KEY_BYTES)
+        self._active = new_version
+        self._write_state()
+        logger.warning(
+            "Master-Key rotiert: neue Version %s (Key-ID %s). Alte Versionen "
+            "bleiben lesbar – erst nach der Migration/Datenaktualisierung entfernen.",
+            new_version,
+            self.key_id_for(new_version),
+        )
+        return new_version
+
+    def remove_version(self, version: str) -> None:
+        """Version entfernen – **nur** wenn keine Daten mehr darauf verweisen."""
+        self._ensure_state()
+        if version == self._active:
+            raise CryptoError("Die aktive Version kann nicht entfernt werden.")
+        if version not in self._keys:
+            return
+        self._keys.pop(version)
+        self._write_state()
 
 
-def _fingerprint(master: bytes) -> str:
-    digest = hashes.Hash(hashes.SHA256())
-    digest.update(master)
-    return digest.finalize().hex()[:12]
-
-
-__all__ = ["CryptoError", "DEK_BYTES", "Keyring", "MASTER_KEY_BYTES"]
+__all__ = [
+    "ADMIN_KEK_INFO",
+    "CryptoError",
+    "DEK_BYTES",
+    "Keyring",
+    "MASTER_KEY_BYTES",
+]

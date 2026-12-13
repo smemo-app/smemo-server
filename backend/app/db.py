@@ -115,6 +115,53 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
 
+-- Schlüssel-Hierarchie (Envelope-Verschlüsselung pro Owner/Objekt)
+CREATE TABLE IF NOT EXISTS keyrings (
+    owner_id     TEXT PRIMARY KEY,
+    kek_version  TEXT NOT NULL DEFAULT 'u1',
+    created_at   TEXT NOT NULL,
+    rotated_at   TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS keyring_versions (
+    owner_id           TEXT NOT NULL,
+    kek_version        TEXT NOT NULL,
+    kek_wrapped        TEXT NOT NULL,
+    kek_admin_wrapped  TEXT NOT NULL DEFAULT '',
+    created_at         TEXT NOT NULL,
+    PRIMARY KEY (owner_id, kek_version)
+);
+CREATE INDEX IF NOT EXISTS idx_keyring_versions_owner ON keyring_versions(owner_id);
+
+-- Verpackte DEKs je Datei (envelope encryption; Header enthält denselben DEK)
+CREATE TABLE IF NOT EXISTS file_keys (
+    object_path  TEXT PRIMARY KEY,
+    owner_id     TEXT NOT NULL,
+    dek_wrapped  TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_file_keys_owner ON file_keys(owner_id);
+
+-- Manipulationssicheres Audit-Log für Admin-Zugriffe (Hash-Kette + HMAC)
+CREATE TABLE IF NOT EXISTS key_access_log (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    at            TEXT NOT NULL,
+    actor_id      TEXT NOT NULL,
+    actor_name    TEXT NOT NULL DEFAULT '',
+    action        TEXT NOT NULL,
+    target_owner  TEXT NOT NULL,
+    target_kind   TEXT NOT NULL,
+    target_id     TEXT NOT NULL DEFAULT '',
+    reason        TEXT NOT NULL DEFAULT '',
+    request_id    TEXT NOT NULL DEFAULT '',
+    details       TEXT NOT NULL DEFAULT '',
+    prev_hash     TEXT NOT NULL DEFAULT '',
+    entry_hash    TEXT NOT NULL,
+    key_version   TEXT NOT NULL DEFAULT '',
+    kid           TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_key_access_target ON key_access_log(target_owner, id);
+
 CREATE TABLE IF NOT EXISTS analyses (
     id            TEXT PRIMARY KEY,
     session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
