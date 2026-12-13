@@ -127,7 +127,10 @@ Prüfen: `docker --version` und `docker compose version`.
 
 **`.env`:** `SMEMO_API_TOKEN` ist **Pflicht** (Zugangs-Token; Launcher bzw.
 Vorinstallation erzeugen ihn). Optional lässt sich das Startpasswort des
-`admin`-Kontos vorgeben: `SMEMO_ADMIN_INITIAL_PASSWORD` (leer = `admin`/`admin`).
+`admin`-Kontos vorgeben: `SMEMO_ADMIN_INITIAL_PASSWORD`. Ohne Vorgabe wird ein
+**zufälliges** Passwort erzeugt und in `<data>/initial-admin-password.txt` (0600)
+abgelegt (der Pfad steht im Startlog); nur mit `SMEMO_ALLOW_DEFAULT_ADMIN=true`
+gilt bewusst `admin`/`admin`.
 
 ### Einrichtung per Setup-Assistent (CLI)
 
@@ -309,8 +312,10 @@ Optionen: `-NoBuild`, `-SkipModelPull`, `-SkipModelDownload`, `-NoBrowser`,
    die Installation läuft im Hauptfenster (Protokoll dort), danach wird erneut geprüft.
 2. **Zugang** – Zugangs-Token (`SMEMO_API_TOKEN`) anzeigen, **kopieren** oder
    **neu erzeugen** (macht bestehende Client-/App-Zugänge ungültig, mit Rückfrage)
-   sowie das **Startpasswort des Admin-Kontos** setzen (`SMEMO_ADMIN_INITIAL_PASSWORD`,
-   leer = Standard `admin`/`admin`; gilt nur bei neuer, leerer Datenbank).
+   sowie das **Startpasswort des Admin-Kontos** setzen (`SMEMO_ADMIN_INITIAL_PASSWORD`;
+   leer = zufälliges Passwort in `<data>/initial-admin-password.txt`, gilt nur bei
+   neuer, leerer Datenbank). `SMEMO_ALLOW_DEFAULT_ADMIN=true` erlaubt bewusst
+   `admin`/`admin` (nur Entwicklung).
 3. **Netzwerk & TLS** – nur lokal oder LAN mit TLS; erzeugt lokale CA +
    Server-Zertifikat inkl. Export/Anleitung (`certs/INSTALL.txt`).
 4. **Modelle (Hardware)** – liest CPU-Kerne, RAM und Grafikkarte und **empfiehlt ein
@@ -722,8 +727,10 @@ python3 scripts/fetch_models.py
 `sudo ./scripts/docker-access.sh fix` – unter Windows entfällt das (Docker Desktop,
 Button „Docker-Zugriff einrichten“).
 
-Ohne Token startet Smemo im „Local-Only“-Modus (nur 127.0.0.1, keine Authentifizierung).
-Sobald `SMEMO_API_TOKEN` gesetzt ist, verlangt jede `/api/*`-Route den Token.
+**Fail-closed:** Ohne `SMEMO_API_TOKEN` startet der Server **nicht** (Ausnahme:
+`SMEMO_ALLOW_INSECURE=true`, nur Tests/Entwicklung – wird laut geloggt). Sobald
+der Token gesetzt ist, verlangt der Gate-Zugang ihn; jede `/api/*`-Route verlangt
+zusätzlich eine Anmeldung (oder den Token, wenn `SMEMO_BREAK_GLASS=true`).
 
 ### Aufnahme-Client (Mikrofon + Systemaudio)
 
@@ -1031,10 +1038,12 @@ Modell und CPU länger; der Smoke-Test pollt bis zu 90 s.
 
 Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
 
-* Beim ersten Start wird **`admin`** angelegt. **Standard-Login: Benutzer `admin`,
-  Passwort `admin`** (kein Zwangswechsel, damit der Einstieg sofort klappt).
-  Eigenes Startpasswort vor dem ersten Start: `SMEMO_ADMIN_INITIAL_PASSWORD` in `.env`.
-  Bitte nach dem ersten Login unter **Konto → Passwort ändern** ersetzen.
+* Beim ersten Start wird **`admin`** angelegt. Startpasswort:
+  `SMEMO_ADMIN_INITIAL_PASSWORD` aus der `.env`; ohne Vorgabe erzeugt das Backend
+  ein **zufälliges** Passwort und legt es in `<data>/initial-admin-password.txt`
+  (0600) ab – der Pfad steht im Startlog. Nach dem ersten Login unter
+  **Konto → Passwort ändern** ersetzen (die Datei verschwindet dabei).
+  Nur `SMEMO_ALLOW_DEFAULT_ADMIN=true` erlaubt bewusst `admin`/`admin` (Entwicklung).
 * **Administratoren** sehen alle Aufnahmen und verwalten Benutzer
   (`/users` → „Benutzerverwaltung“): anlegen, Rolle wechseln, deaktivieren,
   Passwort setzen, löschen.
@@ -1046,9 +1055,11 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
   weder die Login-Seite noch `POST /api/auth/login` erreichbar. Im Cookie liegt
   nur der **SHA-256-Digest** (`smemo_gate`, HttpOnly), nie der Token selbst.
   Danach ist die **Benutzer-Anmeldung Pflicht**: ein Gate-Cookie allein liefert
-  keine Daten (`/api/*` → 401). CLI/Recorder nutzen `X-API-Token` weiterhin als
-  Gate **und** Break-Glass-Zugang.
-* Der bisherige `SMEMO_API_TOKEN` bleibt als **Break-Glass-Zugang** (Admin) gültig.
+  keine Daten (`/api/*` → 401). CLI/Recorder nutzen `X-API-Token` als Gate; Admin
+  wird der Token nur mit `SMEMO_BREAK_GLASS=true` (Standard: `false`).
+* Fehlversuche an Gate/Login werden je Client-IP begrenzt
+  (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
+  `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS` = 300 s) → `429` mit `Retry-After`.
 
 **Master-Key (wichtig!):** Für die Verschlüsselung wird beim ersten Start
 `data/keys/master.key` erzeugt (oder `SMEMO_MASTER_KEY_FILE` / Docker-Secret).
@@ -1104,8 +1115,8 @@ python scripts/set_password.py --user admin --password "MeinSicheresPasswort123"
 
 * **Pre-Secret ist Pflicht:** `SMEMO_API_TOKEN` muss gesetzt sein – ohne ihn startet
   das Backend nicht (Fail-closed). `SMEMO_GATE_MODE=drop` lässt den Server ohne
-  gültigen Token mit leerem `404` antworten; `SMEMO_BREAK_GLASS=false` nimmt dem
-  Token die Adminrechte (nur noch Benutzeranmeldung).
+  gültigen Token mit leerem `404` antworten; `SMEMO_BREAK_GLASS=true` gibt dem
+  Token zusätzlich Adminrechte (Standard: aus – es gilt die Benutzeranmeldung).
 * **LAN nur mit TLS:** Setup-Assistent → „LAN mit TLS“ erzeugt lokale CA +
   Server-Zertifikat (`certs/`, inkl. PFX-Export und Anleitung in `certs/INSTALL.txt`)
   und schaltet Caddy als TLS-Proxy frei (`https://<host>:8443`).

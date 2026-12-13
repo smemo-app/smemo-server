@@ -195,9 +195,17 @@ class Settings(BaseSettings):
     # * ``drop``    – leeres 404 ohne jeden Inhalt (Server verrät nichts)
     gate_mode: str = "explain"
     # Der Pre-Secret gilt zusätzlich als Admin-Break-Glass (CLI, Aufnahme-Client,
-    # App). Für Installationen mit Benutzerkonten bewusst abschalten
-    # (``SMEMO_BREAK_GLASS=false``) – dann zählt nur noch die Anmeldung.
-    break_glass: bool = True
+    # App). Aus Sicherheitsgründen ist das **standardmäßig aus**; wer den Token
+    # bewusst als Admin-Zugang für Client/App nutzt, setzt
+    # ``SMEMO_BREAK_GLASS=true`` (die Setup-Assistenten tun das nur lokal).
+    break_glass: bool = False
+    # Erlaubt den dokumentierten Standard-Login ``admin``/``admin``. Ohne diese
+    # Option wird beim ersten Start ein ZUFÄLLIGES Startpasswort erzeugt und in
+    # ``<data>/initial-admin-password.txt`` (Rechte 0600) abgelegt.
+    allow_default_admin: bool = False
+    # Einfaches Rate-Limit für Gate und Login (pro Client-IP/Zeitfenster).
+    auth_rate_limit_attempts: int = 10
+    auth_rate_limit_window_seconds: int = 300
 
     # --- Netzwerk/TLS (LAN-Betrieb) -----------------------------------------
     # Öffentliche Adresse hinter TLS, z. B. ``https://smemo.lan:8443``.
@@ -396,6 +404,15 @@ class Settings(BaseSettings):
         if self.master_key_file:
             return Path(self.master_key_file).expanduser()
         return self.data_root / "keys" / "master.key"
+
+    @property
+    def initial_admin_password_file(self) -> Path:
+        """Startpasswort des Admin-Kontos (nur wenn keines vorgegeben wurde).
+
+        Die Datei entsteht beim ersten Start mit zufälligem Passwort, hat die
+        Rechte 0600 und wird nach dem ersten Passwortwechsel gelöscht.
+        """
+        return self.data_root / "initial-admin-password.txt"
 
     @property
     def whisper_dir(self) -> Path:

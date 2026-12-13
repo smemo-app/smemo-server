@@ -25,6 +25,7 @@ from ..auth import (
 from ..config import __version__ as app_version
 from ..exporters import FORMATS
 from ..llm import is_local_llm_url
+from ..ratelimit import RateLimiter
 from ..security import (
     GATE_COOKIE,
     TOKEN_COOKIE,
@@ -88,6 +89,49 @@ def _cookie_secure(request: Request) -> bool:
     """``Secure``-Flag: hinter TLS immer, sonst abhängig vom Schema."""
     settings = context(request).settings
     return settings.cookie_secure_always or request.url.scheme == "https"
+
+
+# -- Rate-Limit (Gate/Login) ---------------------------------------------------
+RATE_LIMIT_DETAIL = "Zu viele Fehlversuche – bitte einen Moment warten."
+
+
+def _client_host(request: Request) -> str:
+    client = request.client
+    host = (client.host if client and client.host else "").strip()
+    return host or "unbekannt"
+
+
+def _auth_limiter(request: Request) -> RateLimiter | None:
+    return getattr(request.app.state, "auth_limiter", None)
+
+
+def _limit_key(request: Request, scope: str) -> str:
+    return f"{scope}:{_client_host(request)}"
+
+
+def _check_auth_limit(request: Request, scope: str) -> None:
+    limiter = _auth_limiter(request)
+    if limiter is None:
+        return
+    allowed, retry_after = limiter.check(_limit_key(request, scope))
+    if not allowed:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=RATE_LIMIT_DETAIL,
+            headers={"Retry-After": str(max(1, int(retry_after)))},
+        )
+
+
+def _register_auth_failure(request: Request, scope: str) -> None:
+    limiter = _auth_limiter(request)
+    if limiter is not None:
+        limiter.register(_limit_key(request, scope))
+
+
+def _reset_auth_limit(request: Request, scope: str) -> None:
+    limiter = _auth_limiter(request)
+    if limiter is not None:
+        limiter.reset(_limit_key(request, scope))
 
 
 def _set_auth_cookies(response: Response, request: Request, token: str, csrf: str) -> None:
@@ -157,12 +201,15 @@ async def auth_gate(request: Request, payload: GateRequest) -> Response:
     settings = context(request).settings
     if not settings.token_required:
         return JSONResponse({"ok": True, "gate_required": False})
+    _check_auth_limit(request, "gate")
     provided = (payload.token or "").strip()
     if not provided or not secrets.compare_digest(provided, settings.api_token):
+        _register_auth_failure(request, "gate")
         await asyncio.sleep(0.2)  # bremst Rate-Versuche
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, detail="Ungültiger Zugangs-Token."
         )
+    _reset_auth_limit(request, "gate")
     response = JSONResponse({"ok": True, "gate_required": True})
     response.set_cookie(
         GATE_COOKIE,
@@ -204,6 +251,8 @@ async def login(request: Request, payload: LoginRequest) -> Response:
     """Anmeldung per Benutzerkonto (Mehrbenutzer) oder per API-Token."""
     ctx = context(request)
     settings = ctx.settings
+    # Fehlversuche je Client-IP begrenzen (ergänzt die Kontosperre).
+    _check_auth_limit(request, "login")
 
     # Zugangs-Token (Gate): ohne gültigen Token ist keine Anmeldung möglich.
     if settings.multi_user and settings.token_required and not gate_token_ok(request, settings):
@@ -227,8 +276,10 @@ async def login(request: Request, payload: LoginRequest) -> Response:
                 payload.username or "", payload.password or ""
             )
         except AuthError as exc:
+            _register_auth_failure(request, "login")
             await asyncio.sleep(0.2)  # bremst Rate-Versuche
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+        _reset_auth_limit(request, "login")
         response = JSONResponse(
             {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
         )
@@ -240,8 +291,10 @@ async def login(request: Request, payload: LoginRequest) -> Response:
     if not settings.token_required:
         return JSONResponse({"ok": True, "token_required": False})
     if not provided or not secrets.compare_digest(provided, settings.api_token):
+        _register_auth_failure(request, "login")
         await asyncio.sleep(0.3)  # bremst Rate-Versuche
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Ungültiger Token.")
+    _reset_auth_limit(request, "login")
     response = JSONResponse({"ok": True, "token_required": True})
     response.set_cookie(
         # Nur der Digest liegt im Cookie – der Token selbst nie im Browserprofil.

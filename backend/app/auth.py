@@ -18,6 +18,7 @@ import logging
 import os
 import secrets
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from argon2 import PasswordHasher
@@ -91,6 +92,27 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def write_initial_password(path: Path, password: str) -> Path:
+    """Startpasswort mit Rechten 0600 ablegen (nie im Log).
+
+    Die Datei wird bewusst **nicht** überschrieben: existiert sie bereits, gilt
+    das dort hinterlegte Passwort weiter.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return target
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(password + "\n")
+    try:  # Windows kennt keine 0600-Rechte - best effort
+        os.chmod(target, 0o600)
+    except OSError:  # pragma: no cover - Windows/Container
+        pass
+    return target
+
+
 def public_user(user: dict[str, Any]) -> dict[str, Any]:
     """Benutzer ohne Hashes/Schlüssel für API/UI."""
     return {
@@ -131,31 +153,54 @@ class AuthService:
     def bootstrap_admin(self) -> str | None:
         """Legt beim ersten Start den Admin an und übernimmt Bestands-Sessions.
 
-        Standard-Zugang ist **admin / admin** (lokale Installation). Ein eigenes
-        Startpasswort lässt sich vor dem ersten Start über
-        ``SMEMO_ADMIN_INITIAL_PASSWORD`` setzen; ein Zwangswechsel findet nicht
-        statt, damit der Standard-Login direkt funktioniert.
+        Das Startpasswort kommt aus ``SMEMO_ADMIN_INITIAL_PASSWORD``. Ist dort
+        nichts gesetzt, wird **kein** Standardpasswort vergeben, sondern ein
+        zufälliges erzeugt und in ``<data>/initial-admin-password.txt`` (0600)
+        abgelegt – der Pfad, nie das Passwort, landet im Log. Nur mit
+        ``SMEMO_ALLOW_DEFAULT_ADMIN=true`` gilt bewusst der dokumentierte
+        Standard-Login ``admin``/``admin`` (lokale Entwicklung).
         """
         if repo.count_users(self.db) > 0:
             return None
         from_env = (os.environ.get("SMEMO_ADMIN_INITIAL_PASSWORD") or "").strip()
-        password = from_env or DEFAULT_ADMIN_PASSWORD
+        generated = False
+        if from_env:
+            password = from_env
+        elif self.settings.allow_default_admin:
+            password = DEFAULT_ADMIN_PASSWORD
+            logger.warning(
+                "SMEMO_ALLOW_DEFAULT_ADMIN=true: Standard-Login 'admin'/'admin' aktiv. "
+                "Nur für lokale Entwicklung – Passwort nach dem ersten Login ändern."
+            )
+        else:
+            password = secrets.token_urlsafe(18)
+            generated = True
         user = self.create_user(
             username=DEFAULT_ADMIN_USERNAME,
             password=password,
             role=ROLE_ADMIN,
-            must_change_password=False,
+            must_change_password=generated,
             enforce_policy=False,
         )
         adopted = repo.assign_orphan_sessions(self.db, str(user["id"]))
-        logger.warning(
-            "Benutzerverwaltung aktiv: Admin '%s' angelegt%s. "
-            "Startpasswort aus SMEMO_ADMIN_INITIAL_PASSWORD verwenden "
-            "(ohne Vorgabe gilt der dokumentierte Standard). "
-            "Passwort bitte auf der Konto-Seite /users ändern.",
-            DEFAULT_ADMIN_USERNAME,
-            f", {adopted} bestehende Aufnahme(n) übernommen" if adopted else "",
-        )
+        if generated:
+            path = write_initial_password(self.settings.initial_admin_password_file, password)
+            logger.warning(
+                "Benutzerverwaltung aktiv: Admin '%s' mit zufälligem Startpasswort angelegt. "
+                "Passwort steht in %s (Rechte 0600). Nach dem ersten Login ändern – "
+                "die Datei wird dabei gelöscht. Alternativ vor dem ersten Start "
+                "SMEMO_ADMIN_INITIAL_PASSWORD setzen.",
+                DEFAULT_ADMIN_USERNAME,
+                path,
+            )
+        else:
+            logger.warning(
+                "Benutzerverwaltung aktiv: Admin '%s' angelegt%s. "
+                "Startpasswort aus SMEMO_ADMIN_INITIAL_PASSWORD verwenden. "
+                "Passwort bitte auf der Konto-Seite /users ändern.",
+                DEFAULT_ADMIN_USERNAME,
+                f", {adopted} bestehende Aufnahme(n) übernommen" if adopted else "",
+            )
         return None
 
     # -- Benutzer ------------------------------------------------------------
@@ -209,6 +254,14 @@ class AuthService:
             locked_until=None,
         )
         repo.delete_user_sessions(self.db, user_id)
+        self._discard_initial_password()
+
+    def _discard_initial_password(self) -> None:
+        """Startpasswort-Datei nach dem ersten Wechsel entfernen (kein Secret liegen lassen)."""
+        try:
+            self.settings.initial_admin_password_file.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def change_password(self, user_id: str, current: str, new: str) -> None:
         user = repo.get_user(self.db, user_id)
@@ -269,9 +322,13 @@ class AuthService:
             raise AuthError("Benutzername oder Passwort falsch.")
         locked_until = user.get("locked_until")
         if locked_until and str(locked_until) > utcnow().isoformat(timespec="seconds"):
-            raise AuthError("Konto ist vorübergehend gesperrt – bitte später erneut versuchen.")
+            # Keine Auskunft über den Kontozustand (verhindert Enumeration);
+            # der Grund bleibt im Log nachvollziehbar.
+            logger.warning("Anmeldung für gesperrtes Konto: %s", user.get("username"))
+            raise AuthError("Benutzername oder Passwort falsch.")
         if not bool(user.get("is_active", 1)):
-            raise AuthError("Konto ist deaktiviert.")
+            logger.warning("Anmeldung für deaktiviertes Konto: %s", user.get("username"))
+            raise AuthError("Benutzername oder Passwort falsch.")
 
         if not verify_password(str(user["password_hash"]), password or ""):
             attempts = int(user.get("failed_attempts") or 0) + 1
@@ -371,4 +428,5 @@ __all__ = [
     "token_digest",
     "validate_password",
     "verify_password",
+    "write_initial_password",
 ]

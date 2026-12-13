@@ -56,15 +56,25 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
     Benutzernamen, Audit-/Login-Zeitstempel in der DB.
   * **Rollen**: `admin` (verwaltet Benutzer + sieht alle Aufnahmen) und `user`
     (sieht **nur eigene** Sessions, serverseitig erzwungen).
-  * Beim ersten Start wird `admin` angelegt: Standard-Login **`admin` / `admin`**
-    (kein Zwangswechsel). `SMEMO_ADMIN_INITIAL_PASSWORD` überschreibt das Passwort
-    vor dem ersten Start. Das Standard-Passwort nach dem ersten Login ändern
-    (`/users`) oder per `scripts/set_password.py`.
+  * Beim ersten Start wird `admin` angelegt. Das Startpasswort kommt aus
+    `SMEMO_ADMIN_INITIAL_PASSWORD`; ist nichts gesetzt, wird ein **zufälliges**
+    Passwort erzeugt und in `<data>/initial-admin-password.txt` (0600) abgelegt
+    (der Pfad, nie das Passwort, steht im Log; die Datei verschwindet beim ersten
+    Passwortwechsel). Nur mit `SMEMO_ALLOW_DEFAULT_ADMIN=true` gilt bewusst der
+    Standard-Login **`admin` / `admin`** (lokale Entwicklung).
 * **Shared-Token (`SMEMO_MULTI_USER=false`):** wie bisher ein Token für alles
-  (Altbetrieb/Tests). Im Benutzermodus gilt der Token zusätzlich als
-  **Break-Glass-Zugang** (Admin) – abschaltbar über `SMEMO_BREAK_GLASS=false`
-  (empfohlen, sobald Benutzerkonten genutzt werden). Im Cookie `smemo_token`
-  liegt nur der **SHA-256-Digest**, nie der Token selbst.
+  (Altbetrieb/Tests). Im Benutzermodus ist der Token als **Break-Glass-Zugang**
+  (Admin) **standardmäßig aus**; nur mit `SMEMO_BREAK_GLASS=true` gilt er
+  weiterhin als Admin (für Token-basierte Clients/App – lokal bewusst setzen).
+  Im Cookie `smemo_token` liegt nur der **SHA-256-Digest**, nie der Token selbst.
+  * Folge für Token-Clients: Der Aufnahme-Client meldet sich ohne Break-Glass mit
+    Benutzerkonto an; die mobile App kennt (noch) keine Anmeldung und benötigt
+    daher `SMEMO_BREAK_GLASS=true` oder eine künftige Konto-Unterstützung.
+* **Rate-Limit**: `/api/auth/gate` und `/api/auth/login` zählen Fehlversuche je
+  Client-IP (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
+  `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS`, Standard 300 s) und antworten danach
+  mit `429` + `Retry-After`. Gesperrte/deaktivierte Konten melden bewusst
+  dieselbe Fehlermeldung wie falsche Zugangsdaten (keine Enumeration).
 
 **2a-2. Zugangs-Token (Gate) im Mehrbenutzer-Betrieb**
 
@@ -130,8 +140,9 @@ Mandantentrennung bleibt davon unberührt.
 * **Dateien** (Audio, Embeddings, Profile) sind ohne den alten Key verloren –
   Wiedergabe liefert `409`, die Pipeline setzt betroffene Sessions auf `failed`
   mit Hinweis auf `data/keys/master.key`.
-* **DB-Felder** (Titel, Transkripte, Analysen, Labels) bleiben lesbar, weil sie
-  noch im Klartext liegen (Stufe 3).
+* **DB-Felder** (Titel, Transkripte, Analysen, Labels) sind ohne den alten
+  Master-Key ebenfalls nicht mehr lesbar (Feld-Sealing, Stufe 3); reiner
+  Klartext-Altbestand aus der Zeit vor Stufe 3 bleibt lesbar.
 * **Logins** bleiben gültig (Argon2, unabhängig vom Master-Key). Die verpackten
   Benutzer-DEKs sind nicht mehr entpackbar und werden per
   `python scripts/repair_keys.py` neu ausgestellt (bisher ungenutzt → kein

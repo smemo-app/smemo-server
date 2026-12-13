@@ -58,6 +58,17 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_ALLOW_INSECURE", "Sicherheit", "Nur Tests: Start ohne Pre-Secret"),
     EnvKey("SMEMO_GATE_MODE", "Sicherheit", "explain | drop"),
     EnvKey("SMEMO_BREAK_GLASS", "Sicherheit", "Pre-Secret gilt als Admin"),
+    EnvKey(
+        "SMEMO_ALLOW_DEFAULT_ADMIN",
+        "Sicherheit",
+        "Nur Entwicklung: Standard-Login admin/admin erlauben",
+    ),
+    EnvKey("SMEMO_AUTH_RATE_LIMIT_ATTEMPTS", "Sicherheit", "Fehlversuche je IP/Fenster"),
+    EnvKey(
+        "SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS",
+        "Sicherheit",
+        "Zeitfenster des Login-Rate-Limits",
+    ),
     # -- Datenbank (vorbereitet) --------------------------------------------
     EnvKey("SMEMO_DB_ENGINE", "Datenbank", "sqlite | postgresql | mariadb | mssql"),
     EnvKey("SMEMO_DB_HOST", "Datenbank", "Host der Server-Datenbank"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,9 @@ USER_PASSWORD = "BenutzerPasswort123"
 NEW_PASSWORD = "NeuesPasswort12345"
 
 
-def _settings(tmp_path: Path, *, multi_user: bool = True) -> Settings:
+def _settings(
+    tmp_path: Path, *, multi_user: bool = True, allow_default_admin: bool = False
+) -> Settings:
     return Settings(
         data_dir=tmp_path / "data",
         models_dir=tmp_path / "models",
@@ -28,6 +31,7 @@ def _settings(tmp_path: Path, *, multi_user: bool = True) -> Settings:
         api_token="",
         multi_user=multi_user,
         allow_insecure=True,
+        allow_default_admin=allow_default_admin,
         max_upload_mb=8,
         max_chunk_mb=4,
     )
@@ -104,18 +108,53 @@ def test_admin_bootstrap_and_login(users_client: TestClient) -> None:
     assert users_client.get("/api/sessions").status_code == 200
 
 
-def test_bootstrap_uses_default_admin_admin(
+def test_bootstrap_generates_random_password_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ohne ``SMEMO_ADMIN_INITIAL_PASSWORD`` gilt der Standard-Login admin/admin."""
+    """Ohne Vorgabe: zufälliges Startpasswort in Datei (0600), kein admin/admin."""
 
     monkeypatch.delenv("SMEMO_ADMIN_INITIAL_PASSWORD", raising=False)
-    app = create_app(_settings(tmp_path))
+    monkeypatch.delenv("SMEMO_ALLOW_DEFAULT_ADMIN", raising=False)
+    settings = _settings(tmp_path)
+    app = create_app(settings)
+    password_file = settings.initial_admin_password_file
+    assert password_file.is_file()
+    secret = password_file.read_text(encoding="utf-8").strip()
+    assert len(secret) >= 16
+    if os.name != "nt":
+        assert password_file.stat().st_mode & 0o777 == 0o600
+
     with TestClient(app) as client:
+        weak = client.post(
+            "/api/auth/login", json={"username": "admin", "password": "admin"}
+        )
+        assert weak.status_code == 401
+        payload = _login(client, "admin", secret)
+        assert payload["user"]["role"] == "admin"
+        assert payload["user"]["must_change_password"] is True
+        changed = client.post(
+            "/api/auth/password",
+            json={"current_password": secret, "new_password": NEW_PASSWORD},
+            headers=_csrf(client),
+        )
+        assert changed.status_code == 200, changed.text
+    # Nach dem ersten Wechsel liegt kein Startpasswort mehr auf der Platte.
+    assert not password_file.exists()
+
+
+def test_default_admin_admin_requires_explicit_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``SMEMO_ALLOW_DEFAULT_ADMIN=true`` erlaubt bewusst den Standard-Login."""
+
+    monkeypatch.delenv("SMEMO_ADMIN_INITIAL_PASSWORD", raising=False)
+    monkeypatch.setenv("SMEMO_ALLOW_DEFAULT_ADMIN", "true")
+    settings = _settings(tmp_path, allow_default_admin=True)
+    with TestClient(create_app(settings)) as client:
         payload = _login(client, "admin", "admin")
-        assert payload["user"]["username"] == "admin"
         assert payload["user"]["role"] == "admin"
         assert payload["user"]["must_change_password"] is False
+    assert not settings.initial_admin_password_file.exists()
 
 
 def test_weak_password_is_rejected_for_new_users(users_client: TestClient) -> None:

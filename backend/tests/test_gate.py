@@ -26,6 +26,8 @@ def gate_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             llm_backend="mock",
             api_token=TOKEN,
             multi_user=True,
+            # Bewusst aktiv: dieser Block prüft den Token als Break-Glass-Zugang.
+            break_glass=True,
         )
     )
     with TestClient(app) as client:
@@ -125,6 +127,7 @@ def drop_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             llm_backend="mock",
             api_token=TOKEN,
             multi_user=True,
+            break_glass=True,
             gate_mode="drop",
         )
     )
@@ -199,6 +202,34 @@ def test_token_cookie_stores_only_digest(tmp_path: Path) -> None:
 def test_foreign_host_header_is_rejected(gate_client: TestClient) -> None:
     response = gate_client.get("/api/health", headers={"host": "evil.example"})
     assert response.status_code == 400
+
+
+def test_login_is_rate_limited(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wiederholte Fehlversuche je Client-IP enden mit 429 + Retry-After."""
+    monkeypatch.setenv("SMEMO_ADMIN_INITIAL_PASSWORD", ADMIN_PASSWORD)
+    app = create_app(
+        Settings(
+            data_dir=tmp_path / "data-rate",
+            models_dir=tmp_path / "models-rate",
+            stt_engine="mock",
+            diarization_engine="mock",
+            llm_backend="mock",
+            api_token="",
+            multi_user=True,
+            allow_insecure=True,
+            auth_rate_limit_attempts=2,
+            auth_rate_limit_window_seconds=60,
+        )
+    )
+    with TestClient(app) as client:
+        payload = {"username": "admin", "password": "definitiv-falsch"}
+        assert client.post("/api/auth/login", json=payload).status_code == 401
+        assert client.post("/api/auth/login", json=payload).status_code == 401
+        blocked = client.post("/api/auth/login", json=payload)
+        assert blocked.status_code == 429
+        assert blocked.headers["retry-after"]
+        # Auch der Token-Login (Altbetrieb) nutzt denselben Zähler.
+        assert client.post("/api/auth/login", json={"token": "falsch"}).status_code == 429
 
 
 def test_cross_origin_write_is_rejected(gate_client: TestClient) -> None:

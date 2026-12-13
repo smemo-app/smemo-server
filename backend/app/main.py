@@ -37,6 +37,7 @@ from .db_crypto import FieldCodec
 from .engines import build_engines
 from .llm import build_llm_router
 from .pipeline import AnalysisService, LiveTranscriber, PipelineRunner, PipelineWorker
+from .ratelimit import RateLimiter
 from .security import gate_token_ok, require_token
 from .storage import Storage
 from .utils import utcnow
@@ -96,6 +97,7 @@ def validate_settings(settings: Settings) -> None:
     ``SMEMO_ALLOW_INSECURE=1`` ist die einzige Ausnahme (Tests/Entwicklung) und
     wird laut geloggt – so entsteht kein stiller Offen-Betrieb.
     """
+    _warn_unsafe_network(settings)
     if settings.token_required:
         return
     if settings.allow_insecure:
@@ -108,6 +110,21 @@ def validate_settings(settings: Settings) -> None:
         "SMEMO_API_TOKEN (Pre-Secret) fehlt – der Server startet ohne Zugangs-Token "
         "nicht. Token setzen, z. B.: python -c \"import secrets;print(secrets.token_urlsafe(32))\" "
         "Für Tests/Entwicklung bewusst SMEMO_ALLOW_INSECURE=1 setzen."
+    )
+
+
+def _warn_unsafe_network(settings: Settings) -> None:
+    """Nicht-Loopback-Bindung ohne TLS ist ein Fehlkonfigurationsrisiko."""
+    host = (settings.host or "").strip().lower()
+    if host in {"127.0.0.1", "localhost", "::1", "[::1]", ""}:
+        return
+    if settings.https_enabled:
+        return
+    logger.warning(
+        "SMEMO_HOST=%s bindet die API außerhalb von Loopback, aber es ist kein "
+        "TLS/public_origin konfiguriert. Die Oberfläche nur über den TLS-Proxy "
+        "erreichbar machen (Caddy) – unverschlüsseltes LAN vermeiden.",
+        settings.host,
     )
 
 
@@ -318,6 +335,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.context = context
+    # Rate-Limit für Gate/Login: Fehlversuche je Client-IP und Zeitfenster.
+    app.state.auth_limiter = RateLimiter(
+        attempts=max(1, settings.auth_rate_limit_attempts),
+        window_seconds=max(10.0, float(settings.auth_rate_limit_window_seconds)),
+    )
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals["asset_version"] = _asset_version()
     app.state.templates = templates

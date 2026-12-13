@@ -421,8 +421,9 @@ class SetupWizardDialog(tk.Toplevel):
             page,
             "ADMIN-KONTO",
             "Startpasswort des Kontos „admin“. Es gilt nur beim ersten Start mit neuer, "
-            "leerer Datenbank – ein bestehendes Konto bleibt unverändert. Leer = "
-            "Standard admin/admin (bitte nach dem ersten Login ändern).",
+            "leerer Datenbank – ein bestehendes Konto bleibt unverändert. Leer = es wird "
+            "ein zufälliges Passwort erzeugt und in <data>/initial-admin-password.txt "
+            "abgelegt (Pfad im Startlog; nach dem ersten Login ändern).",
         )
         form = tk.Frame(admin, background=colors["card"])
         form.pack(fill="x", pady=(8, 0))
@@ -1086,7 +1087,7 @@ class SetupWizardDialog(tk.Toplevel):
                 + (
                     "eigenes Passwort vorgemerkt"
                     if admin
-                    else "Standard admin/admin (ändern!)"
+                    else "zufälliges Startpasswort (Datei, 0600)"
                 ),
                 f"Whisper-Modell       {whisper} · {device} · {compute}",
                 f"KI-Auswertung (LLM)  {llm}",
