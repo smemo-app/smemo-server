@@ -75,6 +75,11 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
   `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS`, Standard 300 s) und antworten danach
   mit `429` + `Retry-After`. Gesperrte/deaktivierte Konten melden bewusst
   dieselbe Fehlermeldung wie falsche Zugangsdaten (keine Enumeration).
+* **Selbst-Registrierung:** Wer den Zugangs-Token (Gate) vorgelegt hat, kann unter
+  `/register` bzw. `POST /api/auth/register` ein Konto anlegen. Neue Konten
+  erhalten **immer** die Rolle `user` (Adminrechte vergibt nur ein Admin), die
+  Registrierung ist rate-limitiert und meldet direkt an. Abschaltbar über
+  `SMEMO_ALLOW_REGISTRATION=false`.
 
 **2a-2. Zugangs-Token (Gate) im Mehrbenutzer-Betrieb**
 

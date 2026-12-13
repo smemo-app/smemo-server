@@ -37,6 +37,11 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_LOG_LEVEL", "Betrieb", "DEBUG | INFO | WARNING | ERROR"),
     EnvKey("SMEMO_ENABLE_DOCS", "Betrieb", "/api/docs einschalten"),
     EnvKey("SMEMO_MULTI_USER", "Betrieb", "Benutzerkonten statt gemeinsamem Token"),
+    EnvKey(
+        "SMEMO_ALLOW_REGISTRATION",
+        "Betrieb",
+        "Selbst-Registrierung mit Gate-Token (Rolle user)",
+    ),
     EnvKey("SMEMO_ENCRYPT_FILES", "Betrieb", "Audio/Embeddings verschlüsseln"),
     EnvKey("SMEMO_MASTER_KEY_FILE", "Betrieb", "Master-Key (z. B. Docker-Secret)"),
     EnvKey("SMEMO_ADMIN_KEY_FILE", "Sicherheit", "Separater Admin-KEK (Recovery)"),

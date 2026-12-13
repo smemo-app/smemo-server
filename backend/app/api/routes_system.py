@@ -80,6 +80,13 @@ class GateRequest(BaseModel):
     token: str = Field(min_length=1, max_length=256)
 
 
+class RegisterRequest(BaseModel):
+    """Selbst-Registrierung: Konto anlegen (nur mit gültigem Gate-Token)."""
+
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=8, max_length=256)
+
+
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=8, max_length=256)
@@ -190,6 +197,7 @@ async def auth_status(request: Request) -> dict:
         "gate_mode": settings.gate_mode,
         "allow_insecure": settings.allow_insecure,
         "break_glass": settings.break_glass,
+        "registration": bool(settings.multi_user and settings.allow_registration),
         "public_origin": settings.public_origin_url,
         "https": settings.https_enabled or request.url.scheme == "https",
     }
@@ -220,6 +228,51 @@ async def auth_gate(request: Request, payload: GateRequest) -> Response:
         max_age=max(60, settings.session_ttl_hours * 3600),
         path="/",
     )
+    return response
+
+
+@public_router.post("/auth/register")
+async def register(request: Request, payload: RegisterRequest) -> Response:
+    """Selbst-Registrierung: mit gültigem Gate-Token ein Benutzerkonto anlegen.
+
+    Legt **immer** die Rolle ``user`` an (nie Admin) und meldet direkt an.
+    Ohne Gate-Token, bei deaktivierten Konten oder abgeschalteter Registrierung
+    wird der Wunsch abgelehnt.
+    """
+    ctx = context(request)
+    settings = ctx.settings
+    if not settings.multi_user:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Benutzerkonten sind deaktiviert (SMEMO_MULTI_USER=false).",
+        )
+    if not settings.allow_registration:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Selbst-Registrierung ist deaktiviert (SMEMO_ALLOW_REGISTRATION=false).",
+        )
+    if settings.token_required and not gate_token_ok(request, settings):
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Zugangs-Token erforderlich – bitte zuerst den gemeinsamen Token "
+                "auf der Zugangsseite eingeben."
+            ),
+        )
+    _check_auth_limit(request, "register")
+    try:
+        ctx.auth.register(payload.username, payload.password)
+        user, token, csrf = ctx.auth.login(payload.username, payload.password)
+    except AuthError as exc:
+        _register_auth_failure(request, "register")
+        await asyncio.sleep(0.2)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _reset_auth_limit(request, "register")
+    response = JSONResponse(
+        {"ok": True, "user": user, "csrf_token": csrf, "registered": True}
+    )
+    _set_auth_cookies(response, request, token, csrf)
     return response
 
 

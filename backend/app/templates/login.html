@@ -17,6 +17,13 @@
     <button type="submit" class="button primary">Anmelden</button>
   </form>
 
+  <hr class="login-separator" />
+  <p class="muted hidden" id="register-link-row">
+    Noch kein Konto?
+    <a href="/register" id="register-link">Konto erstellen</a>
+    <span class="muted">(Zugangs-Token dieser Installation nötig)</span>
+  </p>
+
   <hr class="login-separator hidden" id="login-separator" />
   <p class="muted hidden" id="token-hint">
     Alternativ der gemeinsame API-Token aus <code>.env</code> (Break-Glass-Zugang).

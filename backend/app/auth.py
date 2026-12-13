@@ -255,6 +255,15 @@ class AuthService:
     def list_users(self) -> list[dict[str, Any]]:
         return [public_user(user) for user in repo.list_users(self.db)]
 
+    def register(self, username: str, password: str) -> dict[str, Any]:
+        """Selbst-Registrierung (Gate-Token): immer Rolle ``user``, nie Admin."""
+        return self.create_user(
+            username=username,
+            password=password,
+            role=ROLE_USER,
+            must_change_password=False,
+        )
+
     def set_password(self, user_id: str, password: str, *, must_change: bool = False) -> None:
         clean = validate_password(password)
         repo.update_user(

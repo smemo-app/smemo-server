@@ -8,6 +8,7 @@
   const hint = document.getElementById("login-hint");
   const tokenHint = document.getElementById("token-hint");
   const separator = document.getElementById("login-separator");
+  const registerRow = document.getElementById("register-link-row");
 
   const params = new URLSearchParams(window.location.search);
   const next = params.get("next") || "/";
@@ -38,6 +39,9 @@
         tokenHint.classList.add("hidden");
         separator.classList.add("hidden");
         hint.textContent = "Bitte mit Benutzername und Passwort anmelden.";
+        if (registerRow && status.registration) {
+          registerRow.classList.remove("hidden");
+        }
       }
     } catch (error) {
       hint.textContent = "Status konnte nicht geladen werden: " + error.message;
