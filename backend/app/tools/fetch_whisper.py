@@ -4,20 +4,50 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import sys
 import urllib.request
 from pathlib import Path
 
 REPOSITORY = "Systran/faster-whisper-small"
 REVISION = "536b0662742c02347bc0e980a01041f333bce120"
 FILES = ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin")
+WHISPER_ENV = "SMEMO_WHISPER_MODEL"
+
+
+def default_dir() -> str:
+    """Zielordner aus der Umgebung (Container) oder lokaler Projektpfad."""
+    configured = (os.environ.get(WHISPER_ENV) or "").strip()
+    if configured:
+        return configured
+    root = (os.environ.get("SMEMO_WHISPER_DOWNLOAD_ROOT") or "").strip()
+    if root:
+        return str(Path(root) / "small")
+    return "models/whisper/small"
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Smemo: verifiziertes Whisper-small-Modell laden")
-    parser.add_argument("--dir", default="models/whisper/small", help="Zielordner")
+    parser.add_argument(
+        "--dir",
+        default=default_dir(),
+        help=f"Zielordner (Default: {WHISPER_ENV} oder models/whisper/small)",
+    )
     args = parser.parse_args(argv)
     destination = Path(args.dir)
-    destination.mkdir(parents=True, exist_ok=True)
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"FEHLER: Zielordner '{destination}' ist nicht beschreibbar: {exc}",
+            file=sys.stderr,
+        )
+        print(
+            "  Im Container muss das Ziel in einem beschreibbaren Volume liegen, "
+            "z. B. --dir /models/whisper/small.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from exc
     metadata_url = f"https://huggingface.co/api/models/{REPOSITORY}/revision/{REVISION}?blobs=true"
     with urllib.request.urlopen(metadata_url, timeout=30) as response:
         metadata = json.load(response)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -27,6 +28,31 @@ import urllib.request
 from pathlib import Path
 
 API = "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/{tag}"
+DIARIZATION_ENV = "SMEMO_DIARIZATION_MODEL_DIR"
+
+
+def default_dir() -> str:
+    """Zielordner aus der Umgebung (Container) oder lokaler Projektpfad."""
+    configured = (os.environ.get(DIARIZATION_ENV) or "").strip()
+    return configured or "models/sherpa"
+
+
+def _ensure_directory(path: Path, *, label: str) -> bool:
+    """Zielordner anlegen; bei read-only/fehlenden Rechten klare Meldung."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"FEHLER: {label} '{path}' ist nicht beschreibbar: {exc}",
+            file=sys.stderr,
+        )
+        print(
+            "  Im Container muss das Ziel in einem beschreibbaren Volume liegen, "
+            f"z. B. --dir /models/sherpa (Umgebungsvariable {DIARIZATION_ENV}).",
+            file=sys.stderr,
+        )
+        return False
+    return True
 
 TARGETS = [
     {
@@ -104,12 +130,17 @@ def _extract_onnx(archive: Path, target_dir: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Smemo: Sprecher-Modelle herunterladen")
-    parser.add_argument("--dir", default="models/sherpa", help="Zielordner (Default: models/sherpa)")
+    parser.add_argument(
+        "--dir",
+        default=default_dir(),
+        help=f"Zielordner (Default: {DIARIZATION_ENV} oder models/sherpa)",
+    )
     parser.add_argument("--force", action="store_true", help="Vorhandene Modelle überschreiben")
     args = parser.parse_args(argv)
 
     base = Path(args.dir)
-    base.mkdir(parents=True, exist_ok=True)
+    if not _ensure_directory(base, label="Zielordner"):
+        return 1
     failed = False
     for target in TARGETS:
         subdir = base / str(target["subdir"])
@@ -143,8 +174,20 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     destination = subdir / str(asset.get("name"))
                     shutil.copyfile(download, destination)
-            except (urllib.error.URLError, RuntimeError, tarfile.TarError) as exc:
-                print(f"  FEHLER: {exc}", file=sys.stderr)
+            except urllib.error.URLError as exc:
+                print(f"  FEHLER: Download fehlgeschlagen: {exc}", file=sys.stderr)
+                failed = True
+                continue
+            except (RuntimeError, tarfile.TarError, OSError) as exc:
+                print(
+                    f"  FEHLER: Schreiben/Entpacken in '{subdir}' fehlgeschlagen: {exc}",
+                    file=sys.stderr,
+                )
+                print(
+                    "  Im Container muss das Ziel in einem beschreibbaren Volume "
+                    "liegen (z. B. --dir /models/sherpa).",
+                    file=sys.stderr,
+                )
                 failed = True
                 continue
         print(f"  -> {destination}")
