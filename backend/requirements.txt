@@ -8,6 +8,8 @@ httpx>=0.27,<1.0
 # Benutzerkonten (Argon2id) und Verschlüsselung (AES-256-GCM/HKDF)
 argon2-cffi>=23.1,<26.0
 cryptography>=42,<52
+# 2FA-QR-Codes (reines Python, SVG-Ausgabe ohne Pillow)
+qrcode>=7.4,<9
 numpy>=1.26,<3.0
 soundfile>=0.12,<1.0
 faster-whisper>=1.0,<1.3

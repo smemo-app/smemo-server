@@ -25,6 +25,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from . import repository as repo
+from . import totp as totp_util
 from .config import Settings
 from .crypto import CryptoError, Keyring
 from .db import Database
@@ -123,6 +124,8 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
         "must_change_password": bool(user.get("must_change_password")),
         "created_at": user.get("created_at"),
         "last_login": user.get("last_login"),
+        "totp_enabled": bool(user.get("totp_enabled")),
+        "totp_confirmed_at": user.get("totp_confirmed_at") or "",
     }
 
 
@@ -335,8 +338,22 @@ class AuthService:
             raise AuthError("Der letzte Admin kann nicht entzogen/gelöscht werden.")
 
     # -- Anmeldung -----------------------------------------------------------
-    def login(self, username: str, password: str) -> tuple[dict[str, Any], str, str]:
-        """Prüft Zugangsdaten und legt eine Anmelde-Sitzung an."""
+    def _note_failed_attempt(self, user: dict[str, Any]) -> None:
+        """Fehlversuch zählen und ggf. das Konto zeitweise sperren."""
+        attempts = int(user.get("failed_attempts") or 0) + 1
+        fields: dict[str, Any] = {"failed_attempts": attempts}
+        if attempts >= MAX_FAILED_ATTEMPTS:
+            fields["locked_until"] = (
+                utcnow() + timedelta(minutes=LOCK_MINUTES)
+            ).isoformat(timespec="seconds")
+            fields["failed_attempts"] = 0
+            logger.warning("Konto gesperrt nach Fehlversuchen: %s", user.get("username"))
+        repo.update_user(self.db, str(user["id"]), **fields)
+
+    def login(
+        self, username: str, password: str, *, totp_code: str | None = None
+    ) -> tuple[dict[str, Any], str, str]:
+        """Prüft Zugangsdaten (inkl. optionalem TOTP) und legt eine Sitzung an."""
         user = repo.get_user_by_name(self.db, username)
         if user is None:
             verify_password(_DUMMY_HASH, password or "")  # Antwortzeit angleichen
@@ -352,16 +369,13 @@ class AuthService:
             raise AuthError("Benutzername oder Passwort falsch.")
 
         if not verify_password(str(user["password_hash"]), password or ""):
-            attempts = int(user.get("failed_attempts") or 0) + 1
-            fields: dict[str, Any] = {"failed_attempts": attempts}
-            if attempts >= MAX_FAILED_ATTEMPTS:
-                fields["locked_until"] = (
-                    utcnow() + timedelta(minutes=LOCK_MINUTES)
-                ).isoformat(timespec="seconds")
-                fields["failed_attempts"] = 0
-                logger.warning("Konto gesperrt nach Fehlversuchen: %s", user.get("username"))
-            repo.update_user(self.db, str(user["id"]), **fields)
+            self._note_failed_attempt(user)
             raise AuthError("Benutzername oder Passwort falsch.")
+
+        if bool(user.get("totp_enabled")):
+            if not totp_util.verify(self._totp_secret(user), totp_code or ""):
+                self._note_failed_attempt(user)
+                raise AuthError("2FA-Code erforderlich oder ungültig.")
 
         if password_needs_rehash(str(user["password_hash"])):
             repo.update_user(self.db, str(user["id"]), password_hash=hash_password(password))
@@ -375,6 +389,105 @@ class AuthService:
         token, csrf = self._start_session(str(user["id"]))
         fresh = repo.get_user(self.db, str(user["id"])) or user
         return public_user(fresh), token, csrf
+
+    # -- Zwei-Faktor (TOTP) --------------------------------------------------
+    def _totp_secret(self, user: dict[str, Any]) -> str:
+        """Entsiegelten TOTP-Secret lesen (leer, wenn nicht eingerichtet)."""
+        value = str(user.get("totp_secret") or "")
+        if not value:
+            return ""
+        try:
+            opened = self.db.codec.open(
+                "users", "totp_secret", value, owner_id=str(user["id"])
+            )
+        except CryptoError as exc:
+            raise AuthError(
+                "2FA-Secret kann nicht gelesen werden (Schlüssel fehlt?)."
+            ) from exc
+        return str(opened or "")
+
+    def _store_totp_secret(self, user_id: str, secret: str) -> None:
+        sealed = self.db.codec.seal(
+            "users", "totp_secret", secret, owner_id=str(user_id)
+        )
+        repo.update_user(self.db, user_id, totp_secret=str(sealed or ""))
+
+    def totp_status(self, user_id: str) -> dict[str, Any]:
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        return {
+            "enabled": bool(user.get("totp_enabled")),
+            "confirmed_at": user.get("totp_confirmed_at") or "",
+        }
+
+    def start_totp(self, user_id: str, username: str) -> dict[str, Any]:
+        """Neues Secret erzeugen und (noch deaktiviert) speichern."""
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        if bool(user.get("totp_enabled")):
+            raise AuthError(
+                "2FA ist bereits aktiv – zum Ändern zuerst deaktivieren."
+            )
+        secret = totp_util.generate_secret()
+        self._store_totp_secret(user_id, secret)
+        repo.update_user(
+            self.db, user_id, totp_enabled=0, totp_confirmed_at=""
+        )
+        uri = totp_util.provisioning_uri(secret, username or str(user["username"]))
+        return {
+            "secret": secret,
+            "uri": uri,
+            "qr_svg": totp_util.qr_svg(uri),
+            "enabled": False,
+        }
+
+    def enable_totp(self, user_id: str, code: str) -> dict[str, Any]:
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        secret = self._totp_secret(user)
+        if not secret:
+            raise AuthError("Bitte zuerst die 2FA-Einrichtung starten.")
+        if not totp_util.verify(secret, code or ""):
+            raise AuthError("2FA-Code ist ungültig.")
+        confirmed_at = utcnow().isoformat(timespec="seconds")
+        repo.update_user(
+            self.db, user_id, totp_enabled=1, totp_confirmed_at=confirmed_at
+        )
+        logger.info("2FA aktiviert: %s", user.get("username"))
+        return {"enabled": True, "confirmed_at": confirmed_at}
+
+    def disable_totp(
+        self, user_id: str, password: str, code: str | None = None
+    ) -> dict[str, Any]:
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        if not verify_password(str(user["password_hash"]), password or ""):
+            raise AuthError("Passwort ist falsch.")
+        if bool(user.get("totp_enabled")) and not totp_util.verify(
+            self._totp_secret(user), code or ""
+        ):
+            raise AuthError("2FA-Code ist ungültig.")
+        repo.update_user(
+            self.db, user_id, totp_secret="", totp_enabled=0, totp_confirmed_at=""
+        )
+        logger.warning("2FA deaktiviert: %s", user.get("username"))
+        return {"enabled": False}
+
+    def reset_totp(self, user_id: str) -> dict[str, Any]:
+        """Admin-Reset: 2FA entfernen (z. B. Gerät verloren)."""
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        repo.update_user(
+            self.db, user_id, totp_secret="", totp_enabled=0, totp_confirmed_at=""
+        )
+        repo.delete_user_sessions(self.db, user_id)
+        logger.warning("2FA durch Admin zurückgesetzt: %s", user.get("username"))
+        return public_user(repo.get_user(self.db, user_id) or {})
 
     def _start_session(self, user_id: str) -> tuple[str, str]:
         now = utcnow()
@@ -429,9 +542,14 @@ class AuthService:
             repo.delete_auth_session(self.db, token_digest(token))
 
     def purge_expired(self) -> int:
-        return repo.purge_expired_auth_sessions(
+        removed = repo.purge_expired_auth_sessions(
             self.db, utcnow().isoformat(timespec="seconds")
         )
+        # Anmeldeverlauf begrenzen (Standard: 180 Tage) – verhindert unbegrenztes
+        # Wachstum; die Anzeige ist ohnehin auf die letzten Einträge begrenzt.
+        cutoff = (utcnow() - timedelta(days=180)).isoformat(timespec="seconds")
+        repo.purge_login_events(self.db, cutoff)
+        return removed
 
 
 __all__ = [

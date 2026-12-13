@@ -1054,6 +1054,18 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
   `user`; abschaltbar über `SMEMO_ALLOW_REGISTRATION=false`.
 * Passwörter werden mit **Argon2id** gehasht; die Anmeldung läuft über ein
   HttpOnly-Session-Cookie (bzw. `Authorization: Bearer` für CLI/App) mit CSRF-Schutz.
+* **Zwei-Faktor-Authentifizierung (TOTP, optional):** Unter **Konto → Sicherheit**
+  kann jeder Benutzer 2FA aktivieren (QR-Code + Secret, RFC 6238: 6 Stellen,
+  30 s, SHA-1). Ab dann verlangt `POST /api/auth/login` zusätzlich `totp`;
+  die Web-Anmeldung blendet das Code-Feld ein. Admins können 2FA unter
+  **Benutzerverwaltung → 2FA zurücksetzen** (z. B. Gerät verloren) und wie
+  bisher das Passwort neu setzen – beides erscheint im Anmeldeverlauf des Kontos.
+  Der Aufnahme-Client fragt den Code bei der Einrichtung ab (`2FA-Code`).
+* **Anmeldeverlauf:** Erfolgreiche und fehlgeschlagene Anmeldungen werden
+  protokolliert (Zeit, Ergebnis, Methode, Client/User-Agent, IP und grobe
+  Netzwerk-Einordnung) und im Konto unter **Sicherheit → Anmeldeverlauf**
+  angezeigt (`GET /api/auth/logins`). Die Tabelle `login_events` speichert
+  keinen 2FA-Code und kein Passwort.
 * **Zugangs-Token (Gate):** Ist `SMEMO_API_TOKEN` gesetzt (Launcher erzeugt ihn),
   verlangt die Oberfläche **zuerst** diesen Token unter `/gate` – ohne ihn ist
   weder die Login-Seite noch `POST /api/auth/login` erreichbar. Im Cookie liegt

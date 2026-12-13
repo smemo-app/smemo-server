@@ -22,6 +22,7 @@ from ..auth import (
     SESSION_COOKIE,
     AuthError,
 )
+from ..clientinfo import describe_client, ip_scope
 from ..config import __version__ as app_version
 from ..exporters import FORMATS
 from ..llm import is_local_llm_url
@@ -72,6 +73,8 @@ class LoginRequest(BaseModel):
     token: str | None = Field(default=None, max_length=256)
     username: str | None = Field(default=None, max_length=64)
     password: str | None = Field(default=None, max_length=256)
+    # Optionaler TOTP-Code (nur nötig, wenn für das Konto aktiviert).
+    totp: str | None = Field(default=None, max_length=16)
 
 
 class GateRequest(BaseModel):
@@ -92,6 +95,19 @@ class PasswordChange(BaseModel):
     new_password: str = Field(min_length=8, max_length=256)
 
 
+class TotpEnableRequest(BaseModel):
+    """Code aus der Authenticator-App zum Abschließen der Einrichtung."""
+
+    code: str = Field(min_length=6, max_length=16)
+
+
+class TotpDisableRequest(BaseModel):
+    """2FA deaktivieren: Passwort (und bei aktivem 2FA zusätzlich Code)."""
+
+    password: str = Field(min_length=1, max_length=256)
+    code: str | None = Field(default=None, max_length=16)
+
+
 def _cookie_secure(request: Request) -> bool:
     """``Secure``-Flag: hinter TLS immer, sonst abhängig vom Schema."""
     settings = context(request).settings
@@ -106,6 +122,53 @@ def _client_host(request: Request) -> str:
     client = request.client
     host = (client.host if client and client.host else "").strip()
     return host or "unbekannt"
+
+
+def _log_login(
+    request: Request,
+    *,
+    user: dict | None = None,
+    username: str = "",
+    success: bool,
+    method: str,
+    reason: str = "",
+) -> None:
+    """Login-Versuch protokollieren (für das Konto-Profil)."""
+    try:
+        ctx = context(request)
+        target = user
+        if target is None and username:
+            # Fehlversuch einem bestehenden Konto zuordnen, damit es im
+            # eigenen Anmeldeverlauf sichtbar ist (unbekannte Namen: None).
+            target = repo.get_user_by_name(ctx.db, username)
+        ip = _client_host(request)
+        agent = request.headers.get("user-agent", "")
+        repo.add_login_event(
+            ctx.db,
+            user_id=str((target or {}).get("id") or "") or None,
+            username=username or str((target or {}).get("username") or ""),
+            success=success,
+            method=method,
+            reason=reason,
+            ip=ip,
+            scope=ip_scope(ip),
+            client=describe_client(agent),
+            user_agent=agent,
+            request_id=request.headers.get("x-request-id", ""),
+        )
+    except Exception:  # noqa: BLE001 - Protokoll darf Login nie blockieren
+        logger.debug("Login-Ereignis konnte nicht gespeichert werden", exc_info=True)
+
+
+def _account_user(request: Request) -> dict:
+    """Angemeldetes Benutzerkonto verlangen (kein Shared-Token)."""
+    user = current_user(request)
+    if user is None or not user.get("id"):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Diese Funktion ist nur mit Benutzerkonto möglich.",
+        )
+    return user
 
 
 def _auth_limiter(request: Request) -> RateLimiter | None:
@@ -269,6 +332,13 @@ async def register(request: Request, payload: RegisterRequest) -> Response:
         await asyncio.sleep(0.2)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _reset_auth_limit(request, "register")
+    _log_login(
+        request,
+        user=user,
+        success=True,
+        method="register",
+        reason="Selbst-Registrierung",
+    )
     response = JSONResponse(
         {"ok": True, "user": user, "csrf_token": csrf, "registered": True}
     )
@@ -326,13 +396,26 @@ async def login(request: Request, payload: LoginRequest) -> Response:
             )
         try:
             user, token, csrf = ctx.auth.login(
-                payload.username or "", payload.password or ""
+                payload.username or "", payload.password or "", totp_code=payload.totp
             )
         except AuthError as exc:
             _register_auth_failure(request, "login")
+            _log_login(
+                request,
+                username=payload.username or "",
+                success=False,
+                method="password",
+                reason=str(exc),
+            )
             await asyncio.sleep(0.2)  # bremst Rate-Versuche
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         _reset_auth_limit(request, "login")
+        _log_login(
+            request,
+            user=user,
+            success=True,
+            method="totp" if user.get("totp_enabled") else "password",
+        )
         response = JSONResponse(
             {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
         )
@@ -345,9 +428,17 @@ async def login(request: Request, payload: LoginRequest) -> Response:
         return JSONResponse({"ok": True, "token_required": False})
     if not provided or not secrets.compare_digest(provided, settings.api_token):
         _register_auth_failure(request, "login")
+        _log_login(
+            request,
+            username="(api-token)",
+            success=False,
+            method="token",
+            reason="Ungültiger Token.",
+        )
         await asyncio.sleep(0.3)  # bremst Rate-Versuche
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Ungültiger Token.")
     _reset_auth_limit(request, "login")
+    _log_login(request, username="(api-token)", success=True, method="token")
     response = JSONResponse({"ok": True, "token_required": True})
     response.set_cookie(
         # Nur der Digest liegt im Cookie – der Token selbst nie im Browserprofil.
@@ -394,6 +485,76 @@ async def change_password(request: Request, payload: PasswordChange) -> dict:
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return {"ok": True}
+
+
+@router.get("/auth/logins")
+async def list_logins(
+    request: Request, limit: int = Query(default=25, ge=1, le=100)
+) -> dict:
+    """Eigene Anmelde-Historie (Zeit, Ergebnis, Client, IP, Netz, Methode)."""
+    user = _account_user(request)
+    ctx = context(request)
+    events = repo.list_login_events(ctx.db, user_id=str(user["id"]), limit=limit)
+    return {
+        "events": [
+            {
+                "at": row.get("at"),
+                "success": bool(row.get("success")),
+                "method": row.get("method") or "",
+                "reason": row.get("reason") or "",
+                "ip": row.get("ip") or "",
+                "scope": row.get("scope") or "",
+                "client": row.get("client") or "",
+            }
+            for row in events
+        ]
+    }
+
+
+@router.get("/auth/totp")
+async def totp_status(request: Request) -> dict:
+    """2FA-Status des eigenen Kontos."""
+    user = _account_user(request)
+    try:
+        return context(request).auth.totp_status(str(user["id"]))
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/auth/totp/setup")
+async def totp_setup(request: Request) -> dict:
+    """Neues TOTP-Secret erzeugen; QR-Code + Secret für die App zurückgeben."""
+    user = _account_user(request)
+    try:
+        return context(request).auth.start_totp(
+            str(user["id"]), str(user.get("username") or "")
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/auth/totp/enable")
+async def totp_enable(request: Request, payload: TotpEnableRequest) -> dict:
+    """2FA nach erfolgreicher Code-Prüfung aktivieren."""
+    user = _account_user(request)
+    try:
+        result = context(request).auth.enable_totp(str(user["id"]), payload.code)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, **result}
+
+
+@router.post("/auth/totp/disable")
+async def totp_disable(request: Request, payload: TotpDisableRequest) -> dict:
+    """2FA deaktivieren (Passwort, bei aktivem 2FA zusätzlich Code)."""
+    user = _account_user(request)
+    try:
+        result = context(request).auth.disable_totp(
+            str(user["id"]), payload.password, payload.code
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, **result}
 
 
 @router.get("/system/info")

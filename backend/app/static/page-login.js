@@ -9,6 +9,8 @@
   const tokenHint = document.getElementById("token-hint");
   const separator = document.getElementById("login-separator");
   const registerRow = document.getElementById("register-link-row");
+  const totpField = document.getElementById("totp-field");
+  const totpInput = document.getElementById("totp-input");
 
   const params = new URLSearchParams(window.location.search);
   const next = params.get("next") || "/";
@@ -71,9 +73,16 @@
     }
     clearError();
     try {
-      await submit({ username: username, password: password });
+      const totp = totpInput ? totpInput.value.trim() : "";
+      const payload = { username: username, password: password };
+      if (totp) payload.totp = totp;
+      await submit(payload);
     } catch (error) {
       showError(error.message);
+      if (totpField && String(error.message || "").indexOf("2FA") !== -1) {
+        totpField.classList.remove("hidden");
+        if (totpInput) totpInput.focus();
+      }
     }
   });
 

@@ -32,6 +32,8 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "analyses": ("content",),
     "events": ("message",),
     "custom_prompts": ("title", "description", "body"),
+    # 2FA-Secret wird mit dem User-KEK versiegelt (kein Klartext in der DB).
+    "users": ("totp_secret",),
 }
 
 

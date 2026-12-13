@@ -30,6 +30,7 @@ PRIMARY_KEYS = {
     "analyses": "id",
     "events": "id",
     "custom_prompts": "key",
+    "users": "id",
 }
 
 OWNER_COLUMNS = {
@@ -40,6 +41,7 @@ OWNER_COLUMNS = {
     "analyses": "session_id",
     "events": "session_id",
     "custom_prompts": "",
+    "users": "id",
 }
 
 FILE_DIRS = ("raw", "work", "exports", "profiles")
@@ -136,6 +138,11 @@ class KeyMaintenance:
                 else:
                     sql = f"SELECT {pk} AS rowid, {column} AS value FROM {table}"
                 for row in self.db.query(sql):
+                    if table == "users":
+                        # Bei Benutzern ist der Owner die Zeile selbst (id).
+                        owner = str(row["owner_key"] or "") or SYSTEM_OWNER
+                        yield table, column, row["rowid"], row["value"], owner
+                        continue
                     record = (
                         {"user_id": row["owner_key"]}
                         if owner_column in {"user_id", ""}

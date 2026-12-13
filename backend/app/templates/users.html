@@ -27,6 +27,53 @@
     </form>
   </section>
 
+  <section class="panel">
+    <h2>Sicherheit</h2>
+    <p class="muted" id="totp-status">Lade 2FA-Status …</p>
+    <div class="row wrap">
+      <button type="button" id="totp-start" class="button">2FA einrichten</button>
+      <button type="button" id="totp-disable-open" class="button ghost hidden">2FA deaktivieren</button>
+    </div>
+
+    <div id="totp-setup" class="hidden">
+      <p class="muted">
+        QR-Code mit einer Authenticator-App scannen (Google Authenticator, Aegis, 1Password …)
+        und anschließend den angezeigten Code bestätigen.
+      </p>
+      <div id="totp-qr" class="totp-qr"></div>
+      <p class="muted">Secret für manuelle Eingabe: <code id="totp-secret"></code></p>
+      <form id="totp-enable-form" class="row wrap">
+        <input type="text" id="totp-enable-code" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="6" placeholder="Code aus der App" />
+        <button type="submit" class="button primary">2FA aktivieren</button>
+        <button type="button" id="totp-cancel" class="button ghost">Abbrechen</button>
+      </form>
+    </div>
+
+    <form id="totp-disable-form" class="hidden">
+      <p class="muted">Zum Deaktivieren Passwort und aktuellen 2FA-Code eingeben.</p>
+      <div class="grid-3">
+        <label>Passwort
+          <input type="password" id="totp-disable-password" autocomplete="current-password" />
+        </label>
+        <label>2FA-Code
+          <input type="text" id="totp-disable-code" inputmode="numeric"
+                 autocomplete="one-time-code" maxlength="6" />
+        </label>
+      </div>
+      <div class="row">
+        <button type="submit" class="button danger">2FA deaktivieren</button>
+        <button type="button" id="totp-disable-cancel" class="button ghost">Abbrechen</button>
+      </div>
+    </form>
+
+    <h3>Anmeldeverlauf</h3>
+    <p class="muted">Eigene Anmeldungen der letzten Zeit (Zeit, Ergebnis, Client, IP, Netz, Methode).</p>
+    <div id="login-history" class="table-wrap">
+      <p class="muted">Lade Anmeldungen …</p>
+    </div>
+  </section>
+
   <section class="panel hidden" id="admin-panel">
     <h2>Benutzerverwaltung</h2>
     <p class="muted">

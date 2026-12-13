@@ -75,6 +75,24 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
   `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS`, Standard 300 s) und antworten danach
   mit `429` + `Retry-After`. Gesperrte/deaktivierte Konten melden bewusst
   dieselbe Fehlermeldung wie falsche Zugangsdaten (keine Enumeration).
+* **2FA (TOTP, optional):** Jeder Benutzer kann unter **Konto → Sicherheit** ein
+  TOTP-Secret erzeugen (QR-Code + Text) und nach einem gültigen Code aktivieren
+  (`POST /api/auth/totp/setup|enable`). Das Secret wird **versiegelt** in
+  `users.totp_secret` gespeichert (Feld-Envelope mit dem User-KEK); gespeichert
+  werden nur Secret, Status und Bestätigungszeitpunkt – **keine** Codes.
+  Ab Aktivierung verlangt `POST /api/auth/login` zusätzlich `totp`; ein falscher
+  oder fehlender Code zählt als Fehlversuch (Kontosperre/Rate-Limit greifen).
+  Verifikation: RFC 6238, 6 Stellen/30 s/SHA-1, ±1 Fenster Toleranz.
+  Deaktivieren verlangt Passwort **und** aktuellen Code; Admins können 2FA ohne
+  Code zurücksetzen (`DELETE /api/users/{id}/totp`) und dabei das Passwort neu
+  setzen (`PATCH /api/users/{id}`). Beides landet im Anmeldeverlauf des Kontos.
+* **Anmeldeverlauf:** `login_events` protokolliert **jeden** Anmeldeversuch
+  (Erfolg/Fehler, Zeit, Methode, Username, Client/User-Agent, IP, grobe
+  Netzwerk-Einordnung, optionale `X-Request-ID`). Benutzer sehen ihre eigenen
+  Einträge unter **Konto → Sicherheit** (`GET /api/auth/logins`); Admin-Aktionen
+  am Konto (`admin-password-reset`, `admin-totp-reset`) erscheinen dort ebenfalls.
+  Es werden keine Passwörter oder 2FA-Codes gespeichert; die Anzeige ist auf die
+  letzten 25 (max. 100) Einträge begrenzt.
 * **Selbst-Registrierung:** Wer den Zugangs-Token (Gate) vorgelegt hat, kann unter
   `/register` bzw. `POST /api/auth/register` ein Konto anlegen. Neue Konten
   erhalten **immer** die Rolle `user` (Adminrechte vergibt nur ein Admin), die

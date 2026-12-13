@@ -157,6 +157,11 @@ th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--bor
 th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
 tbody tr:hover { background: rgba(91, 157, 255, 0.06); }
 
+/* 2FA-Einrichtung: QR-Code (Server-SVG), Secret und Code-Feld */
+.totp-qr { margin: 12px 0; }
+.totp-qr svg { width: 180px; height: 180px; background: #fff; border-radius: 8px; padding: 6px; }
+#totp-secret { word-break: break-all; user-select: all; }
+
 .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .status-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--panel-2); }
 .status-card strong { display: block; margin-bottom: 4px; }

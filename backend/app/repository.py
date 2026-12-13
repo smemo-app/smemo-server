@@ -798,6 +798,9 @@ USER_FIELDS = {
     "failed_attempts",
     "locked_until",
     "last_login",
+    "totp_secret",
+    "totp_enabled",
+    "totp_confirmed_at",
 }
 
 
@@ -858,6 +861,8 @@ def update_user(db: Database, user_id: str, **fields: Any) -> None:
 
 def delete_user(db: Database, user_id: str) -> None:
     db.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+    # Anmeldeverlauf gehört zum Konto und wird mitgelöscht (Datensparsamkeit).
+    db.execute("DELETE FROM login_events WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
 
@@ -926,4 +931,66 @@ def purge_expired_auth_sessions(db: Database, now_iso: str) -> int:
         "DELETE FROM auth_sessions WHERE expires_at < ? OR idle_expires_at < ?",
         (now_iso, now_iso),
     )
+    return int(row.get("total") or 0)
+
+
+# --- Login-Protokoll --------------------------------------------------------
+def add_login_event(
+    db: Database,
+    *,
+    user_id: str | None,
+    username: str,
+    success: bool,
+    method: str,
+    reason: str = "",
+    ip: str = "",
+    scope: str = "",
+    client: str = "",
+    user_agent: str = "",
+    request_id: str = "",
+) -> None:
+    db.execute(
+        "INSERT INTO login_events (at, user_id, username, success, method, reason,"
+        " ip, scope, client, user_agent, request_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            utcnow_iso(),
+            str(user_id) if user_id else None,
+            str(username or ""),
+            int(bool(success)),
+            str(method or ""),
+            str(reason or "")[:500],
+            str(ip or "")[:64],
+            str(scope or "")[:64],
+            str(client or "")[:120],
+            str(user_agent or "")[:300],
+            str(request_id or "")[:32],
+        ),
+    )
+
+
+def list_login_events(
+    db: Database, *, user_id: str | None = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    if user_id:
+        rows = db.query(
+            "SELECT * FROM login_events WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (str(user_id), max(1, min(int(limit), 500))),
+        )
+    else:
+        rows = db.query(
+            "SELECT * FROM login_events ORDER BY id DESC LIMIT ?",
+            (max(1, min(int(limit), 500)),),
+        )
+    return rows
+
+
+def purge_login_events(db: Database, before_iso: str) -> int:
+    row = (
+        db.query_one(
+            "SELECT COUNT(*) AS total FROM login_events WHERE at < ?", (before_iso,)
+        )
+        or {}
+    )
+    db.execute("DELETE FROM login_events WHERE at < ?", (before_iso,))
     return int(row.get("total") or 0)

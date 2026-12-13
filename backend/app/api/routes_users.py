@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from .. import repository as repo
 from ..auth import ROLE_ADMIN, ROLE_USER, AuthError
+from ..clientinfo import describe_client, ip_scope
 from ..crypto import CryptoError
 from .deps import context, current_user, is_admin, require_admin
 
@@ -30,6 +32,30 @@ def _require_enabled(request: Request) -> None:
             status.HTTP_400_BAD_REQUEST,
             detail="Benutzerverwaltung ist deaktiviert (SMEMO_MULTI_USER=false).",
         )
+
+
+def _log_admin_change(request: Request, target: dict, *, method: str, reason: str) -> None:
+    """Admin-Änderung an Konten im Login-Protokoll des Zielkontos festhalten."""
+    ctx = context(request)
+    actor = current_user(request) or {}
+    host = (request.client.host if request.client and request.client.host else "") or "unbekannt"
+    agent = request.headers.get("user-agent", "")
+    try:
+        repo.add_login_event(
+            ctx.db,
+            user_id=str(target.get("id") or "") or None,
+            username=str(target.get("username") or ""),
+            success=True,
+            method=method,
+            reason=f"{reason} (durch {actor.get('username') or 'Admin'})",
+            ip=host,
+            scope=ip_scope(host),
+            client=describe_client(agent),
+            user_agent=agent,
+            request_id=request.headers.get("x-request-id", ""),
+        )
+    except Exception:  # noqa: BLE001 - Protokollierung darf die Aktion nicht blockieren
+        pass
 
 
 @router.get("")
@@ -65,7 +91,7 @@ async def update_user(
     ctx = context(request)
     _require_enabled(request)
     try:
-        return ctx.auth.update_user(
+        updated = ctx.auth.update_user(
             user_id,
             role=payload.role,
             is_active=payload.is_active,
@@ -73,6 +99,29 @@ async def update_user(
         )
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if payload.password is not None:
+        _log_admin_change(
+            request, updated, method="admin-password-reset", reason="Passwort durch Admin gesetzt"
+        )
+    return updated
+
+
+@router.delete("/{user_id}/totp")
+async def reset_user_totp(
+    request: Request,
+    user_id: str,
+    _admin: None = Depends(require_admin),
+) -> dict:
+    """Admin-Reset der Zwei-Faktor-Authentifizierung (Gerät verloren)."""
+    ctx = context(request)
+    _require_enabled(request)
+    try:
+        user = ctx.auth.reset_totp(user_id)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "2FA zurückgesetzt"
+    _log_admin_change(request, user, method="admin-totp-reset", reason=reason)
+    return {"ok": True, "user": user}
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

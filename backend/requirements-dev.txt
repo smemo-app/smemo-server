@@ -8,5 +8,7 @@ pydantic-settings>=2.3,<3.0
 httpx>=0.27,<1.0
 argon2-cffi>=23.1,<26.0
 cryptography>=42,<52
+# 2FA-QR-Codes (reines Python, SVG-Ausgabe ohne Pillow)
+qrcode>=7.4,<9
 numpy>=1.26,<3.0
 pytest>=8.0

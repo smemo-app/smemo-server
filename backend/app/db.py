@@ -101,6 +101,9 @@ CREATE TABLE IF NOT EXISTS users (
     must_change_password INTEGER NOT NULL DEFAULT 0,
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until   TEXT,
+    totp_secret    TEXT NOT NULL DEFAULT '',
+    totp_enabled   INTEGER NOT NULL DEFAULT 0,
+    totp_confirmed_at TEXT NOT NULL DEFAULT '',
     created_at     TEXT NOT NULL,
     last_login     TEXT
 );
@@ -114,6 +117,24 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     idle_expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+
+-- Login-Protokoll (eigenes Konto): Zeit, Ergebnis, Client, IP, Netz, Methode
+CREATE TABLE IF NOT EXISTS login_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL,
+    user_id     TEXT,
+    username    TEXT NOT NULL DEFAULT '',
+    success     INTEGER NOT NULL DEFAULT 0,
+    method      TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    ip          TEXT NOT NULL DEFAULT '',
+    scope       TEXT NOT NULL DEFAULT '',
+    client      TEXT NOT NULL DEFAULT '',
+    user_agent  TEXT NOT NULL DEFAULT '',
+    request_id  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_login_events_at ON login_events(at);
 
 -- Schlüssel-Hierarchie (Envelope-Verschlüsselung pro Owner/Objekt)
 CREATE TABLE IF NOT EXISTS keyrings (
@@ -281,6 +302,16 @@ class Database:
             self.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
         # Bestehende, abgeschlossene Sessions gelten als vollständig.
         self.execute("UPDATE sessions SET progress = 100 WHERE status = 'completed' AND progress = 0")
+
+        # TOTP (2FA) für bestehende Datenbanken nachrüsten.
+        user_columns = {row["name"] for row in self.query("PRAGMA table_info(users)")}
+        for column, ddl in (
+            ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
+            ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("totp_confirmed_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in user_columns:
+                self.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
 
         analysis_columns = {row["name"] for row in self.query("PRAGMA table_info(analyses)")}
         if "provider" not in analysis_columns:
