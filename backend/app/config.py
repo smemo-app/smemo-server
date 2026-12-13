@@ -545,5 +545,17 @@ def get_settings() -> Settings:
         if not env_file.is_absolute():
             env_file = Path.cwd() / env_file
         if env_file.is_file():
-            return Settings(_env_file=str(env_file))
+            try:
+                return Settings(_env_file=str(env_file))
+            except OSError as exc:
+                # Die Datei ist optional. Ein falscher Eigentümer (z. B. root
+                # 0600 bei Container-UID 10001) darf den Serverstart nicht
+                # verhindern; die echten Umgebungsvariablen haben Vorrang.
+                logger.warning(
+                    "Konfigurationsdatei %s nicht lesbar (%s) – nutze Umgebung/config.json. "
+                    "Rechte prüfen: chown 10001:10001 %s",
+                    env_file,
+                    exc,
+                    env_file,
+                )
     return Settings()
