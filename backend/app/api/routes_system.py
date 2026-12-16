@@ -21,6 +21,7 @@ from ..auth import (
     ROLE_ADMIN,
     SESSION_COOKIE,
     AuthError,
+    TotpRequired,
 )
 from ..clientinfo import describe_client, ip_scope
 from ..config import __version__ as app_version
@@ -116,6 +117,18 @@ def _cookie_secure(request: Request) -> bool:
 
 # -- Rate-Limit (Gate/Login) ---------------------------------------------------
 RATE_LIMIT_DETAIL = "Zu viele Fehlversuche – bitte einen Moment warten."
+
+#: Nach korrektem Gate-Token sind Login-Fehler absichtlich generisch:
+#: Sie verraten nicht, ob Benutzer, Passwort, 2FA-Code oder Kontostatus
+#: die Ursache sind. Der echte Grund steht nur im Anmeldeverlauf/Log.
+GENERIC_LOGIN_FAILED = (
+    "Anmeldung fehlgeschlagen – Benutzername/Passwort oder 2FA-Code falsch."
+)
+SERVER_ERROR_LOGIN = (
+    "Anmeldung derzeit nicht möglich (Serverfehler). Bitte später erneut versuchen."
+)
+#: Ein noch fehlender 2FA-Code ist kein Fehler, sondern der nächste Schritt.
+NEEDS_TOTP_DETAIL = "2FA-Code erforderlich."
 
 
 def _client_host(request: Request) -> str:
@@ -399,16 +412,34 @@ async def login(request: Request, payload: LoginRequest) -> Response:
                 payload.username or "", payload.password or "", totp_code=payload.totp
             )
         except AuthError as exc:
+            reason = str(exc)
             _register_auth_failure(request, "login")
             _log_login(
                 request,
                 username=payload.username or "",
                 success=False,
                 method="password",
-                reason=str(exc),
+                reason=reason,
             )
             await asyncio.sleep(0.2)  # bremst Rate-Versuche
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+            # Generisch nach korrektem Gate-Token – nur der Hinweis auf das
+            # 2FA-Feld bleibt konkret (sonst weiß der Nutzer nicht weiter).
+            detail = NEEDS_TOTP_DETAIL if isinstance(exc, TotpRequired) else GENERIC_LOGIN_FAILED
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=detail) from exc
+        except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
+            logger.exception("Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
+            _log_login(
+                request,
+                username=payload.username or "",
+                success=False,
+                method="password",
+                reason="Serverfehler",
+            )
+            await asyncio.sleep(0.2)
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=SERVER_ERROR_LOGIN,
+            ) from exc
         _reset_auth_limit(request, "login")
         _log_login(
             request,

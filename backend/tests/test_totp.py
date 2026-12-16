@@ -233,6 +233,52 @@ def test_missing_totp_code_does_not_lock_account(totp_client: TestClient) -> Non
     _ok_login(totp_client, "nora", USER_PASSWORD, totp.code_at(secret))
 
 
+def test_login_errors_are_generic_except_2fa_prompt(totp_client: TestClient) -> None:
+    """Nach korrektem Gate-Token keine Hinweise auf Benutzer/2FA/Status."""
+    wrong = _login(totp_client, "admin", "falsch123")
+    assert wrong.status_code == 401
+    generic = wrong.json()["detail"]
+    assert "Benutzername/Passwort oder 2FA-Code falsch" in generic
+
+    unknown = _login(totp_client, "gibtsnicht", "irgendwas")
+    assert unknown.status_code == 401
+    assert unknown.json()["detail"] == generic
+
+    _ok_login(totp_client, "admin", ADMIN_PASSWORD)
+    _create_user(totp_client, "gina", USER_PASSWORD)
+    totp_client.post("/api/auth/logout")
+    _ok_login(totp_client, "gina", USER_PASSWORD)
+    secret = _enable_totp(totp_client)
+    totp_client.post("/api/auth/logout")
+
+    # Falscher Code: generische Meldung (kein "ungültig"), Konto bleibt offen.
+    invalid = _login(totp_client, "gina", USER_PASSWORD, "000000")
+    assert invalid.status_code == 401
+    assert invalid.json()["detail"] == generic
+
+    # Fehlender Code: konkreter nächster Schritt, damit das Feld erscheint.
+    missing = _login(totp_client, "gina", USER_PASSWORD)
+    assert missing.status_code == 401
+    assert missing.json()["detail"] == "2FA-Code erforderlich."
+
+    _ok_login(totp_client, "gina", USER_PASSWORD, totp.code_at(secret))
+
+
+def test_login_server_error_is_generic(
+    totp_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*args, **kwargs):
+        raise RuntimeError("interner Testfehler")
+
+    monkeypatch.setattr("app.auth.AuthService.login", boom)
+    response = _login(totp_client, "admin", ADMIN_PASSWORD)
+
+    assert response.status_code == 500
+    detail = response.json()["detail"]
+    assert "Serverfehler" in detail
+    assert "interner Testfehler" not in detail
+
+
 def test_login_js_does_not_redirect_on_auth_errors() -> None:
     """Ein 401 beim Login darf keine Reload-Schleife auslösen (2FA-Feld!)."""
     static = Path(totp.__file__).resolve().parent / "static"

@@ -25,10 +25,33 @@
   }
   const next = safeNext(params.get("next") || "/");
   const submitButton = form.querySelector('button[type="submit"]');
+  const GENERIC_LOGIN_ERROR =
+    "Anmeldung fehlgeschlagen – Benutzername/Passwort oder 2FA-Code falsch (oder Serverfehler).";
+
+  function friendlyError(message) {
+    const text = String(message || "").trim();
+    if (!text) return GENERIC_LOGIN_ERROR;
+    if (text.indexOf("2FA-Code erforderlich") !== -1) {
+      return "2FA-Code erforderlich – bitte den Code aus der Authenticator-App eingeben.";
+    }
+    if (text.indexOf("Serverfehler") !== -1) return text;
+    if (text.indexOf("Fehlversuche") !== -1) return text;
+    if (text.toLowerCase().indexOf("token") !== -1) return text;
+    return GENERIC_LOGIN_ERROR;
+  }
 
   function showError(message) {
     errorLine.textContent = message;
     errorLine.classList.remove("hidden");
+  }
+
+  function showLoginError(message) {
+    showError(friendlyError(message));
+    // 2FA-Feld erst nach dem Hinweis anzeigen (das Passwort war dann korrekt).
+    if (totpField && String(message || "").indexOf("2FA") !== -1) {
+      totpField.classList.remove("hidden");
+      if (totpInput) totpInput.focus();
+    }
   }
 
   function clearError() {
@@ -102,11 +125,7 @@
       if (totp) payload.totp = totp;
       await submit(payload);
     } catch (error) {
-      showError(error.message);
-      if (totpField && String(error.message || "").indexOf("2FA") !== -1) {
-        totpField.classList.remove("hidden");
-        if (totpInput) totpInput.focus();
-      }
+      showLoginError(error.message);
     }
   });
 
@@ -118,7 +137,7 @@
     try {
       await submit({ token: token });
     } catch (error) {
-      showError(error.message);
+      showLoginError(error.message);
     }
   });
 

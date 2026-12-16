@@ -57,6 +57,10 @@ class AuthError(RuntimeError):
     """Anmeldung/Benutzerverwaltung fehlgeschlagen (Klartext für die UI)."""
 
 
+class TotpRequired(AuthError):
+    """Passwort korrekt, aber der 2FA-Code fehlt (kein Fehlversuch)."""
+
+
 def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
@@ -384,7 +388,7 @@ class AuthService:
                     failed_attempts=0,
                     locked_until=None,
                 )
-                raise AuthError("2FA-Code erforderlich.")
+                raise TotpRequired("2FA-Code erforderlich.")
             if not totp_util.verify(self._totp_secret(user), code):
                 self._note_failed_attempt(user)
                 raise AuthError("2FA-Code ist ungültig.")
@@ -573,6 +577,7 @@ __all__ = [
     "ROLE_ADMIN",
     "ROLE_USER",
     "SESSION_COOKIE",
+    "TotpRequired",
     "hash_password",
     "password_needs_rehash",
     "public_user",

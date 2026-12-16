@@ -106,6 +106,13 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
 * `POST /api/auth/gate` prüft den Token und setzt `smemo_gate` (HttpOnly,
   SameSite=strict) mit dem **SHA-256-Digest** – der Token selbst liegt nie im Cookie.
 * `POST /api/auth/login` antwortet ohne Gate mit `403` („Zugangs-Token erforderlich“).
+* **Generische Login-Fehler:** Nach korrektem Gate-Token meldet
+  `POST /api/auth/login` Fehlschläge einheitlich („Benutzername/Passwort oder
+  2FA-Code falsch“) – ohne Konto-Existenz, Sperrstatus oder 2FA-Konfiguration zu
+  verraten. Der konkrete Grund steht nur im Anmeldeverlauf/Log. Ausnahme ist der
+  Hinweis „2FA-Code erforderlich.“, damit die UI das Code-Feld einblendet.
+  Unerwartete Serverfehler liefern ebenfalls eine generische Meldung (Details
+  nur im Server-Log).
 * Das Gate-Cookie allein gewährt **keinen** Datenzugriff: alle `/api/*`-Routen
   verlangen weiterhin eine Benutzer-Sitzung (oder den Token-Header als Break-Glass
   für CLI/Recorder) → ohne Login `401`.
