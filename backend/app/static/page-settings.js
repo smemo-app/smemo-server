@@ -110,7 +110,8 @@
         (provider.models || []).forEach(function (model) {
           list.appendChild(S.el("option", {
             value: model.id,
-            label: model.id + (model.strength ? " · " + model.strength : ""),
+            label: model.id + (model.strength ? " · " + model.strength : "")
+              + (model.installed === false ? " · Vorschlag (nicht installiert)" : ""),
           }));
         });
       });
@@ -152,10 +153,12 @@
         )));
         const body = S.el("tbody");
         provider.models.forEach(function (model) {
+          const note = (model.note || "")
+            + (model.installed === false ? " · Vorschlag, nicht installiert" : "");
           body.appendChild(S.el("tr", {},
             S.el("td", {}, S.el("code", { text: model.id })),
             S.el("td", { text: model.strength || "unbekannt" }),
-            S.el("td", { class: "muted", text: model.note || "" })
+            S.el("td", { class: "muted", text: note })
           ));
         });
         table.appendChild(body);

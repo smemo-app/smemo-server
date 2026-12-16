@@ -57,20 +57,33 @@ def _lookup(provider_type: str, model: str) -> tuple[str, str]:
 
 
 def annotate_models(provider_type: str, models: list[str]) -> list[dict[str, str]]:
-    """Ergänzt jedes Modell um ``strength`` (Stärke) und ``note``."""
+    """Ergänzt jedes Modell um ``strength`` (Stärke) und ``note``.
+
+    ``installed`` ist hier immer ``True`` – diese Liste kommt direkt vom
+    Provider (bei Ollama aus ``/api/tags``), die Modelle sind also vorhanden.
+    """
     annotated = []
     for model in models:
         strength, note = _lookup(provider_type, model)
-        annotated.append({"id": model, "strength": strength, "note": note})
+        annotated.append(
+            {"id": model, "strength": strength, "note": note, "installed": True}
+        )
     order = {value: index for index, value in enumerate(STRENGTH_ORDER)}
     annotated.sort(key=lambda item: (order.get(item["strength"], len(order)), item["id"]))
     return annotated
 
 
 def suggested_models(provider_type: str, limit: int = 8) -> list[dict[str, str]]:
-    """Vorschlagsliste (falls der Provider keine Modelle meldet)."""
+    """Vorschlagsliste (falls der Provider keine Modelle meldet).
+
+    ``installed=False``: Diese Modelle sind **nicht** als vorhanden bestätigt –
+    sie stammen nur aus dem Katalog und müssen ggf. erst geladen werden.
+    """
     entries = _catalog_for(provider_type)[:limit]
-    return [{"id": model, "strength": strength, "note": note} for model, strength, note in entries]
+    return [
+        {"id": model, "strength": strength, "note": note, "installed": False}
+        for model, strength, note in entries
+    ]
 
 
 __all__ = ["STRENGTH_ORDER", "annotate_models", "suggested_models"]

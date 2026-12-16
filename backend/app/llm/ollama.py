@@ -90,6 +90,21 @@ class OllamaClient:
             raise LLMError(f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}") from exc
         if response.status_code >= 400:
             detail = response.text[:500].strip()
+            lowered = detail.lower()
+            if (
+                "signal: killed" in lowered
+                or "process has terminated" in lowered
+                or "out of memory" in lowered
+            ):
+                raise LLMError(
+                    "Ollama hat das Modell beendet (signal: killed) – meist zu "
+                    "wenig RAM/VRAM oder ein zu großer Kontext. Bitte ein "
+                    "kleineres Modell wählen (z. B. llama3.2:3b), num_ctx "
+                    "reduzieren (config.json: ollama_num_ctx, z. B. 4096), "
+                    "OLLAMA_MAX_LOADED_MODELS=1/OLLAMA_NUM_PARALLEL=1 setzen "
+                    "oder RAM/Swap erhöhen. Details: docker compose logs ollama. "
+                    f"Original: {detail}"
+                )
             raise LLMError(f"Ollama-Fehler {response.status_code}: {detail}")
         try:
             data = response.json()

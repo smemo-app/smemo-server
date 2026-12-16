@@ -724,7 +724,9 @@
     models.forEach(function (model) {
       modelSelect.appendChild(S.el("option", {
         value: model.id,
-        text: model.id + (model.strength && model.strength !== "unbekannt" ? " · " + model.strength : ""),
+        text: model.id
+          + (model.strength && model.strength !== "unbekannt" ? " · " + model.strength : "")
+          + (model.installed === false ? " · Vorschlag (nicht installiert)" : ""),
       }));
     });
     const fallback = provider && provider.default_model;

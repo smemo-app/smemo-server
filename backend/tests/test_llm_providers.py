@@ -11,6 +11,7 @@ import pytest
 from app.config import Settings
 from app.llm import ChatMessage, LLMError
 from app.llm.catalog import annotate_models, suggested_models
+from app.llm.ollama import OllamaClient
 from app.llm.openai_compatible import OpenAICompatibleClient
 from app.llm.router import build_llm_router
 
@@ -126,6 +127,7 @@ def test_router_models_fall_back_to_suggestions(tmp_path) -> None:
     models = asyncio.run(router.models("openrouter"))
     assert models
     assert all("strength" in item for item in models)
+    assert all(item.get("installed") is False for item in models)
     assert any(item["id"] == "openai/gpt-4o-mini" for item in models)
 
 
@@ -135,4 +137,33 @@ def test_catalog_annotations_are_sorted_by_strength() -> None:
     assert strengths[0] == "sehr schnell"
     assert "sehr stark" in strengths
     assert "unbekannt" in strengths
-    assert suggested_models("openai")
+    assert all(item["installed"] is True for item in models)
+    suggestions = suggested_models("openai")
+    assert suggestions
+    assert all(item["installed"] is False for item in suggestions)
+
+
+def test_ollama_killed_model_reports_memory_hint(tmp_path) -> None:
+    """``signal: killed`` ist fast immer Speichermangel – mit konkreter Hilfe."""
+    settings = _settings(tmp_path, ollama_model="llama3.1:8b")
+    client = OllamaClient(settings)
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                500,
+                json={
+                    "error": "llama-server process has terminated: signal: killed"
+                },
+            )
+        ),
+    )
+
+    with pytest.raises(LLMError) as excinfo:
+        asyncio.run(client.chat([ChatMessage(role="user", content="hallo")]))
+
+    text = str(excinfo.value)
+    assert "signal: killed" in text
+    assert "RAM" in text and "VRAM" in text
+    assert "llama3.2:3b" in text
+    assert "docker compose logs ollama" in text

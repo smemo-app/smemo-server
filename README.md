@@ -1238,10 +1238,12 @@ lokalen Modell (Kosten/Qualität pro Schritt steuern).
 ### Modelle nach Stärke wählen
 
 `GET /api/llm/providers` liefert je Provider die Modelle inklusive `strength`
-(`sehr schnell` → `sehr stark`) und einem Hinweis. Grundlage sind die tatsächlich
-installierten/verfügbaren Modelle plus ein kuratierter Katalog
-(`backend/app/llm/catalog.py`); unbekannte Modelle sind wählbar und werden als
-`unbekannt` einsortiert.
+(`sehr schnell` → `sehr stark`), einem Hinweis und `installed`: `true` = vom
+Provider tatsächlich gemeldet (bei Ollama aus `/api/tags`, also installiert),
+`false` = nur Vorschlag aus dem kuratierten Katalog (`backend/app/llm/catalog.py`),
+weil der Provider offline ist oder keine Modelle meldet. Solche Vorschläge werden
+im Dropdown als „Vorschlag (nicht installiert)“ gekennzeichnet. Unbekannte, aber
+installierte Modelle sind wählbar und werden als `unbekannt` einsortiert.
 
 | Stärke | Lokal (Beispiele) | Remote (Beispiele) |
 |---|---|---|
@@ -1297,6 +1299,7 @@ Kategorien: `Kernaussagen`, `Beschlüsse`, `Risiken`, `Nächste Schritte`
 | `Unerwarteter Fehler: open() got an unexpected keyword argument 'metadata_errors'` beim Upload | PyAV ≥ 19 hat `metadata_errors` entfernt, faster-whisper 1.2.x übergab es beim Dekodieren von **Dateipfaden**. Ab 0.1.1 übergibt Smemo numpy-Arrays (PyAV-frei) und pinnt `av>=11,<14`. Lösung: `docker compose build api && docker compose up -d` (bzw. lokal `pip install "av>=11,<14" "faster-whisper>=1.0,<1.3"`). |
 | `Spracherkennung fehlgeschlagen: …` | Modell fehlt/Download fehlgeschlagen. `models/whisper` prüfen (Bind-Mount), Internet für den ersten Download, `SMEMO_WHISPER_MODEL` kontrollieren. |
 | `Ollama … nicht erreichbar` | Ollama-Container läuft nicht oder Modell fehlt: `docker compose ps`, `docker compose exec ollama ollama pull llama3.1:8b`. Status: `/api/system/info`. |
+| `Ollama-Fehler 500: … llama-server process has terminated: signal: killed` | Das Modell wurde vom System beendet – fast immer **zu wenig RAM/VRAM** (OOM-Killer) oder ein zu großer Kontext. Prüfen: `free -h`, `docker stats`, `docker inspect --format '{{.State.OOMKilled}}' <ollama-container>`, `docker compose logs ollama`. Lösung: kleineres Modell (`SMEMO_OLLAMA_MODEL=llama3.2:3b`, ~4 GB), `ollama_num_ctx` in `config.json` z. B. auf `4096`, `OLLAMA_MAX_LOADED_MODELS=1`/`OLLAMA_NUM_PARALLEL=1` für den Ollama-Container setzen, mehr RAM/Swap oder Docker-Desktop-Speicher erhöhen. |
 | Remote-Provider „offline“ / blockiert | Ein Remote-Endpunkt ist nur mit `"allow_remote_llm": true` in `config.json` erlaubt (Opt-in, Daten verlassen den Rechner). |
 | `HTTP 401` beim Remote-Provider | `SMEMO_REMOTE_LLM_API_KEY` fehlt/ungültig (nur in `.env`). |
 | Modell im Dropdown nicht sichtbar | Provider meldet seine Modelle über `/models`; sonst greift der Vorschlags-Katalog. Eigenes Modell einfach ins Feld „Modell“ des Templates eintragen. |
