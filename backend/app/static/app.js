@@ -76,9 +76,23 @@
       }
     }
     if (finalResponse.status === 401) {
-      const next = encodeURIComponent(window.location.pathname + window.location.search);
-      window.location.href = "/login?next=" + next;
-      throw new Error("Anmeldung erforderlich");
+      // Auf der Login-Seite (und bei Auth-Aufrufen) darf ein 401 NICHT
+      // weiterleiten: Sonst verschwindet die Fehlermeldung, das 2FA-Feld
+      // erscheint nie und man landet in einer Reload-Schleife.
+      const cleanPath = String(path || "").split("?")[0];
+      const isAuthCall =
+        cleanPath === "/api/auth/login" ||
+        cleanPath === "/api/auth/register" ||
+        cleanPath === "/api/auth/gate" ||
+        cleanPath === "/api/auth/status" ||
+        cleanPath === "/api/auth/me" ||
+        cleanPath === "/api/auth/logout";
+      if (!isAuthCall && window.location.pathname !== "/login") {
+        const next = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.href = "/login?next=" + next;
+        throw new Error("Anmeldung erforderlich");
+      }
+      // Fehler an den Aufrufer geben (Login-Seite zeigt ihn an).
     }
     if (finalResponse.status === 204) return null;
     const contentType = finalResponse.headers.get("content-type") || "";

@@ -214,6 +214,35 @@ def test_login_history_records_success_failure_client_and_ip(totp_client: TestCl
     assert failed and failed[0]["reason"]
 
 
+def test_missing_totp_code_does_not_lock_account(totp_client: TestClient) -> None:
+    """Ein fehlender Code (Feld erst nach Fehlermeldung sichtbar) sperrt nicht."""
+    _ok_login(totp_client, "admin", ADMIN_PASSWORD)
+    _create_user(totp_client, "nora", USER_PASSWORD)
+    totp_client.post("/api/auth/logout")
+
+    _ok_login(totp_client, "nora", USER_PASSWORD)
+    secret = _enable_totp(totp_client)
+    totp_client.post("/api/auth/logout")
+
+    for _ in range(6):
+        missing = _login(totp_client, "nora", USER_PASSWORD)
+        assert missing.status_code == 401
+        assert "2FA-Code erforderlich" in missing.json()["detail"]
+
+    # Konto ist trotz mehrerer Versuche ohne Code nicht gesperrt.
+    _ok_login(totp_client, "nora", USER_PASSWORD, totp.code_at(secret))
+
+
+def test_login_js_does_not_redirect_on_auth_errors() -> None:
+    """Ein 401 beim Login darf keine Reload-Schleife auslösen (2FA-Feld!)."""
+    static = Path(totp.__file__).resolve().parent / "static"
+    app_js = (static / "app.js").read_text(encoding="utf-8")
+    login_js = (static / "page-login.js").read_text(encoding="utf-8")
+
+    assert 'window.location.pathname !== "/login"' in app_js
+    assert 'candidate === "/login"' in login_js
+
+
 def test_admin_reset_totp_and_password(totp_client: TestClient) -> None:
     _ok_login(totp_client, "admin", ADMIN_PASSWORD)
     user = _create_user(totp_client, "resetme", USER_PASSWORD)

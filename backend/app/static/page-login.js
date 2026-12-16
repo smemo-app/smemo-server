@@ -13,7 +13,18 @@
   const totpInput = document.getElementById("totp-input");
 
   const params = new URLSearchParams(window.location.search);
-  const next = params.get("next") || "/";
+  // Nach erfolgreicher Anmeldung niemals zurück auf /login (sonst wirkt der
+  // Login wie eine Endlosschleife, z. B. nach einem 401-Redirect).
+  function safeNext(value) {
+    const candidate = String(value || "").trim();
+    if (!candidate || candidate.charAt(0) !== "/" || candidate.startsWith("//")) {
+      return "/";
+    }
+    if (candidate === "/login" || candidate.startsWith("/login?")) return "/";
+    return candidate;
+  }
+  const next = safeNext(params.get("next") || "/");
+  const submitButton = form.querySelector('button[type="submit"]');
 
   function showError(message) {
     errorLine.textContent = message;
@@ -52,16 +63,28 @@
   }
 
   async function submit(payload) {
-    const response = await S.api("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (response && response.user && response.user.must_change_password) {
-      window.location.href = "/users";
-      return;
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.dataset.label = submitButton.textContent;
+      submitButton.textContent = "Anmelden …";
     }
-    window.location.href = next.startsWith("/") ? next : "/";
+    try {
+      const response = await S.api("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (response && response.user && response.user.must_change_password) {
+        window.location.href = "/users";
+        return;
+      }
+      window.location.href = next;
+    } finally {
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = submitButton.dataset.label || "Anmelden";
+      }
+    }
   }
 
   form.addEventListener("submit", async function (event) {

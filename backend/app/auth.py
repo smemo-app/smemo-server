@@ -373,9 +373,21 @@ class AuthService:
             raise AuthError("Benutzername oder Passwort falsch.")
 
         if bool(user.get("totp_enabled")):
-            if not totp_util.verify(self._totp_secret(user), totp_code or ""):
+            code = str(totp_code or "").strip()
+            if not code:
+                # Passwort war korrekt: ein noch fehlender Code darf das Konto
+                # nicht sperren (sonst sperren sich Nutzer beim ersten Versuch
+                # selbst, weil das 2FA-Feld erst nach der Fehlermeldung erscheint).
+                repo.update_user(
+                    self.db,
+                    str(user["id"]),
+                    failed_attempts=0,
+                    locked_until=None,
+                )
+                raise AuthError("2FA-Code erforderlich.")
+            if not totp_util.verify(self._totp_secret(user), code):
                 self._note_failed_attempt(user)
-                raise AuthError("2FA-Code erforderlich oder ungültig.")
+                raise AuthError("2FA-Code ist ungültig.")
 
         if password_needs_rehash(str(user["password_hash"])):
             repo.update_user(self.db, str(user["id"]), password_hash=hash_password(password))
