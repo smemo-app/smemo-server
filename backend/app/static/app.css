@@ -346,6 +346,9 @@ label.inline-check {
 }
 .error-line { color: var(--danger); font-size: 13px; white-space: pre-wrap; }
 .login-separator { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+.register-cta { display: flex; flex-direction: column; gap: 8px; }
+.register-cta p { margin: 0; }
+.register-cta .button { justify-content: center; width: 100%; padding: 10px 14px; }
 button.nav-link { background: none; border: none; font: inherit; cursor: pointer; padding: 0; }
 button.nav-link:hover { color: var(--text); }
 

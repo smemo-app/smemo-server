@@ -21,12 +21,14 @@
     <button type="submit" class="button primary">Anmelden</button>
   </form>
 
-  <hr class="login-separator" />
-  <p class="muted hidden" id="register-link-row">
-    Noch kein Konto?
-    <a href="/register" id="register-link">Konto erstellen</a>
-    <span class="muted">(Zugangs-Token dieser Installation nötig)</span>
-  </p>
+  {% if registration %}
+  <div class="register-cta" id="register-link-row">
+    <hr class="login-separator" />
+    <p class="muted">Noch kein Konto?</p>
+    <a href="/register" id="register-link" class="button primary">Konto erstellen</a>
+    <p class="muted">Dafür wird der Zugangs-Token dieser Installation benötigt.</p>
+  </div>
+  {% endif %}
 
   <hr class="login-separator hidden" id="login-separator" />
   <p class="muted hidden" id="token-hint">

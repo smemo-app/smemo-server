@@ -128,3 +128,28 @@ def test_register_page_requires_gate_and_renders(client: TestClient) -> None:
     assert 'id="register-form"' in rendered.text
     assert "/static/page-register.js" in rendered.text
     assert client.get("/api/auth/status").json()["registration"] is True
+
+
+def test_login_page_shows_registration_button(client: TestClient) -> None:
+    _gate(client)
+    page = client.get("/login")
+
+    assert page.status_code == 200
+    assert 'id="register-link"' in page.text
+    assert 'href="/register"' in page.text
+    assert "Konto erstellen" in page.text
+    assert "button primary" in page.text
+
+
+def test_login_page_hides_registration_button_when_disabled(
+    tmp_path: Path,
+) -> None:
+    with TestClient(
+        create_app(_settings(tmp_path, allow_registration=False))
+    ) as client:
+        _gate(client)
+        page = client.get("/login")
+
+    assert page.status_code == 200
+    assert 'id="register-link"' not in page.text
+    assert "Konto erstellen" not in page.text

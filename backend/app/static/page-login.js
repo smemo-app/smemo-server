@@ -33,7 +33,8 @@
         tokenForm.classList.remove("hidden");
         tokenHint.classList.remove("hidden");
         form.classList.add("hidden");
-        separator.classList.add("hidden");
+        separator.classList.remove("hidden");
+        if (registerRow) registerRow.classList.add("hidden");
         hint.textContent = "Diese Instanz verlangt den gemeinsamen API-Token aus .env.";
       } else {
         // Mehrbenutzer: Zugangs-Token ist bereits über /gate erfolgt -> nur Login.
@@ -41,8 +42,8 @@
         tokenHint.classList.add("hidden");
         separator.classList.add("hidden");
         hint.textContent = "Bitte mit Benutzername und Passwort anmelden.";
-        if (registerRow && status.registration) {
-          registerRow.classList.remove("hidden");
+        if (registerRow) {
+          registerRow.classList.toggle("hidden", !status.registration);
         }
       }
     } catch (error) {
