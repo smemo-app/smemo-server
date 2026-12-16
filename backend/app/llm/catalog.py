@@ -56,7 +56,7 @@ def _lookup(provider_type: str, model: str) -> tuple[str, str]:
     return "unbekannt", ""
 
 
-def annotate_models(provider_type: str, models: list[str]) -> list[dict[str, str]]:
+def annotate_models(provider_type: str, models: list[str]) -> list[dict[str, str | bool]]:
     """Ergänzt jedes Modell um ``strength`` (Stärke) und ``note``.
 
     ``installed`` ist hier immer ``True`` – diese Liste kommt direkt vom
@@ -73,7 +73,7 @@ def annotate_models(provider_type: str, models: list[str]) -> list[dict[str, str
     return annotated
 
 
-def suggested_models(provider_type: str, limit: int = 8) -> list[dict[str, str]]:
+def suggested_models(provider_type: str, limit: int = 8) -> list[dict[str, str | bool]]:
     """Vorschlagsliste (falls der Provider keine Modelle meldet).
 
     ``installed=False``: Diese Modelle sind **nicht** als vorhanden bestätigt –

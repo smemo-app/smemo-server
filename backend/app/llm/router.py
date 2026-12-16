@@ -92,7 +92,7 @@ class LLMRouter:
                 result[name] = LLMStatus(name, False, f"Fehler: {exc}")
         return result
 
-    async def models(self, provider: str | None = None) -> list[dict[str, str]]:
+    async def models(self, provider: str | None = None) -> list[dict[str, str | bool]]:
         """Modelle mit Stärke-Einordnung (fällt auf Vorschläge zurück)."""
         name = self.resolve_name(provider)
         provider_type = self.types.get(name, "unknown")
