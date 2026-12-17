@@ -45,6 +45,24 @@
           (seconds ? Math.round(seconds) + " s" : "unbekannt") +
           " (änderbar in config.json: ollama_timeout_seconds).";
       }
+      const hardwareHint = document.getElementById("hardware-hint");
+      if (hardwareHint) {
+        const cfg = info.config || {};
+        const wanted = cfg.whisper_device === "cuda" ? "GPU (CUDA)" : "CPU";
+        const running =
+          cfg.whisper_effective_device === "cuda" ? "GPU (CUDA)" : "CPU";
+        const compute = cfg.whisper_effective_compute_type || "";
+        const cuda = cfg.cuda_available ? "ja" : "nein";
+        let text =
+          "Transkription läuft auf: " + running +
+          (compute ? " (" + compute + ")" : "") +
+          " · gewünscht: " + wanted +
+          " · CUDA im Container verfügbar: " + cuda;
+        if (cfg.whisper_device === "cuda" && running !== "GPU (CUDA)") {
+          text += " · GPU nicht nutzbar – Fallback auf CPU";
+        }
+        hardwareHint.textContent = text;
+      }
       const badge = document.getElementById("status-badge");
       if (badge) {
         badge.textContent = info.llm.available ? "LLM bereit" : "LLM offline";

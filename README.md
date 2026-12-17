@@ -1296,6 +1296,13 @@ starten. (Als Umgebungsvariable `SMEMO_OLLAMA_TIMEOUT_SECONDS` wirkt sie nur,
 wenn sie im Container gesetzt ist; der Compose-Stack reicht sie absichtlich
 nicht durch, damit `config.json` maßgeblich bleibt.)
 
+**CPU oder GPU:** Die Transkription nutzt `whisper_device` (`cpu`/`cuda`) und
+`whisper_compute_type` (`int8` bzw. `float16`). Der Launcher erkennt NVIDIA-GPUs
+und empfiehlt passende Werte; das Docker-Setup und `control.py` bieten die Wahl
+nur an, wenn eine GPU gefunden wird (Details: smemo-docker README, „Hardware:
+CPU oder GPU“). Die Web-Einstellungen zeigen das **effektiv genutzte** Gerät
+(inkl. automatischem CPU-Fallback) und ob CUDA im Container verfügbar ist.
+
 ## 8. Grenzen des Prototyps
 
 * Live-Transkription arbeitet chunkweise (5 s) und ist eine Vorschau; die finale

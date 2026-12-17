@@ -63,6 +63,16 @@ def _stt_threads(engine: object, default: int) -> int:
     return int(default)
 
 
+def _cuda_available() -> bool:
+    """CUDA im Container nutzbar? (CTranslate2 zählt die Geräte)"""
+    try:
+        import ctranslate2
+
+        return int(ctranslate2.get_cuda_device_count()) > 0
+    except Exception:  # noqa: BLE001 - fehlendes Paket/Laufzeitproblem
+        return False
+
+
 def _profile_count(request: Request, ctx: AppContext) -> int:
     """Anzahl sichtbarer Voice-Profile (Admin sieht alle)."""
     user = current_user(request)
@@ -619,6 +629,16 @@ async def system_info(
             "whisper_model": settings.whisper_model,
             "whisper_device": settings.whisper_device,
             "whisper_compute_type": settings.whisper_compute_type,
+            # Effektiv genutztes Gerät (cuda kann zur Laufzeit auf cpu fallen).
+            "whisper_effective_device": getattr(
+                ctx.engines.stt, "effective_device", ""
+            )
+            or settings.whisper_device,
+            "whisper_effective_compute_type": getattr(
+                ctx.engines.stt, "effective_compute", ""
+            )
+            or settings.whisper_compute_type,
+            "cuda_available": _cuda_available(),
             "whisper_language": settings.whisper_language or "auto",
             "diarization_engine": settings.diarization_engine,
             "speaker_match_threshold": settings.speaker_match_threshold,

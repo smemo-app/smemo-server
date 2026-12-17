@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12-slim AS base
+# GPU-Support: mit SMEMO_CUDA=1 werden cuBLAS/cuDNN für CTranslate2 installiert.
+ARG SMEMO_CUDA=0
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -18,7 +20,13 @@ RUN groupadd --gid 10001 smemo \
 WORKDIR /app
 
 COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+ && if [ "$SMEMO_CUDA" = "1" ]; then \
+      pip install --no-cache-dir "nvidia-cublas-cu12>=12.1,<13" "nvidia-cudnn-cu12>=9,<10"; \
+    fi
+
+# Gemeinsame Bibliotheks-Pfade der NVIDIA-Wheels (nur bei CUDA-Installation gefüllt).
+ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib
 
 COPY app ./app
 COPY config.json ./config.json

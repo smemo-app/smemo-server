@@ -40,6 +40,18 @@ class FasterWhisperSTT:
         self._model = None
         self._model_lock = threading.Lock()
         self._transcribe_lock = threading.Lock()
+        # Tatsächlich genutztes Gerät (kann bei cuda-Fehler auf cpu zurückfallen).
+        self._effective_device = ""
+        self._effective_compute = ""
+        self._fallback_reason = ""
+
+    @property
+    def effective_device(self) -> str:
+        return self._effective_device or self.settings.whisper_device
+
+    @property
+    def effective_compute(self) -> str:
+        return self._effective_compute or self.settings.whisper_compute_type
 
     def status(self) -> EngineStatus:
         try:
@@ -51,16 +63,14 @@ class FasterWhisperSTT:
                 f"faster-whisper nicht installiert ({exc.__class__.__name__}).",
                 "stt",
             )
-        return EngineStatus(
-            self.name,
-            True,
-            (
-                f"Modell '{self.settings.whisper_model}' "
-                f"({self.settings.whisper_device}/{self.settings.whisper_compute_type}, "
-                f"{self.cpu_threads()} Threads)"
-            ),
-            "stt",
+        detail = (
+            f"Modell '{self.settings.whisper_model}' "
+            f"({self.effective_device}/{self.effective_compute}, "
+            f"{self.cpu_threads()} Threads)"
         )
+        if self._fallback_reason:
+            detail += " – GPU nicht verfügbar, Fallback auf CPU"
+        return EngineStatus(self.name, True, detail, "stt")
 
     def cpu_threads(self) -> int:
         """CPU-Threads für CTranslate2 – lässt Platz für Server/Web-UI.
@@ -84,18 +94,46 @@ class FasterWhisperSTT:
             from faster_whisper import WhisperModel
 
             download_root = str(self.settings.whisper_dir)
+            device = self.settings.whisper_device
+            compute = self.settings.whisper_compute_type
             try:
                 self._model = WhisperModel(
                     self.settings.whisper_model,
-                    device=self.settings.whisper_device,
-                    compute_type=self.settings.whisper_compute_type,
+                    device=device,
+                    compute_type=compute,
                     cpu_threads=self.cpu_threads(),
                     download_root=download_root,
                 )
             except Exception as exc:  # noqa: BLE001
-                raise EngineError(
-                    f"Whisper-Modell '{self.settings.whisper_model}' konnte nicht geladen werden: {exc}"
-                ) from exc
+                if device != "cuda":
+                    raise EngineError(
+                        f"Whisper-Modell '{self.settings.whisper_model}' konnte "
+                        f"nicht geladen werden: {exc}"
+                    ) from exc
+                # GPU angefordert, aber (noch) nicht nutzbar: lieber weiter mit
+                # CPU arbeiten als den gesamten Dienst zu blockieren.
+                logger.warning(
+                    "CUDA nicht verfügbar (%s) – Fallback auf CPU/int8.", exc
+                )
+                self._fallback_reason = str(exc)
+                try:
+                    self._model = WhisperModel(
+                        self.settings.whisper_model,
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=self.cpu_threads(),
+                        download_root=download_root,
+                    )
+                except Exception as fallback_exc:  # noqa: BLE001
+                    raise EngineError(
+                        f"Whisper-Modell '{self.settings.whisper_model}' konnte "
+                        f"nicht geladen werden: {exc} / Fallback CPU: {fallback_exc}"
+                    ) from fallback_exc
+                self._effective_device = "cpu"
+                self._effective_compute = "int8"
+            else:
+                self._effective_device = device
+                self._effective_compute = compute
             return self._model
 
     def transcribe(
