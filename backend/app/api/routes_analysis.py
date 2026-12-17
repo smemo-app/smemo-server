@@ -75,6 +75,22 @@ async def get_analysis(request: Request, analysis_id: str) -> dict:
     return _require_analysis(request, analysis_id)
 
 
+@router.post("/analyses/{analysis_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
+async def cancel_analysis(request: Request, analysis_id: str) -> dict:
+    """Laufende KI-Auswertung abbrechen (Status wird zu ``failed``)."""
+    analysis = _require_analysis(request, analysis_id)
+    if analysis.get("status") != "running":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Auswertung läuft nicht (mehr) und kann nicht abgebrochen werden.",
+        )
+    try:
+        updated = await context(request).analysis.cancel(analysis_id)
+    except KeyError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return {"ok": True, "analysis": updated}
+
+
 @router.get("/sessions/{session_id}/analyses/{analysis_id}/export")
 async def export_analysis(
     request: Request,

@@ -22,13 +22,17 @@ SYSTEM_PROMPT = (
     "auf Basis dieses Transkripts. Erfinde keine Fakten."
 )
 
+#: Fehlertext/Statusgrund, wenn eine laufende Auswertung abgebrochen wird.
+CANCELLED_MESSAGE = "Vom Benutzer abgebrochen."
+
 
 class AnalysisService:
     def __init__(self, settings: Settings, db: Database, llm: LLMRouter) -> None:
         self.settings = settings
         self.db = db
         self.llm = llm
-        self._tasks: set[asyncio.Task] = set()
+        #: Laufende Jobs je Auswertung (für gezieltes Abbrechen).
+        self._tasks: dict[str, asyncio.Task] = {}
 
     # -- API -----------------------------------------------------------------
     async def create(
@@ -80,9 +84,48 @@ class AnalysisService:
         )
         if schedule:
             task = asyncio.create_task(self.run(analysis["id"]))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._tasks[analysis["id"]] = task
+            task.add_done_callback(
+                lambda _task, key=analysis["id"]: self._tasks.pop(key, None)
+            )
         return analysis
+
+    async def cancel(self, analysis_id: str) -> dict[str, Any]:
+        """Laufende Auswertung abbrechen (Grund: ``CANCELLED_MESSAGE``).
+
+        Der Job bekommt ``Task.cancel()``; sein ``CancelledError``-Handler
+        schreibt Status/Grund. Gibt es keinen aktiven Task mehr (z. B. nach
+        einem Serverneustart), wird die Auswertung direkt als abgebrochen
+        markiert.
+        """
+        analysis = repo.get_analysis(self.db, analysis_id)
+        if analysis is None:
+            raise KeyError("Auswertung nicht gefunden.")
+        if analysis.get("status") != "running":
+            return analysis
+
+        task = self._tasks.get(analysis_id)
+        if task is not None and not task.done():
+            task.cancel()
+            # Kurz warten, damit der Handler Status/Grund persistiert.
+            await asyncio.wait({task}, timeout=2.0)
+
+        current = repo.get_analysis(self.db, analysis_id)
+        if current is not None and current.get("status") == "running":
+            session_id = str(current.get("session_id") or "")
+            repo.finish_analysis(
+                self.db,
+                analysis_id,
+                status="failed",
+                error=CANCELLED_MESSAGE,
+            )
+            if session_id:
+                repo.update_session(self.db, session_id, stage_message="")
+                repo.add_event(
+                    self.db, session_id, "KI-Auswertung abgebrochen.", "warning"
+                )
+            current = repo.get_analysis(self.db, analysis_id)
+        return current or {}
 
     async def run(self, analysis_id: str) -> None:
         started = time.monotonic()
@@ -120,6 +163,18 @@ class AnalysisService:
                 provider=analysis["provider"] or None,
                 model=analysis["model"] or None,
             )
+        except asyncio.CancelledError:
+            logger.info("KI-Auswertung %s vom Benutzer abgebrochen.", analysis_id)
+            repo.finish_analysis(
+                self.db,
+                analysis_id,
+                status="failed",
+                error=CANCELLED_MESSAGE,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            repo.update_session(self.db, session_id, stage_message="")
+            repo.add_event(self.db, session_id, "KI-Auswertung abgebrochen.", "warning")
+            raise
         except (LLMError, KeyError) as exc:
             # Auch in die Logdatei (/logs): genau hier steht die Ursache für
             # Timeouts (z. B. ReadTimeout nach SMEMO_OLLAMA_TIMEOUT_SECONDS).

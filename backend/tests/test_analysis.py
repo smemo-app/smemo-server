@@ -91,6 +91,55 @@ def test_analysis_unknown_template_is_rejected(client, wav_bytes, wait_for) -> N
     assert response.status_code == 400
 
 
+def test_running_analysis_can_be_cancelled(
+    client, wav_bytes, wait_for, monkeypatch
+) -> None:
+    """Laufende Auswertung abbrechen: Status failed, Grund, Session wieder frei."""
+    import asyncio
+
+    session_id = _upload_and_wait(client, wav_bytes, wait_for)
+
+    async def slow_chat(*args, **kwargs):  # noqa: ANN002, ANN003 - Mock-Signatur
+        await asyncio.sleep(30)
+        return "zu spät"
+
+    monkeypatch.setattr(client.app.state.context.llm.clients["mock"], "chat", slow_chat)
+
+    created = client.post(
+        f"/api/sessions/{session_id}/analyses",
+        json={"template_key": "summary", "provider": "mock"},
+    )
+    assert created.status_code == 202, created.text
+    analysis_id = created.json()["id"]
+
+    cancel = client.post(f"/api/analyses/{analysis_id}/cancel")
+    assert cancel.status_code == 202, cancel.text
+    assert cancel.json()["ok"] is True
+
+    finished = _wait_analysis(client, analysis_id, timeout=5.0)
+    assert finished["status"] == "failed"
+    assert "abgebrochen" in (finished["error"] or "").lower()
+
+    detail = client.get(f"/api/sessions/{session_id}").json()
+    assert detail["session"]["stage_message"] == ""
+    events = client.get(f"/api/sessions/{session_id}/events").json()["events"]
+    assert any("abgebrochen" in (event.get("message") or "").lower() for event in events)
+
+
+def test_cancel_finished_analysis_is_rejected(client, wav_bytes, wait_for) -> None:
+    session_id = _upload_and_wait(client, wav_bytes, wait_for)
+    created = client.post(
+        f"/api/sessions/{session_id}/analyses",
+        json={"template_key": "summary", "provider": "mock"},
+    )
+    assert created.status_code == 202, created.text
+    finished = _wait_analysis(client, created.json()["id"])
+    assert finished["status"] == "completed"
+
+    response = client.post(f"/api/analyses/{finished['id']}/cancel")
+    assert response.status_code == 409
+
+
 def test_custom_prompt_lifecycle(client) -> None:
     body = "Fasse kurz zusammen.\n\n{{transcript}}"
     created = client.post(

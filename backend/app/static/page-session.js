@@ -318,6 +318,14 @@
     const panel = document.getElementById("progress-panel");
     if (!panel) return;
 
+    const cancelButton = document.getElementById("cancel-analysis");
+    if (cancelButton) {
+      cancelButton.classList.toggle("hidden", !runningAnalysis);
+      cancelButton.onclick = runningAnalysis
+        ? function () { cancelAnalysis(runningAnalysis); }
+        : null;
+    }
+
     const status = session.status;
     const busyStatuses = ["uploaded", "queued", "preparing", "transcribing", "diarizing", "capturing"];
     const active = busyStatuses.indexOf(status) !== -1 || Boolean(runningAnalysis);
@@ -610,6 +618,15 @@
       if (done && analysis.content) card.appendChild(S.renderMarkdown(analysis.content));
       else if (analysis.error) card.appendChild(S.el("p", { class: "error-line", text: analysis.error }));
       if (done && analysis.content) card.appendChild(analysisActions(analysis));
+      if (analysis.status === "running") {
+        const actions = S.el("div", { class: "analysis-actions" });
+        actions.appendChild(S.el("button", {
+          class: "button danger", type: "button", text: "Abbrechen",
+          title: "Diese KI-Auswertung abbrechen",
+          onclick: function () { cancelAnalysis(analysis); },
+        }));
+        card.appendChild(actions);
+      }
       card.appendChild(S.el("div", {
         class: "muted",
         text: "Provider: " + (analysis.provider || "–")
@@ -618,6 +635,19 @@
       }));
       container.appendChild(card);
     });
+  }
+
+  // Laufende Auswertung abbrechen – mit Sicherheitsabfrage vor dem Abbruch.
+  async function cancelAnalysis(analysis) {
+    const title = analysis.title || analysis.template_key || "KI-Auswertung";
+    if (!window.confirm("KI-Auswertung „" + title + "“ wirklich abbrechen?")) return;
+    try {
+      await S.jsonPost("/api/analyses/" + analysis.id + "/cancel", {});
+      S.toast("KI-Auswertung abgebrochen.", "ok");
+    } catch (error) {
+      S.toast("Abbrechen fehlgeschlagen: " + error.message, "error");
+    }
+    load();
   }
 
   // Export einer Auswertung: Zwischenablage, PDF und Word (DOCX).
