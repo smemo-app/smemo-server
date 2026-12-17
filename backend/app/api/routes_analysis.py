@@ -124,8 +124,15 @@ async def export_analysis(
 
 @router.delete("/analyses/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_analysis(request: Request, analysis_id: str) -> Response:
-    _require_analysis(request, analysis_id)
-    repo.delete_analysis(context(request).db, analysis_id)
+    """Einzelne Auswertung löschen (laufende vorher abbrechen)."""
+    analysis = _require_analysis(request, analysis_id)
+    ctx = context(request)
+    if analysis.get("status") == "running":
+        try:
+            await ctx.analysis.cancel(analysis_id)
+        except KeyError:
+            pass
+    repo.delete_analysis(ctx.db, analysis_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

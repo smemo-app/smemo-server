@@ -617,16 +617,7 @@
       const card = S.el("div", { class: "analysis-card" }, header);
       if (done && analysis.content) card.appendChild(S.renderMarkdown(analysis.content));
       else if (analysis.error) card.appendChild(S.el("p", { class: "error-line", text: analysis.error }));
-      if (done && analysis.content) card.appendChild(analysisActions(analysis));
-      if (analysis.status === "running") {
-        const actions = S.el("div", { class: "analysis-actions" });
-        actions.appendChild(S.el("button", {
-          class: "button danger", type: "button", text: "Abbrechen",
-          title: "Diese KI-Auswertung abbrechen",
-          onclick: function () { cancelAnalysis(analysis); },
-        }));
-        card.appendChild(actions);
-      }
+      card.appendChild(analysisActions(analysis));
       card.appendChild(S.el("div", {
         class: "muted",
         text: "Provider: " + (analysis.provider || "–")
@@ -650,27 +641,57 @@
     load();
   }
 
-  // Export einer Auswertung: Zwischenablage, PDF und Word (DOCX).
+  // Einzelne Auswertung löschen – mit Sicherheitsabfrage.
+  async function deleteAnalysis(analysis) {
+    const title = analysis.title || analysis.template_key || "KI-Auswertung";
+    const question = analysis.status === "running"
+      ? "Laufende KI-Auswertung „" + title + "“ abbrechen und löschen?"
+      : "KI-Auswertung „" + title + "“ wirklich löschen?";
+    if (!window.confirm(question)) return;
+    try {
+      await S.jsonPost("/api/analyses/" + analysis.id, {}, "DELETE");
+      S.toast("KI-Auswertung gelöscht.", "ok");
+    } catch (error) {
+      S.toast("Löschen fehlgeschlagen: " + error.message, "error");
+    }
+    load();
+  }
+
+  // Aktionen einer Auswertung: Kopieren/Export, Abbrechen, Löschen.
   function analysisActions(analysis) {
     const actions = S.el("div", { class: "analysis-actions" });
-    const copyButton = S.el("button", {
-      class: "button ghost", type: "button", text: "Kopieren",
-      title: "Auswertung in die Zwischenablage kopieren",
-      onclick: function () { copyAnalysis(analysis, copyButton); },
-    });
-    actions.appendChild(copyButton);
-    const base = "/api/sessions/" + sessionId + "/analyses/" + analysis.id + "/export?format=";
-    [
-      { format: "pdf", text: "PDF", label: "Als PDF herunterladen" },
-      { format: "docx", text: "Word", label: "Als Word-Dokument (DOCX) herunterladen" },
-    ].forEach(function (item) {
-      actions.appendChild(S.el("a", {
-        class: "button ghost",
-        text: item.text,
-        title: item.label,
-        href: base + item.format,
+    if (analysis.status === "completed" && analysis.content) {
+      const copyButton = S.el("button", {
+        class: "button ghost", type: "button", text: "Kopieren",
+        title: "Auswertung in die Zwischenablage kopieren",
+        onclick: function () { copyAnalysis(analysis, copyButton); },
+      });
+      actions.appendChild(copyButton);
+      const base = "/api/sessions/" + sessionId + "/analyses/" + analysis.id + "/export?format=";
+      [
+        { format: "pdf", text: "PDF", label: "Als PDF herunterladen" },
+        { format: "docx", text: "Word", label: "Als Word-Dokument (DOCX) herunterladen" },
+      ].forEach(function (item) {
+        actions.appendChild(S.el("a", {
+          class: "button ghost",
+          text: item.text,
+          title: item.label,
+          href: base + item.format,
+        }));
+      });
+    }
+    if (analysis.status === "running") {
+      actions.appendChild(S.el("button", {
+        class: "button danger", type: "button", text: "Abbrechen",
+        title: "Diese KI-Auswertung abbrechen",
+        onclick: function () { cancelAnalysis(analysis); },
       }));
-    });
+    }
+    actions.appendChild(S.el("button", {
+      class: "button ghost", type: "button", text: "Löschen",
+      title: "Diese KI-Auswertung löschen",
+      onclick: function () { deleteAnalysis(analysis); },
+    }));
     return actions;
   }
 
