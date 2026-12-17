@@ -126,6 +126,13 @@ class OpenAICompatibleClient:
             response = await self._client.post(
                 "/chat/completions", json=payload, headers=self._headers()
             )
+        except httpx.TimeoutException as exc:
+            raise LLMError(
+                f"Provider '{self.name}' antwortete nicht innerhalb von "
+                f"{float(self.settings.remote_llm_timeout_seconds):.0f} s "
+                f"(Modell {selected}). SMEMO_REMOTE_LLM_TIMEOUT_SECONDS erhöhen "
+                f"oder kleineres Modell/num_ctx wählen ({exc.__class__.__name__})."
+            ) from exc
         except httpx.HTTPError as exc:
             raise LLMError(
                 f"Provider '{self.name}' nicht erreichbar: {exc.__class__.__name__}: {exc}"

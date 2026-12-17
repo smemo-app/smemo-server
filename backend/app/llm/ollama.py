@@ -86,6 +86,16 @@ class OllamaClient:
         }
         try:
             response = await self._client.post("/api/chat", json=payload)
+        except httpx.TimeoutException as exc:
+            # 5-Minuten-Timeout? Dann steht hier die konkrete Grenze im Log.
+            raise LLMError(
+                "Ollama antwortete nicht innerhalb von "
+                f"{float(self.settings.ollama_timeout_seconds):.0f} s "
+                f"(Modell {model or self.settings.ollama_model}). "
+                "Zeitlimit per SMEMO_OLLAMA_TIMEOUT_SECONDS erhöhen, "
+                "kleineres Modell oder kleineres num_ctx verwenden; "
+                f"Details: docker compose logs ollama ({exc.__class__.__name__})."
+            ) from exc
         except httpx.HTTPError as exc:
             raise LLMError(f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}") from exc
         if response.status_code >= 400:

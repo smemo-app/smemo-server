@@ -386,3 +386,26 @@ button.nav-link:hover { color: var(--text); }
   .transcript-row .transcript-text { grid-column: 1 / -1; }
   .topbar { flex-wrap: wrap; gap: 10px; }
 }
+
+/* Admin-Logs (/logs): filterbare Logdatei */
+.log-table { max-height: 60vh; overflow-y: auto; }
+.log-table table { table-layout: auto; }
+.log-table th:nth-child(1),
+.log-table td.log-time { white-space: nowrap; color: var(--muted); font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.log-table th:nth-child(2) { width: 96px; }
+.log-table td.log-logger { white-space: nowrap; }
+.log-table td.log-logger code { font-size: 11.5px; }
+.log-message {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 260px;
+  overflow: auto;
+}
+.log-hints { margin: 8px 0 0; padding-left: 20px; }
+.log-hints li { margin-bottom: 6px; }
+.checkbox-label.inline { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; }
+

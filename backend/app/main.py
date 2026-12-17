@@ -40,6 +40,7 @@ from .db import Database
 from .db_crypto import FieldCodec
 from .engines import build_engines
 from .llm import build_llm_router
+from .logs import configure_logging
 from .pipeline import AnalysisService, LiveTranscriber, PipelineRunner, PipelineWorker
 from .ratelimit import RateLimiter
 from .security import gate_token_ok, require_token
@@ -81,13 +82,6 @@ def _asset_version() -> str:
             except OSError:
                 continue
     return f"{app_version}-{int(newest)}"
-
-
-def _configure_logging(level: str) -> None:
-    logging.basicConfig(
-        level=getattr(logging, level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
-    )
 
 
 # Pfade, die ohne Pre-Secret erreichbar bleiben müssen (Zugangsseite selbst).
@@ -248,7 +242,7 @@ def _warn_orphaned_files(storage: Storage) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    _configure_logging(settings.log_level)
+    configure_logging(settings)
     # Fail-closed: ohne Pre-Secret (oder bewusstes allow_insecure) kein Start.
     validate_settings(settings)
     settings.ensure_directories()
@@ -317,6 +311,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # Uvicorn setzt seine Logger nach dem App-Import neu – Datei-Handler hier
+        # erneut anhängen, damit auch Uvicorn-Zeilen in der Logdatei (/logs) landen.
+        configure_logging(settings)
         maintenance = asyncio.create_task(_maintenance_loop(context))
         logger.info(
             "Smemo %s bereit (data=%s, stt=%s, diarization=%s, llm=%s, worker=%s, "

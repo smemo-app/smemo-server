@@ -71,6 +71,13 @@ class AnalysisService:
         repo.update_session(
             self.db, session_id, stage_message=f"KI-Auswertung läuft ({template.title}) ..."
         )
+        logger.info(
+            "KI-Auswertung angefordert (Session %s, Template %s, Provider %s, Modell %s)",
+            session_id,
+            template_key,
+            provider_name,
+            active_model,
+        )
         if schedule:
             task = asyncio.create_task(self.run(analysis["id"]))
             self._tasks.add(task)
@@ -96,6 +103,15 @@ class AnalysisService:
             context = self._context(session, segments)
             context["transcript"] = self._transcript(segments)
             prompt = render_prompt(template, context)
+            logger.info(
+                "KI-Auswertung %s gestartet (Session %s, Provider %s, Modell %s, "
+                "Prompt %s Zeichen)",
+                analysis_id,
+                session_id,
+                analysis.get("provider") or "-",
+                analysis.get("model") or "-",
+                len(prompt),
+            )
             content = await self.llm.chat(
                 [
                     ChatMessage(role="system", content=SYSTEM_PROMPT),
@@ -105,6 +121,16 @@ class AnalysisService:
                 model=analysis["model"] or None,
             )
         except (LLMError, KeyError) as exc:
+            # Auch in die Logdatei (/logs): genau hier steht die Ursache für
+            # Timeouts (z. B. ReadTimeout nach SMEMO_OLLAMA_TIMEOUT_SECONDS).
+            logger.warning(
+                "KI-Auswertung %s fehlgeschlagen (Session %s, Provider %s, Modell %s): %s",
+                analysis_id,
+                session_id,
+                analysis.get("provider") or "-",
+                analysis.get("model") or "-",
+                exc,
+            )
             repo.finish_analysis(
                 self.db,
                 analysis_id,
@@ -136,6 +162,9 @@ class AnalysisService:
         )
         repo.update_session(self.db, session_id, stage_message="")
         repo.add_event(self.db, session_id, f"Auswertung '{template.title}' fertig.")
+        logger.info(
+            "KI-Auswertung %s fertig in %.1f s", analysis_id, time.monotonic() - started
+        )
 
     # -- Helfer --------------------------------------------------------------
     def _context(self, session: dict[str, Any], segments: list[dict[str, Any]]) -> dict[str, str]:

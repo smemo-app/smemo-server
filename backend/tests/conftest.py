@@ -16,6 +16,10 @@ from pathlib import Path
 
 # Tests bleiben unabhängig von einer lokalen config.json.
 os.environ["SMEMO_CONFIG_FILE"] = ""
+# Keine Logdatei in temporären Datenordnern: unter Windows bliebe die Datei
+# sonst offen und pytest könnte das Verzeichnis nicht aufräumen. Einzelne
+# Tests setzen ``log_file`` explizit (tests/test_logs.py).
+os.environ.setdefault("SMEMO_LOG_FILE", "off")
 
 import numpy as np
 import pytest

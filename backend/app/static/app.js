@@ -325,12 +325,16 @@
         // Admins landen direkt in der Benutzerverwaltung, alle anderen im Konto.
         usersLink.textContent = user.role === "admin" ? "Benutzer" : "Konto";
       }
-      // Einstellungen/Systemstatus nur für Admins (im Token-Betrieb ohne Rollen: alle).
+      // Einstellungen/Systemstatus und Logs nur für Admins
+      // (im Token-Betrieb ohne Rollen: alle).
       const isAdmin = user.role === "admin" || status.multi_user === false;
-      [document.getElementById("settings-link"), document.getElementById("settings-footer-link")]
-        .forEach(function (element) {
-          if (element) element.classList.toggle("hidden", !isAdmin);
-        });
+      [
+        document.getElementById("settings-link"),
+        document.getElementById("settings-footer-link"),
+        document.getElementById("logs-link"),
+      ].forEach(function (element) {
+        if (element) element.classList.toggle("hidden", !isAdmin);
+      });
       if (logoutButton) logoutButton.classList.remove("hidden");
     } catch (error) {
       /* Statusanzeige ist optional */

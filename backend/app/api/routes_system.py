@@ -27,6 +27,7 @@ from ..clientinfo import describe_client, ip_scope
 from ..config import __version__ as app_version
 from ..exporters import FORMATS
 from ..llm import is_local_llm_url
+from ..logs import read_entries
 from ..ratelimit import RateLimiter
 from ..security import (
     GATE_COOKIE,
@@ -623,6 +624,8 @@ async def system_info(
             "speaker_match_threshold": settings.speaker_match_threshold,
             "ollama_url": settings.ollama_base_url,
             "ollama_model": settings.ollama_model,
+            # Zeitlimit je LLM-Anfrage – die häufigste Ursache für „Timeout“.
+            "ollama_timeout_seconds": settings.ollama_timeout_seconds,
             "allow_remote_llm": settings.allow_remote_llm,
             "auto_analyze_template": settings.auto_analyze_template,
             "max_upload_mb": settings.max_upload_mb,
@@ -684,6 +687,37 @@ async def export_formats() -> dict:
             for item in FORMATS.values()
         ]
     }
+
+
+# --- Logdatei (Admin-Diagnose im Web) ---------------------------------------
+@router.get("/system/logs")
+async def system_logs(
+    request: Request,
+    level: str = Query("INFO", max_length=16, description="Mindeststufe"),
+    q: str = Query("", max_length=200, description="Textsuche (Nachricht/Logger)"),
+    logger_name: str = Query("", alias="logger", max_length=160, description="Logger-Präfix"),
+    file: str = Query("", max_length=160, description="Dateiname aus der Dateiliste"),
+    minutes: int = Query(0, ge=0, le=10080, description="Nur die letzten N Minuten"),
+    limit: int = Query(300, ge=1, le=2000, description="Maximale Anzahl Einträge"),
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Gefilterte Log-Einträge der Anwendung (nur Admins).
+
+    Gedacht für die Diagnose im Web – z. B. wenn eine KI-Auswertung nach
+    ``SMEMO_OLLAMA_TIMEOUT_SECONDS`` (Standard 300 s) mit einem Timeout endet.
+    """
+    try:
+        return read_entries(
+            context(request).settings,
+            level=level,
+            query=q,
+            logger_name=logger_name,
+            filename=file,
+            minutes=minutes,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Audit-Log (Admin-Zugriffe, manipulationssicher) ------------------------

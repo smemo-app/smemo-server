@@ -277,6 +277,11 @@ class Settings(BaseSettings):
 
     # --- Betrieb ------------------------------------------------------------
     log_level: str = "INFO"
+    # Zusätzliche Logdatei für die Admin-Ansicht (/logs). Leer = Standard
+    # <data>/logs/smemo.log; "off"/"none" = nur stdout (z. B. für Tests).
+    log_file: str = ""
+    log_file_max_bytes: int = 5_000_000
+    log_file_backups: int = 2
     mock_pipeline: bool = False
     # Verarbeitung läuft in einem eigenen, gedrosselten Thread (pipeline/worker.py).
     # So viele Kerne bleiben für Server/Web-UI frei (0 = keinen freihalten).
@@ -415,6 +420,20 @@ class Settings(BaseSettings):
         if self.master_key_file:
             return Path(self.master_key_file).expanduser()
         return self.data_root / "keys" / "master.key"
+
+    @property
+    def log_file_enabled(self) -> bool:
+        """Logdatei aktiv? ``SMEMO_LOG_FILE=off``/``none`` schaltet sie ab."""
+        value = (self.log_file or "").strip().lower()
+        return value not in {"off", "none", "-", "0", "false"}
+
+    @property
+    def log_file_path(self) -> Path:
+        """Pfad der Logdatei (leer = ``<data>/logs/smemo.log``)."""
+        value = (self.log_file or "").strip()
+        if value and self.log_file_enabled:
+            return Path(value).expanduser()
+        return self.data_root / "logs" / "smemo.log"
 
     @property
     def admin_key_path(self) -> Path:

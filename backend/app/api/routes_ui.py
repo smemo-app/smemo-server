@@ -150,6 +150,26 @@ async def account_page(request: Request) -> HTMLResponse:
     return _render(request, "users.html", "users")
 
 
+@router.get("/logs", response_class=HTMLResponse)
+async def logs_page(request: Request) -> HTMLResponse:
+    """Logdatei ansehen und filtern – nur im Web und nur für Admins.
+
+    Hilft bei der Diagnose von Zeitüberschreitungen (z. B. LLM-Timeout),
+    ohne Zugriff auf das Container-Terminal.
+    """
+    redirect = _gate_redirect(request, "/logs")
+    if redirect is not None:
+        return redirect
+    ctx = context(request)
+    if ctx.settings.multi_user:
+        user = _ui_user(request) or current_user(request)
+        if user is None:
+            return RedirectResponse(url="/login?next=/logs", status_code=303)
+        if not is_admin(user):
+            return RedirectResponse(url="/", status_code=303)
+    return _render(request, "logs.html", "logs")
+
+
 @router.get("/sessions/{session_id}", response_class=HTMLResponse)
 async def session_page(request: Request, session_id: str) -> HTMLResponse:
     redirect = _gate_redirect(request, f"/sessions/{session_id}")
