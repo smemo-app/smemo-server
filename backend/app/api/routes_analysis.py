@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
 from ..exporters import DOCUMENT_FORMATS, build_analysis_export
 from ..llm import LLMError, is_local_llm_url
 from ..prompts import load_prompts, parse_categories
-from .deps import can_access_session, context
+from ..utils import utcnow_iso
+from .deps import can_access_session, context, require_admin_in_multi_user
 from .routes_sessions import _require_session
 
 router = APIRouter(prefix="/api", tags=["analysis"])
@@ -224,3 +226,113 @@ async def ollama_models(request: Request) -> dict:
         "models": health.models,
         "active_model": health.active_model or info.default_model,
     }
+
+
+# --- Ollama-Modell herunterladen (Admin-UI) ---------------------------------
+#: Modellnamen: ``name``, ``name:tag`` oder ``registry/name:tag``.
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+
+
+def validate_model_name(value: str) -> str:
+    """Modellnamen prüfen (keine Leerzeichen/Sonderzeichen, max. 128 Zeichen)."""
+    name = (value or "").strip()
+    if not _MODEL_NAME_RE.match(name):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Ungültiger Modellname – z. B. llama3.2:1b (max. 128 Zeichen).",
+        )
+    return name
+
+
+class ModelPullRequest(BaseModel):
+    """Modell-Download starten: Name wie ``llama3.2:1b``."""
+
+    model: str = Field(min_length=1, max_length=128)
+    provider: str | None = Field(default=None, max_length=40)
+
+
+def _pull_state(request: Request) -> dict:
+    """Zustand des Downloads (im App-State, damit Polling ihn sieht)."""
+    state = getattr(request.app.state, "model_pull", None)
+    if not isinstance(state, dict):
+        state = {
+            "model": "",
+            "provider": "",
+            "status": "idle",
+            "step": "",
+            "detail": "",
+            "completed": 0,
+            "total": 0,
+            "started_at": "",
+            "finished_at": "",
+        }
+        request.app.state.model_pull = state
+    return state
+
+
+async def _pull_job(llm, state: dict, model: str, provider: str) -> None:
+    """Hintergrund-Job: Ollama-Pull inkl. Fortschritt; Fehler landen im Zustand."""
+
+    def progress(data: dict) -> None:
+        state["step"] = str(data.get("status") or state.get("step") or "")
+        state["completed"] = int(data.get("completed") or 0)
+        state["total"] = int(data.get("total") or 0)
+
+    try:
+        await llm.pull_model(model, provider=provider, progress=progress)
+    except Exception as exc:  # noqa: BLE001 - Job-Zustand statt Serverfehler
+        state.update(status="error", detail=str(exc), finished_at=utcnow_iso())
+    else:
+        state.update(
+            status="done",
+            step="success",
+            detail=f"Modell '{model}' ist verfügbar.",
+            completed=int(state.get("total") or state.get("completed") or 0),
+            finished_at=utcnow_iso(),
+        )
+
+
+@router.post("/llm/models/pull", status_code=status.HTTP_202_ACCEPTED)
+async def llm_pull_model(
+    request: Request,
+    payload: ModelPullRequest,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Ollama-Modell im Hintergrund laden (nur Admins), z. B. ``llama3.2:1b``."""
+    ctx = context(request)
+    model = validate_model_name(payload.model)
+    provider = ctx.llm.resolve_name(payload.provider)
+    if ctx.llm.provider_type(provider) != "ollama":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Modell-Download ist nur für den lokalen Ollama-Provider möglich.",
+        )
+    state = _pull_state(request)
+    if state.get("status") == "running":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail=f"Es läuft bereits ein Download: {state.get('model')}.",
+        )
+    state.update(
+        model=model,
+        provider=provider,
+        status="running",
+        step="Start",
+        detail="",
+        completed=0,
+        total=0,
+        started_at=utcnow_iso(),
+        finished_at="",
+    )
+    task = asyncio.create_task(_pull_job(ctx.llm, state, model, provider))
+    request.app.state.model_pull_task = task
+    return {"ok": True, "job": dict(state)}
+
+
+@router.get("/llm/models/pull")
+async def llm_pull_status(
+    request: Request,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Status des letzten/aktuellen Modell-Downloads (nur Admins)."""
+    return {"job": dict(_pull_state(request))}

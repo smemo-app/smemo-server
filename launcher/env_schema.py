@@ -35,6 +35,13 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_BIND_ADDRESS", "Betrieb", "Nur Debug: Bindungsadresse der API"),
     EnvKey("SMEMO_CONFIG_DIR", "Betrieb", "Ordner mit config.json/.env im Container"),
     EnvKey("SMEMO_LOG_LEVEL", "Betrieb", "DEBUG | INFO | WARNING | ERROR"),
+    EnvKey(
+        "SMEMO_LOG_FILE",
+        "Betrieb",
+        "Logdatei für die Admin-Seite /logs (leer = <data>/logs, off = aus)",
+    ),
+    EnvKey("SMEMO_LOG_FILE_MAX_BYTES", "Betrieb", "Maximale Größe der Logdatei"),
+    EnvKey("SMEMO_LOG_FILE_BACKUPS", "Betrieb", "Anzahl rotierter Logdateien"),
     EnvKey("SMEMO_ENABLE_DOCS", "Betrieb", "/api/docs einschalten"),
     EnvKey("SMEMO_MULTI_USER", "Betrieb", "Benutzerkonten statt gemeinsamem Token"),
     EnvKey(

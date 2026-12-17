@@ -80,7 +80,7 @@ def test_read_entries_filters_and_keeps_tracebacks(tmp_path: Path) -> None:
         "2026-12-17 10:01:00,000 WARNING  app.pipeline.analysis: "
         "KI-Auswertung fehlgeschlagen: Timeout\n"
         "2026-12-17 10:02:00,000 ERROR    app.llm.ollama: "
-        "ReadTimeout: Ollama antwortete nicht innerhalb von 300 s\n"
+        "ReadTimeout: Ollama antwortete nicht innerhalb von 3600 s\n"
         "Traceback (most recent call last):\n"
         '  File "x.py", line 1, in run\n'
         "2026-12-17 10:03:00,000 INFO     uvicorn.access: "

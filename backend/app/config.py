@@ -261,7 +261,12 @@ class Settings(BaseSettings):
     llm_provider: str = "local"  # Name des Standard-Providers
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.1:8b"
-    ollama_timeout_seconds: float = 300.0
+    # Zeitlimit je LLM-Anfrage (Sekunden). Standard: 1 Stunde – große Modelle
+    # und lange Transkripte brauchen oft deutlich länger als 5 Minuten.
+    # Änderbar in config.json (``ollama_timeout_seconds``). Die Umgebung
+    # ``SMEMO_OLLAMA_TIMEOUT_SECONDS`` wirkt nur, wenn sie im Container ankommt
+    # (z. B. eigener Compose-Eintrag) – so bleibt config.json maßgeblich.
+    ollama_timeout_seconds: float = 3600.0
     ollama_num_ctx: int = 8192
     ollama_temperature: float = 0.2
     # Zweiter, OpenAI-kompatibler Provider (z. B. OpenRouter, LM Studio, vLLM).

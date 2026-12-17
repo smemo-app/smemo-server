@@ -1279,6 +1279,23 @@ Transkript:
 
 Kategorien: `Kernaussagen`, `Beschlüsse`, `Risiken`, `Nächste Schritte`
 
+### Modelle direkt im Web laden (nur Admins)
+
+Einstellungen (Admin) → **„Ollama-Modell herunterladen“**: Modellnamen wie
+`llama3.2:1b` eingeben und „Herunterladen“ – Smemo lädt es über die Ollama-API
+in den lokalen Container (Fortschritt in Prozent, Abbruch/Fehler im Status).
+Übersicht der Namen: <https://ollama.com/library>. Nach dem Download steht das
+Modell sofort in den Modell-Listen/Auswahlfeldern bereit (Tabellenzeile
+„installiert“). Die API dafür: `POST /api/llm/models/pull` und
+`GET /api/llm/models/pull` (jeweils nur Admins); Downloads laufen als
+Hintergrund-Job, es läuft immer nur einer gleichzeitig.
+
+**Zeitlimit je LLM-Anfrage:** Standard **3600 s (1 Stunde)** – einstellbar in
+`config.json` (`ollama_timeout_seconds`). Nach Änderung den `api`-Container neu
+starten. (Als Umgebungsvariable `SMEMO_OLLAMA_TIMEOUT_SECONDS` wirkt sie nur,
+wenn sie im Container gesetzt ist; der Compose-Stack reicht sie absichtlich
+nicht durch, damit `config.json` maßgeblich bleibt.)
+
 ## 8. Grenzen des Prototyps
 
 * Live-Transkription arbeitet chunkweise (5 s) und ist eine Vorschau; die finale
@@ -1301,7 +1318,7 @@ Kategorien: `Kernaussagen`, `Beschlüsse`, `Risiken`, `Nächste Schritte`
 | `Unerwarteter Fehler: open() got an unexpected keyword argument 'metadata_errors'` beim Upload | PyAV ≥ 19 hat `metadata_errors` entfernt, faster-whisper 1.2.x übergab es beim Dekodieren von **Dateipfaden**. Ab 0.1.1 übergibt Smemo numpy-Arrays (PyAV-frei) und pinnt `av>=11,<14`. Lösung: `docker compose build api && docker compose up -d` (bzw. lokal `pip install "av>=11,<14" "faster-whisper>=1.0,<1.3"`). |
 | `Spracherkennung fehlgeschlagen: …` | Modell fehlt/Download fehlgeschlagen. `models/whisper` prüfen (Bind-Mount), Internet für den ersten Download, `SMEMO_WHISPER_MODEL` kontrollieren. |
 | `Ollama … nicht erreichbar` | Ollama-Container läuft nicht oder Modell fehlt: `docker compose ps`, `docker compose exec ollama ollama pull llama3.1:8b`. Status: `/api/system/info`. |
-| KI-Auswertung endet nach ~5 Minuten mit „Timeout“ | Das Zeitlimit je LLM-Anfrage (`SMEMO_OLLAMA_TIMEOUT_SECONDS`, Standard **300 s**) wurde gerissen. Als Admin im Web unter **Logs** (Navigation) mit Filter *Stufe = WARNING* und Suche `Timeout` steht die genaue Ursache, z. B. `Ollama antwortete nicht innerhalb von 300 s (Modell …)`. Lösung: kleineres Modell/`num_ctx`, `docker compose logs ollama` prüfen oder bei langen Transkripten das Limit erhöhen (`SMEMO_OLLAMA_TIMEOUT_SECONDS=900`). |
+| KI-Auswertung endet nach ~5 Minuten mit „Timeout“ | Das Zeitlimit je LLM-Anfrage wurde gerissen (`ollama_timeout_seconds`, Standard **3600 s = 1 h**). Als Admin im Web unter **Logs** (Navigation) mit Filter *Stufe = WARNING* und Suche `Timeout` steht die genaue Ursache, z. B. `Ollama antwortete nicht innerhalb von 3600 s (Modell …)`. Lösung: kleineres Modell/`num_ctx`, `docker compose logs ollama` prüfen oder das Limit in `config.json` erhöhen („ollama_timeout_seconds“), danach `api`-Container neu starten. |
 | `Ollama-Fehler 500: … llama-server process has terminated: signal: killed` | Das Modell wurde vom System beendet – fast immer **zu wenig RAM/VRAM** (OOM-Killer) oder ein zu großer Kontext. Prüfen: `free -h`, `docker stats`, `docker inspect --format '{{.State.OOMKilled}}' <ollama-container>`, `docker compose logs ollama`. Lösung: kleineres Modell (`SMEMO_OLLAMA_MODEL=llama3.2:3b`, ~4 GB), `ollama_num_ctx` in `config.json` z. B. auf `4096`, `OLLAMA_MAX_LOADED_MODELS=1`/`OLLAMA_NUM_PARALLEL=1` für den Ollama-Container setzen, mehr RAM/Swap oder Docker-Desktop-Speicher erhöhen. |
 | Remote-Provider „offline“ / blockiert | Ein Remote-Endpunkt ist nur mit `"allow_remote_llm": true` in `config.json` erlaubt (Opt-in, Daten verlassen den Rechner). |
 | `HTTP 401` beim Remote-Provider | `SMEMO_REMOTE_LLM_API_KEY` fehlt/ungültig (nur in `.env`). |

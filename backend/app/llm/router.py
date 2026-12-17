@@ -11,6 +11,7 @@ starken Remote-Modell laufen und die Aufgabenliste mit dem lokalen Modell.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..config import Settings
@@ -103,6 +104,25 @@ class LLMRouter:
         if not models:
             return suggested_models(provider_type)
         return annotate_models(provider_type, models)
+
+    async def pull_model(
+        self,
+        model: str,
+        *,
+        provider: str | None = None,
+        progress: Callable[[dict], None] | None = None,
+    ) -> None:
+        """Modell beim lokalen Ollama-Provider laden (nur Typ ``ollama``)."""
+        name = self.resolve_name(provider)
+        if self.types.get(name) != "ollama":
+            raise LLMError(
+                "Modell-Download ist nur für den lokalen Ollama-Provider möglich."
+            )
+        client = self.clients[name]
+        pull = getattr(client, "pull_model", None)
+        if not callable(pull):
+            raise LLMError("Dieser Provider unterstützt keinen Modell-Download.")
+        await pull(model, progress=progress)
 
     # -- Chat ----------------------------------------------------------------
     async def chat(

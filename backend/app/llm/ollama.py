@@ -6,6 +6,9 @@ Ollama-Server (Default: Container ``smemo-ollama`` bzw. ``127.0.0.1:11434``).
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+
 import httpx
 
 from ..config import Settings
@@ -124,6 +127,58 @@ class OllamaClient:
         if not content.strip():
             raise LLMError("Ollama lieferte eine leere Antwort.")
         return content.strip()
+
+    async def pull_model(
+        self, name: str, *, progress: Callable[[dict], None] | None = None
+    ) -> None:
+        """Modell über ``/api/pull`` laden (Streaming; Fortschritt als Callback).
+
+        Ollama meldet je Zeile ``{"status": ..., "completed": ..., "total": ...}``;
+        das letzte Ereignis ist ``{"status": "success"}``. Fehler kommen als
+        ``{"error": ...}`` oder als HTTP-Fehler – beides wird zu ``LLMError``.
+        Downloads können lange dauern, deshalb gilt hier bewusst **kein**
+        Zeitlimit (nur der Verbindungsaufbau ist begrenzt).
+        """
+        allowed, reason = self._guard()
+        if not allowed:
+            raise LLMError(reason)
+        model = (name or "").strip()
+        if not model:
+            raise LLMError("Kein Modellname angegeben.")
+        try:
+            async with self._client.stream(
+                "POST",
+                "/api/pull",
+                json={"name": model, "stream": True},
+                timeout=httpx.Timeout(None, connect=15.0),
+            ) as response:
+                if response.status_code >= 400:
+                    detail = (await response.aread()).decode("utf-8", "replace")
+                    raise LLMError(
+                        f"Ollama-Fehler {response.status_code}: {detail[:500].strip()}"
+                    )
+                async for line in response.aiter_lines():
+                    text = line.strip()
+                    if not text:
+                        continue
+                    try:
+                        data = json.loads(text)
+                    except ValueError:
+                        continue
+                    if data.get("error"):
+                        raise LLMError(str(data["error"]))
+                    if progress is not None:
+                        progress(
+                            {
+                                "status": str(data.get("status") or ""),
+                                "completed": int(data.get("completed") or 0),
+                                "total": int(data.get("total") or 0),
+                            }
+                        )
+        except httpx.HTTPError as exc:
+            raise LLMError(
+                f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}"
+            ) from exc
 
     async def aclose(self) -> None:
         if self._owns_client:

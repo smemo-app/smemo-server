@@ -356,6 +356,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals["asset_version"] = _asset_version()
     app.state.templates = templates
+    # Hintergrund-Download von Ollama-Modellen (Admin-UI, /api/llm/models/pull).
+    app.state.model_pull = {
+        "model": "",
+        "provider": "",
+        "status": "idle",
+        "step": "",
+        "detail": "",
+        "completed": 0,
+        "total": 0,
+        "started_at": "",
+        "finished_at": "",
+    }
+    app.state.model_pull_task = None
 
     # Host-Header prüfen (DNS-Rebinding) – Loopback und public_origin sind erlaubt.
     app.add_middleware(

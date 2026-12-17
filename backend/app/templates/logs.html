@@ -77,7 +77,8 @@
   <h2>Typische Ursachen für einen 5-Minuten-Timeout</h2>
   <p class="muted">
     Eine KI-Auswertung bricht ab, wenn Ollama innerhalb von
-    <code>SMEMO_OLLAMA_TIMEOUT_SECONDS</code> (Standard <b>300 s</b>) nicht antwortet.
+    <code>ollama_timeout_seconds</code> (Standard <b>3600 s = 1 Stunde</b>;
+    einstellbar in <code>config.json</code>) nicht antwortet.
     Im Log steht dann z. B. <code>ReadTimeout</code> oder
     <code>Ollama nicht erreichbar</code> beim Logger <code>app.llm</code> bzw.
     <code>app.pipeline.analysis</code>.

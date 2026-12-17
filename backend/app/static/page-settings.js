@@ -37,6 +37,14 @@
         ffmpeg_available: info.ffmpeg_available,
         version: info.version,
       }, null, 2);
+      const timeoutHint = document.getElementById("llm-timeout-hint");
+      if (timeoutHint) {
+        const seconds = info.config && info.config.ollama_timeout_seconds;
+        timeoutHint.textContent =
+          "Zeitlimit je KI-Anfrage: " +
+          (seconds ? Math.round(seconds) + " s" : "unbekannt") +
+          " (änderbar in config.json: ollama_timeout_seconds).";
+      }
       const badge = document.getElementById("status-badge");
       if (badge) {
         badge.textContent = info.llm.available ? "LLM bereit" : "LLM offline";
@@ -92,6 +100,7 @@
 
 
   let providerData = [];
+  let defaultProvider = "";
 
   async function loadProviders() {
     const select = document.getElementById("prompt-provider");
@@ -99,6 +108,7 @@
     try {
       const data = await S.api("/api/llm/providers");
       providerData = data.providers || [];
+      defaultProvider = data.default_provider || "";
       select.replaceChildren(S.el("option", { value: "", text: "Standard-Provider" }));
       list.replaceChildren();
       providerData.forEach(function (provider) {
@@ -116,6 +126,8 @@
         });
       });
       renderProviderStatus();
+      renderSuggestions();
+      renderModelList();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
         S.el("p", { class: "error-line", text: "LLM-Provider: " + error.message })
@@ -216,6 +228,167 @@
     }
   }
 
+  // -- Ollama-Modell herunterladen (nur Admins) -----------------------------
+  const modelPullForm = document.getElementById("model-pull-form");
+  const modelInput = document.getElementById("model-name");
+  const modelButton = document.getElementById("model-pull-button");
+  const modelStatus = document.getElementById("model-pull-status");
+  const modelProgress = document.getElementById("model-pull-progress");
+  const modelList = document.getElementById("model-list");
+  const suggestionList = document.getElementById("model-suggestions");
+  let pullTimer = null;
+  let lastPullStatus = "";
+  let pullPolled = false;
+
+  function currentProvider() {
+    return (
+      providerData.find(function (item) { return item.name === defaultProvider; }) ||
+      providerData[0] ||
+      null
+    );
+  }
+
+  function renderSuggestions() {
+    suggestionList.replaceChildren();
+    const seen = new Set();
+    providerData.forEach(function (provider) {
+      (provider.models || []).forEach(function (model) {
+        if (!model || !model.id || seen.has(model.id)) return;
+        seen.add(model.id);
+        suggestionList.appendChild(S.el("option", { value: model.id }));
+      });
+    });
+  }
+
+  function renderModelList() {
+    modelList.replaceChildren();
+    const provider = currentProvider();
+    if (!provider) {
+      modelList.appendChild(
+        S.el("p", { class: "muted", text: "Kein LLM-Provider konfiguriert." })
+      );
+      return;
+    }
+    if (provider.type !== "ollama") {
+      modelList.appendChild(S.el("p", {
+        class: "muted",
+        text:
+          "Downloads sind nur für den lokalen Ollama-Provider möglich " +
+          "(aktueller Typ: " + provider.type + ").",
+      }));
+      return;
+    }
+    const models = provider.models || [];
+    if (!models.length) {
+      modelList.appendChild(
+        S.el("p", { class: "muted", text: "Noch keine Modelle gemeldet." })
+      );
+      return;
+    }
+    const table = S.el("table");
+    table.appendChild(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: "Modell" }),
+      S.el("th", { text: "Stärke" }),
+      S.el("th", { text: "Status" }),
+      S.el("th", { text: "" })
+    )));
+    const body = S.el("tbody");
+    models.forEach(function (model) {
+      const installed = model.installed !== false;
+      const action = installed
+        ? S.el("span", { class: "muted", text: "–" })
+        : S.el("button", {
+            class: "button ghost",
+            type: "button",
+            text: "Laden",
+            onclick: function () {
+              modelInput.value = model.id;
+              modelInput.focus();
+            },
+          });
+      body.appendChild(S.el("tr", {},
+        S.el("td", {}, S.el("code", { text: model.id })),
+        S.el("td", { class: "muted", text: model.strength || "unbekannt" }),
+        S.el("td", {}, S.el("span", {
+          class: installed ? "badge badge-ok" : "badge",
+          text: installed ? "installiert" : "Vorschlag",
+        })),
+        S.el("td", {}, action)
+      ));
+    });
+    table.appendChild(body);
+    modelList.appendChild(table);
+  }
+
+  function renderPull(job) {
+    const status = (job && job.status) || "idle";
+    if (status === "running") {
+      const percent = job.total > 0 ? Math.round((job.completed / job.total) * 100) : 0;
+      modelProgress.classList.remove("hidden");
+      modelProgress.value = percent;
+      modelStatus.textContent =
+        (job.model || "") + " · " + (job.step || "läuft") +
+        (job.total > 0 ? " · " + percent + " %" : " …");
+      return;
+    }
+    modelProgress.classList.add("hidden");
+    if (status === "done") {
+      modelStatus.textContent = job.detail || "Download abgeschlossen.";
+    } else if (status === "error") {
+      modelStatus.textContent = "Fehler: " + (job.detail || "unbekannt");
+    } else {
+      modelStatus.textContent = "";
+    }
+  }
+
+  async function pollPull() {
+    try {
+      const data = await S.api("/api/llm/models/pull");
+      const job = data.job || {};
+      const previous = lastPullStatus;
+      renderPull(job);
+      lastPullStatus = job.status || "idle";
+      if (pullPolled && job.status === "done" && previous !== "done") {
+        S.toast("Modell heruntergeladen: " + job.model, "ok");
+        loadProviders();
+      }
+      if (job.status === "running") {
+        if (!pullTimer) pullTimer = window.setInterval(pollPull, 1500);
+      } else if (pullTimer) {
+        window.clearInterval(pullTimer);
+        pullTimer = null;
+      }
+      pullPolled = true;
+    } catch (error) {
+      // Status ist optional (z. B. ohne Adminrechte im Token-Betrieb).
+    }
+  }
+
+  modelPullForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const model = modelInput.value.trim();
+    if (!model) {
+      S.toast("Bitte einen Modellnamen eingeben (z. B. llama3.2:1b).", "error");
+      return;
+    }
+    modelButton.disabled = true;
+    try {
+      await S.jsonPost("/api/llm/models/pull", { model: model });
+      S.toast("Download gestartet: " + model, "ok");
+      modelProgress.classList.remove("hidden");
+      modelProgress.value = 0;
+      lastPullStatus = "running";
+      if (!pullTimer) pullTimer = window.setInterval(pollPull, 1500);
+    } catch (error) {
+      S.toast(error.message, "error");
+      if (error.message.indexOf("läuft bereits") !== -1) {
+        pollPull();
+      }
+    } finally {
+      modelButton.disabled = false;
+    }
+  });
+
   document.getElementById("info-refresh").addEventListener("click", loadInfo);
 
   document.getElementById("profile-form").addEventListener("submit", async function (event) {
@@ -257,4 +430,5 @@
   loadProviders();
   loadProfiles();
   loadPrompts();
+  pollPull();
 })();

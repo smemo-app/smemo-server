@@ -187,9 +187,10 @@ FIELDS: tuple[SettingField, ...] = (
         "Ollama-Timeout (s)",
         "KI-Auswertung",
         "float",
-        300.0,
+        3600.0,
         minimum=10.0,
-        maximum=3600.0,
+        maximum=86400.0,
+        help="Zeitlimit je Anfrage; Standard 3600 s = 1 Stunde.",
     ),
     SettingField(
         "ollama_num_ctx",

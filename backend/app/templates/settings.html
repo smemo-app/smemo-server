@@ -20,6 +20,26 @@
 </section>
 
 <section class="panel">
+  <h2>Ollama-Modell herunterladen</h2>
+  <p class="muted">
+    Lädt ein Modell direkt in den lokalen Ollama-Container (nur Admins). Namen wie
+    <code>llama3.2:1b</code> oder <code>qwen2.5:7b</code> eingeben – die Übersicht
+    der verfügbaren Modelle steht unter
+    <a href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">ollama.com/library</a>.
+  </p>
+  <p class="muted" id="llm-timeout-hint"></p>
+  <form id="model-pull-form" class="row wrap">
+    <input type="text" id="model-name" list="model-suggestions" maxlength="128"
+           placeholder="z. B. llama3.2:1b" autocomplete="off" />
+    <datalist id="model-suggestions"></datalist>
+    <button type="submit" class="button primary" id="model-pull-button">Herunterladen</button>
+    <span class="muted" id="model-pull-status"></span>
+  </form>
+  <progress id="model-pull-progress" class="hidden model-progress" max="100" value="0"></progress>
+  <div id="model-list" class="table-wrap"><p class="muted">Lade Modelle …</p></div>
+</section>
+
+<section class="panel">
   <h2>Stimmprofile</h2>
   <p class="muted">
     Ein Profil ist ein Sprecher-Embedding deiner Stimme. Erkannte Sprecher:innen werden
