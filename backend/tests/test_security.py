@@ -123,3 +123,15 @@ def test_login_sets_cookie(protected_client) -> None:
     response = protected_client.post("/api/auth/login", json={"token": "test-token-123"})
     assert response.status_code == 200
     assert protected_client.get("/api/sessions").status_code == 200
+
+
+def test_permissions_policy_allows_microphone_for_self(client) -> None:
+    """Browser-Aufnahme braucht Mikrofon-Zugriff für die eigene Seite.
+
+    ``microphone=()`` würde getUserMedia ohne Nachfrage blockieren – die
+    Berechtigungsabfrage des Browsers erschiene dann nie.
+    """
+    response = client.get("/")
+    policy = response.headers.get("Permissions-Policy", "")
+    assert "microphone=(self)" in policy
+    assert "camera=()" in policy
