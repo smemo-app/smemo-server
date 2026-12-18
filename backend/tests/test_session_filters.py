@@ -90,11 +90,13 @@ def test_sessions_can_be_filtered_and_sorted(
     _login(filter_client, "admin", ADMIN_PASSWORD)
     everything = filter_client.get("/api/sessions").json()
     assert everything["admin"] is True
-    assert {item["id"] for item in everything["sessions"]} == {admin_session, anna_session}
-    assert {item["owner_name"] for item in everything["sessions"]} == {"admin", "anna"}
+    # Auch Admins sehen ausschließlich eigene Aufnahmen.
+    assert {item["id"] for item in everything["sessions"]} == {admin_session}
+    assert {item["owner_name"] for item in everything["sessions"]} == {"admin"}
 
+    # Der Besitzerfilter kann nicht auf fremde Konten ausgeweitet werden.
     by_user = filter_client.get("/api/sessions", params={"user": "anna"}).json()["sessions"]
-    assert [item["id"] for item in by_user] == [anna_session]
+    assert [item["id"] for item in by_user] == [admin_session]
 
     search = filter_client.get("/api/sessions", params={"q": "ZEBRA"}).json()["sessions"]
     assert [item["id"] for item in search] == [admin_session]
@@ -102,18 +104,17 @@ def test_sessions_can_be_filtered_and_sorted(
     titles = filter_client.get(
         "/api/sessions", params={"sort": "title", "direction": "asc"}
     ).json()["sessions"]
-    assert [item["title"] for item in titles] == ["Alpha Anna", "Zebra Admin"]
+    assert [item["title"] for item in titles] == ["Zebra Admin"]
 
     owners = filter_client.get(
         "/api/sessions", params={"sort": "user", "direction": "asc"}
     ).json()["sessions"]
-    assert [item["owner_name"] for item in owners] == ["admin", "anna"]
+    assert [item["owner_name"] for item in owners] == ["admin"]
 
     newest = filter_client.get(
         "/api/sessions", params={"sort": "created_at", "direction": "desc"}
     ).json()["sessions"]
-    # Beide Uploads liegen in derselben Sekunde – Reihenfolge daher nur als Menge prüfen.
-    assert {item["id"] for item in newest} == {anna_session, admin_session}
+    assert {item["id"] for item in newest} == {admin_session}
 
 
 def test_date_filter_and_invalid_parameters(filter_client: TestClient, wav_bytes, wait_for) -> None:

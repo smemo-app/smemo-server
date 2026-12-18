@@ -166,8 +166,8 @@ async def list_sessions(
 ) -> dict:
     ctx = context(request)
     current = current_user(request)
-    # Benutzer sehen nur eigene Aufnahmen; Admins (und der Altbetrieb) alles.
-    scope = None if (current is None or is_admin(current)) else str(current.get("id") or "")
+    # Jeder sieht nur eigene Aufnahmen – auch Admins. Altbetrieb (ohne Konten): alles.
+    scope = None if current is None else str(current.get("id") or "")
     sort_key = sort if (sort in repo.SESSION_SORT_COLUMNS or sort == "title") else "created_at"
     sessions = repo.list_sessions(
         ctx.db,

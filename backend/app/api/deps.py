@@ -57,17 +57,22 @@ def is_admin(user: dict[str, Any] | None) -> bool:
 
 
 def can_access_session(request: Request, session: dict[str, Any]) -> bool:
-    """Mandantentrennung: Benutzer sehen nur eigene Sessions, Admin alles."""
+    """Mandantentrennung: jeder sieht nur eigene Sessions – auch Admins.
+
+    Admins verwalten Konten (Benutzer anlegen, Passwort/2FA zurücksetzen),
+    erhalten aber **keinen** Zugriff auf fremde Aufnahmen, Transkripte, Chats
+    oder Dateien. Im Altbetrieb ohne Konten (``user is None``) gilt weiter alles.
+    """
     user = current_user(request)
-    if user is None or is_admin(user):
+    if user is None:
         return True
     return str(session.get("user_id") or "") == str(user.get("id") or "")
 
 
 def can_access_chat(request: Request, chat: dict[str, Any]) -> bool:
-    """Mandantentrennung für Chats (Benutzer sehen nur eigene, Admin alles)."""
+    """Mandantentrennung für Chats (gilt für alle Rollen, auch Admins)."""
     user = current_user(request)
-    if user is None or is_admin(user):
+    if user is None:
         return True
     return str(chat.get("user_id") or "") == str(user.get("id") or "")
 
@@ -120,12 +125,13 @@ def admin_reason(request: Request) -> str:
 
 
 def is_cross_user_access(request: Request, session: dict[str, Any]) -> bool:
-    """Admin greift auf Daten eines anderen Kontos zu?"""
-    user = current_user(request)
-    if not is_admin(user):
-        return False
-    owner = str(session.get("user_id") or "")
-    return bool(owner) and owner != str(user.get("id") or "")
+    """Es gibt keinen rollenübergreifenden Zugriff mehr.
+
+    Admins sehen ausschließlich eigene Daten (siehe ``can_access_session``).
+    Damit entfällt der frühere „Admin-Zugriff auf fremde Daten“-Pfad samt
+    Begründungs-/Auditpflicht.
+    """
+    return False
 
 
 def require_admin_reason(request: Request, session: dict[str, Any]) -> None:

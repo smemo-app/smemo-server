@@ -12,13 +12,10 @@
   const filterQ = document.getElementById("filter-q");
   const filterFrom = document.getElementById("filter-from");
   const filterTo = document.getElementById("filter-to");
-  const filterUser = document.getElementById("filter-user");
-  const filterUserWrap = document.getElementById("filter-user-wrap");
   const filterSort = document.getElementById("filter-sort");
   const filterCount = document.getElementById("filter-count");
   let pollTimer = null;
   let searchTimer = null;
-  let isAdmin = false;
 
   function setFile(file) {
     if (!file) return;
@@ -99,7 +96,6 @@
     const table = S.el("table");
     const header = S.el("tr", {},
       S.el("th", { text: "Titel" }),
-      isAdmin ? S.el("th", { text: "Benutzer" }) : null,
       S.el("th", { text: "Status" }),
       S.el("th", { text: "Dauer" }),
       S.el("th", { text: "Segmente" }),
@@ -128,7 +124,6 @@
       );
       body.appendChild(S.el("tr", {},
         S.el("td", {}, link, session.error ? S.el("div", { class: "error-line", text: session.error }) : null),
-        isAdmin ? S.el("td", { text: session.owner_name || "–" }) : null,
         statusCell(session),
         S.el("td", { text: S.formatDuration(session.duration_ms) }),
         S.el("td", { text: String(session.segment_count || 0) }),
@@ -186,7 +181,6 @@
     if (q) params.set("q", q);
     if (filterFrom && filterFrom.value) params.set("created_from", filterFrom.value);
     if (filterTo && filterTo.value) params.set("created_to", filterTo.value);
-    if (isAdmin && filterUser && filterUser.value) params.set("user", filterUser.value);
     if (filterSort && filterSort.value) {
       const parts = filterSort.value.split(":");
       params.set("sort", parts[0] || "created_at");
@@ -201,7 +195,6 @@
     try {
       const data = await S.api("/api/sessions" + currentQuery());
       const sessions = data.sessions || [];
-      if (typeof data.admin === "boolean") isAdmin = data.admin;
       renderActive(sessions);
       renderSessions(sessions);
       const active = sessions.some(function (session) { return S.isActive(session.status); });
@@ -220,31 +213,12 @@
   }
 
   async function initFilters() {
-    try {
-      const status = await S.api("/api/auth/me");
-      const user = (status && status.user) || {};
-      isAdmin = Boolean(status && status.authenticated && user.role === "admin");
-    } catch (error) {
-      isAdmin = false;
-    }
-    if (isAdmin && filterUser && filterUserWrap) {
-      try {
-        const data = await S.api("/api/users");
-        (data.users || []).forEach(function (user) {
-          filterUser.appendChild(S.el("option", { value: user.username, text: user.username }));
-        });
-        filterUserWrap.classList.remove("hidden");
-      } catch (error) {
-        /* Benutzerliste ist optional – Filter bleibt verborgen */
-      }
-    }
     load();
   }
 
   if (filterQ) filterQ.addEventListener("input", reloadSoon);
   if (filterFrom) filterFrom.addEventListener("change", load);
   if (filterTo) filterTo.addEventListener("change", load);
-  if (filterUser) filterUser.addEventListener("change", load);
   if (filterSort) filterSort.addEventListener("change", load);
   const resetFilters = document.getElementById("filter-reset");
   if (resetFilters) {
@@ -252,7 +226,6 @@
       if (filterQ) filterQ.value = "";
       if (filterFrom) filterFrom.value = "";
       if (filterTo) filterTo.value = "";
-      if (filterUser) filterUser.value = "";
       if (filterSort) filterSort.value = "created_at:desc";
       load();
     });

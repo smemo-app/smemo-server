@@ -250,8 +250,33 @@ def test_user_only_sees_own_sessions(users_client: TestClient, wav_bytes) -> Non
 
     users_client.post("/api/auth/logout")
     _login(users_client, "admin", ADMIN_PASSWORD)
+    # Auch Admins sehen ausschließlich eigene Aufnahmen – fremde tauchen nicht auf.
     ids = [item["id"] for item in users_client.get("/api/sessions").json()["sessions"]]
-    assert session_id in ids
+    assert session_id not in ids
+    assert ids == []
+
+
+def test_admin_cannot_read_other_users_chats(users_client: TestClient) -> None:
+    _login(users_client, "admin", ADMIN_PASSWORD)
+    _create_user(users_client, "anna", USER_PASSWORD)
+
+    users_client.post("/api/auth/logout")
+    _login(users_client, "anna", USER_PASSWORD)
+    chat_id = users_client.post(
+        "/api/chats", json={"title": "Annas Chat"}, headers=_csrf(users_client)
+    ).json()["chat"]["id"]
+    sent = users_client.post(
+        f"/api/chats/{chat_id}/messages",
+        json={"content": "Hallo"},
+        headers=_csrf(users_client),
+    )
+    assert sent.status_code == 200, sent.text
+
+    # Auch der Admin sieht fremde Chats nicht (weder Liste noch Detail).
+    users_client.post("/api/auth/logout")
+    _login(users_client, "admin", ADMIN_PASSWORD)
+    assert users_client.get(f"/api/chats/{chat_id}").status_code == 404
+    assert users_client.get("/api/chats").json()["chats"] == []
 
 
 def test_user_cannot_manage_accounts(users_client: TestClient) -> None:

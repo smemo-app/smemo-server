@@ -28,7 +28,6 @@ from .deps import (
     can_access_chat,
     context,
     current_user,
-    is_admin,
     require_admin_in_multi_user,
     session_owner_id,
 )
@@ -256,7 +255,8 @@ async def delete_skill(
 async def list_chats(request: Request, search: str = "") -> dict:
     ctx = context(request)
     user = current_user(request)
-    user_id = None if (user is None or is_admin(user)) else str(user.get("id") or "")
+    # Jeder sieht nur eigene Chats – auch Admins.
+    user_id = None if user is None else str(user.get("id") or "")
     rows = repo.list_chats(ctx.db, user_id=user_id)
     needle = search.strip().lower()
     chats = [_chat_dict(row) for row in rows]

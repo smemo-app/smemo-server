@@ -168,7 +168,7 @@ def test_legacy_v1_field_remains_readable(env) -> None:
     assert seal_text(ctx.keyring.db_key, "x", aad="db:sessions:title")
 
 
-def test_admin_cross_user_requires_reason_and_is_audited(env, wav_bytes) -> None:
+def test_admin_cannot_read_other_users_data(env, wav_bytes) -> None:
     client, _tmp = env
     _login(client, "admin", ADMIN_PASSWORD)
     _create_user(client, "bob")
@@ -178,30 +178,27 @@ def test_admin_cross_user_requires_reason_and_is_audited(env, wav_bytes) -> None
     client.post("/api/auth/logout")
     _login(client, "admin", ADMIN_PASSWORD)
 
-    denied = client.get(f"/api/sessions/{session_id}")
-    assert denied.status_code == 400
-    assert "X-Smemo-Reason" in denied.text
+    # Auch Admins sehen fremde Aufnahmen nicht – sie wirken wie „nicht vorhanden“.
+    assert client.get(f"/api/sessions/{session_id}").status_code == 404
+    assert client.get(f"/api/sessions/{session_id}/audio").status_code == 404
+    ids = [item["id"] for item in client.get("/api/sessions").json()["sessions"]]
+    assert session_id not in ids
 
-    allowed = client.get(
-        f"/api/sessions/{session_id}",
-        headers={"X-Smemo-Reason": "Support-Ticket 4711"},
-    )
-    assert allowed.status_code == 200, allowed.text
-    assert allowed.json()["session"]["title"] == "Bobs Meeting"
 
-    # UI-Fall (Audio/Download ohne Header): Begründung als Cookie.
-    client.cookies.set("smemo_reason", "Audio-Wiedergabe")
-    via_cookie = client.get(f"/api/sessions/{session_id}/audio")
-    assert via_cookie.status_code == 200, via_cookie.text
-    client.cookies.delete("smemo_reason")
-
+def test_audit_log_detects_tampering(env) -> None:
+    client, _tmp = env
     ctx = client.app.state.context
-    entries = ctx.audit.entries(50)
-    assert any(
-        entry["action"] == "admin-read-dek"
-        and entry["target_owner"]
-        and entry["reason"] == "Support-Ticket 4711"
-        for entry in entries
+    from app.crypto.context import Actor
+
+    actor = Actor(user_id="admin", username="admin", role="admin", reason="Test")
+    ctx.audit.record(
+        actor=actor,
+        action="admin-read-dek",
+        target_owner="bob",
+        target_kind="session",
+        target_id="s1",
+        reason="Support-Ticket 4711",
+        details="",
     )
     assert ctx.audit.verify()["ok"] is True
 
@@ -213,23 +210,17 @@ def test_admin_cross_user_requires_reason_and_is_audited(env, wav_bytes) -> None
     assert ctx.audit.verify()["ok"] is False
 
 
-def test_admin_key_access_endpoint_requires_reason(env) -> None:
+def test_admin_key_access_endpoint_is_removed(env) -> None:
     client, _tmp = env
     _login(client, "admin", ADMIN_PASSWORD)
     bob_id = _create_user(client, "bob")
 
-    missing = client.post(f"/api/users/{bob_id}/key-access", headers=_csrf(client))
-    assert missing.status_code == 400
-    granted = client.post(
+    # Der frühere Admin-Recovery-Endpunkt existiert nicht mehr.
+    response = client.post(
         f"/api/users/{bob_id}/key-access",
         headers={**_csrf(client), "X-Smemo-Reason": "Account-Recovery"},
     )
-    assert granted.status_code == 200, granted.text
-    assert granted.json()["owner"] == bob_id
-    assert "kek_version" in granted.json()
-    entries = client.app.state.context.audit.entries(20)
-    assert entries[0]["action"] == "admin-key-access"
-    assert entries[0]["reason"] == "Account-Recovery"
+    assert response.status_code in (404, 405)
 
 
 def test_file_envelope_rewrap_keeps_chunks(env) -> None:

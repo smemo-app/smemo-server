@@ -13,7 +13,7 @@ from ..audio import SAMPLE_RATE, decode_to_wav16k, load_mono_16k
 from ..audio.decode import DecodeError
 from ..crypto import CryptoError
 from ..security import store_upload, validate_upload_name
-from .deps import context, current_user, is_admin
+from .deps import context, current_user
 from .routes_sessions import _require_session
 
 router = APIRouter(prefix="/api", tags=["profiles"])
@@ -24,9 +24,12 @@ class EnrollRequest(BaseModel):
 
 
 def _profile_scope(request: Request) -> str | None:
-    """Benutzer-ID für Profil-Queries (``None`` = Admin/Altbetrieb sieht alles)."""
+    """Benutzer-ID für Profil-Queries (``None`` = Altbetrieb ohne Konten).
+
+    Jeder sieht nur eigene Profile – auch Admins.
+    """
     user = current_user(request)
-    if user is None or is_admin(user):
+    if user is None:
         return None
     return str(user.get("id") or "")
 
