@@ -54,8 +54,10 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
     Header `X-CSRF-Token` (Double-Submit, Wert im lesbaren `smemo_csrf`-Cookie).
   * Sperre nach 5 Fehlversuchen (10 min), konstante Antwortzeit bei unbekanntem
     Benutzernamen, Audit-/Login-Zeitstempel in der DB.
-  * **Rollen**: `admin` (verwaltet Benutzer + sieht alle Aufnahmen) und `user`
-    (sieht **nur eigene** Sessions, serverseitig erzwungen).
+  * **Rollen**: `admin` (verwaltet Benutzer: anlegen, Passwort/2FA zurücksetzen,
+    deaktivieren, löschen) und `user`. **Beide sehen ausschließlich eigene
+    Sessions/Chats/Profile/Dateien**, serverseitig erzwungen – Admins haben
+    **keinen** Zugriff auf fremde Inhalte.
   * Beim ersten Start wird `admin` angelegt. Das Startpasswort kommt aus
     `SMEMO_ADMIN_INITIAL_PASSWORD`; ist nichts gesetzt, wird ein **zufälliges**
     Passwort erzeugt und in `<data>/initial-admin-password.txt` (0600) abgelegt
@@ -141,16 +143,16 @@ Implementiert (`backend/app/crypto/`, `backend/app/vault.py`):
   (`scripts/rotate_keys.py --rotate-master`); Nutzdaten und DEKs bleiben
   unverändert. Ein User-KEK-Wechsel (`--rotate-owner <id>`) tauscht nur die
   DEK-Verpackungen (Header/Envelope), nicht den Ciphertext.
-* **Admin-Zugriff (Recovery/Support):** Ein Admin kann fremde User-KEKs über den
-  Admin-KEK öffnen (`POST /api/users/{id}/key-access`) – ohne das Passwort des
-  Nutzers zu kennen. Fremde Sessions/Audio/Exporte verlangen zusätzlich den
-  Header `X-Smemo-Reason` (die Web-UI fragt danach und merkt die Begründung in
-  einem kurzlebigen Same-Site-Cookie, damit auch Audio/Downloads sie tragen).
-* **Audit-Pflicht:** Jeder Admin-Zugriff auf fremde Daten oder User-Keys schreibt
-  einen Eintrag in `key_access_log` – **HMAC-SHA256-verkettet** (Wer, Wann,
-  Owner, Objekt, Grund, Request-ID). `GET /api/system/audit` (Admin) listet,
-  `GET /api/system/audit/verify` prüft die Kette; Manipulationen/Löschungen
-  fallen auf. Der Audit-Schlüssel kommt aus der Master-Version des Eintrags.
+* **Kein Admin-Zugriff auf fremde Konten:** Die API gibt jedem Konto – auch Admins –
+  ausschließlich eigene Inhalte heraus. Der frühere Notzugang
+  (`POST /api/users/{id}/key-access`, Header `X-Smemo-Reason`) ist entfernt. Der
+  **Admin-KEK** bleibt als getrennt aufbewahrter Krypto-Wrapper bestehen (u. a.
+  Altbestand ohne Konto), öffnet aber **keinen** Zugriff über die App.
+* **Audit:** Zugriffe über den Krypto-Pfad schreiben Einträge in `key_access_log`
+  – **HMAC-SHA256-verkettet** (Wer, Wann, Owner, Objekt, Grund, Request-ID).
+  `GET /api/system/audit` (Admin) listet, `GET /api/system/audit/verify` prüft die
+  Kette; Manipulationen/Löschungen fallen auf. Der Audit-Schlüssel kommt aus der
+  Master-Version des Eintrags.
 * **Feld-/Datei-Formate:** v2 trägt den DEK im Envelope/Header; Altbestand
   (v1, globale Schlüssel `file_key`/`db_key`) wird weiter gelesen. Migration:
   `python scripts/seal_db.py --upgrade-legacy` bzw.
@@ -195,13 +197,16 @@ Mandantentrennung bleibt davon unberührt.
 ## 2c. Benutzer & Datenisolation
 
 * `sessions.user_id` und `voice_profiles.user_id` ordnen Daten einem Konto zu.
-* Jeder sessionbezogene Endpunkt prüft den Besitz serverseitig
-  (`deps.can_access_session`); fremde Sessions liefern `404` (keine Existenz-Leaks).
-* `GET /api/sessions` filtert nach `user_id`; nur Admins sehen alles.
+* Jeder session-/chatbezogene Endpunkt prüft den Besitz serverseitig
+  (`deps.can_access_session`/`can_access_chat`); fremde Objekte liefern `404`
+  (keine Existenz-Leaks).
+* `GET /api/sessions` und `GET /api/chats` filtern **immer** nach `user_id` –
+  auch Admins sehen ausschließlich eigene Daten.
 * Voice-Profile werden dem Besitzer zugeordnet und beim Profilabgleich der
   Pipeline nur für dessen Sessions verwendet.
 * Benutzerverwaltung nur für Admins (`/api/users`); der letzte Admin kann weder
-  degradiert noch gelöscht werden.
+  degradiert noch gelöscht werden. Admins verwalten Konten, haben aber keinen
+  Zugriff auf fremde Inhalte.
 
 
 * **Upload-Validierung**: Endungs-Allowlist (`SMEMO_ALLOWED_AUDIO_EXTENSIONS`) **und**

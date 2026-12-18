@@ -893,15 +893,13 @@ In der Übersichtsliste gibt es zusätzlich einen Mini-Balken je Aufnahme.
 
 * **Titel-Suche** (`q`): Volltext (Teilsuche, Groß-/Kleinschreibung egal) im Titel.
 * **Von / Bis** (`created_from`, `created_to`): Datumsbereich (YYYY-MM-DD, inklusive).
-* **Benutzer** (`user`): nur für Admins sichtbar; filtert nach Besitzer-Konto.
-* **Sortierung** (`sort` + `direction`): `created_at`, `title`, `user`, `duration`,
+* **Sortierung** (`sort` + `direction`): `created_at`, `title`, `duration`,
   `status` – auf- oder absteigend. „Zurücksetzen“ leert alle Filter.
-* Die Tabelle hat für Admins eine **Spalte „Benutzer“** (`owner_name`); jede
-  Aufnahme ist genau einem Konto zugeordnet (Altbestand ohne Konto zeigt „–“).
-* API: `GET /api/sessions?q=…&created_from=…&created_to=…&user=…&sort=…&direction=…`
+* Jede Aufnahme ist genau einem Konto zugeordnet. **Jeder sieht ausschließlich
+  eigene Aufnahmen – auch Admins** (serverseitig erzwungen); eine Besitzer-Spalte
+  und ein Besitzer-Filter gibt es daher nicht mehr.
+* API: `GET /api/sessions?q=…&created_from=…&created_to=…&sort=…&direction=…`
   – Sortier-/Datumsangaben werden serverseitig validiert (Whitelist, kein SQL-Injection-Risiko).
-  Benutzer sehen weiterhin **nur eigene** Aufnahmen; der `user`-Filter wird bei
-  Nicht-Admins ignoriert.
 
 ## 4g. Zugriff von außen (LAN/Internet) & TLS-Zertifikate
 
@@ -1046,9 +1044,11 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
   (0600) ab – der Pfad steht im Startlog. Nach dem ersten Login unter
   **Konto → Passwort ändern** ersetzen (die Datei verschwindet dabei).
   Nur `SMEMO_ALLOW_DEFAULT_ADMIN=true` erlaubt bewusst `admin`/`admin` (Entwicklung).
-* **Administratoren** sehen alle Aufnahmen und verwalten Benutzer
-  (`/users` → „Benutzerverwaltung“): anlegen, Rolle wechseln, deaktivieren,
-  Passwort setzen, löschen.
+* **Administratoren** verwalten Benutzer (`/users` → „Benutzerverwaltung“):
+  anlegen, Rolle wechseln, deaktivieren, **Passwort setzen**, **2FA zurücksetzen**,
+  löschen. Aufnahmen, Transkripte, Chats und Dateien sehen sie jedoch **genau wie
+  alle anderen ausschließlich für das eigene Konto** – es gibt **keinen**
+  Admin-Zugriff auf fremde Inhalte.
 * **Benutzer** sehen ausschließlich **ihre eigenen** Aufnahmen (serverseitig erzwungen).
 * **Konto erstellen (Selbst-Registrierung):** Wer den Zugangs-Token unter `/gate`
   eingegeben hat, kann auf der Anmeldeseite **„Konto erstellen“** wählen
@@ -1081,9 +1081,8 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
 
 **Schlüssel (wichtig!):** Beim ersten Start entstehen zwei Dateien:
 `data/keys/master.key` (Master, versioniert) und `data/keys/admin-kek.key`
-(separater Admin-KEK für Recovery/Support). Beide **getrennt von `data/`
-sichern** – ohne Master sind Dateien und versiegelte DB-Felder nicht lesbar;
-ohne Admin-KEK ist der Admin-Notzugang nicht möglich
+(separater Admin-KEK). Beide **getrennt von `data/` sichern** – ohne Master sind
+Dateien und versiegelte DB-Felder nicht lesbar
 (`SMEMO_MASTER_KEY_FILE`/`SMEMO_ADMIN_KEY_FILE` überschreiben die Pfade).
 
 * **Envelope:** Jede Datei/jeder Textwert hat einen **eigenen DEK** (AES-256-GCM),
@@ -1092,10 +1091,13 @@ ohne Admin-KEK ist der Admin-Notzugang nicht möglich
 * **Rotation ohne Neuverschlüsselung:** `python scripts/rotate_keys.py
   --rotate-master` (nur KEK-Verpackungen) bzw. `--rotate-owner <id>` (nur
   DEK-Verpackungen; `--rewrap-objects` zieht den Bestand nach).
-* **Admin-Zugriff:** Fremde Sessions/Audio verlangen `X-Smemo-Reason` (die
-  Web-UI fragt danach) und werden in `key_access_log` protokolliert.
-  `POST /api/users/{id}/key-access` öffnet den User-KEK über den Admin-KEK;
-  `GET /api/system/audit/verify` prüft die HMAC-Kette des Logs.
+* **Kein Admin-Zugriff auf fremde Daten:** Die API gibt jedem Konto – auch Admins –
+  ausschließlich eigene Inhalte heraus. Der frühere Admin-Notzugang
+  (`X-Smemo-Reason`, `POST /api/users/{id}/key-access`) ist entfernt. Der
+  **Admin-KEK** bleibt als getrennt aufbewahrter Krypto-Wrapper bestehen (u. a.
+  für den Altbestand ohne Konto sowie ein mögliches Offline-Recovery-Werkzeug),
+  öffnet aber **keinen** Zugriff über die laufende App.
+  `GET /api/system/audit/verify` prüft weiterhin die HMAC-Kette des Zugriffs-Logs.
 
 **Wenn der Master-Key fehlt (kein Backup):** Smemo startet mit einem neuen Key,
 aber **Dateien und versiegelte DB-Texte sind verloren** (die User-KEKs sind nicht
@@ -1119,9 +1121,10 @@ python scripts/set_password.py --user admin --password "MeinSicheresPasswort123"
 > Stand: **Envelope-Verschlüsselung** ist aktiv. Jede Datei/jeder Textwert nutzt
 > einen eigenen DEK; User-KEKs sind mit Master **und** Admin-KEK verpackt;
 > Master- und User-KEK-Versionen sind rotierbar, ohne die Nutzdaten neu zu
-> verschlüsseln (`scripts/rotate_keys.py`). Admin-Zugriffe sind verpflichtend
-> audit-protokolliert (`key_access_log`, HMAC-Kette). Dateien und DB-Felder sind
-> über `encrypt_files`/`encrypt_fields` abschaltbar. Altbestand (v1) bleibt
+> verschlüsseln (`scripts/rotate_keys.py`). Ein rollenübergreifender Admin-Zugriff
+> auf fremde Inhalte ist nicht möglich; Zugriffe über den Krypto-Pfad werden in
+> `key_access_log` (HMAC-Kette) protokolliert. Dateien und DB-Felder sind über
+> `encrypt_files`/`encrypt_fields` abschaltbar. Altbestand (v1) bleibt
 > lesbar; Migration:
 > `docker compose stop api` → `python scripts/encrypt_files.py --upgrade-legacy`
 > und `python scripts/seal_db.py --data-dir data --upgrade-legacy` →
