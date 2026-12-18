@@ -379,6 +379,8 @@
         window.location.href = "/lang/" + langSelect.value + "?next=" + next;
       });
     }
+    // Das Anmeldeformular muss immer sichtbar bleiben.
+    if (document.body.dataset.page === "login") return;
     // Abschnitte standardmäßig ein-/ausklappbar machen (nicht auf der Chat-Seite:
     // dort nur bei aktivem Chat sinnvoll – siehe page-chat.js).
     document.querySelectorAll("section.panel").forEach(function (section) {

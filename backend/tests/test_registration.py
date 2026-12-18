@@ -73,6 +73,12 @@ def test_login_displays_logo_before_authentication(client: TestClient) -> None:
     page = client.get("/login")
     assert 'class="login-logo" src="/static/logo.png?' in page.text
     assert 'id="login-form"' in page.text
+    assert 'id="login-link"' not in page.text
+    assert 'id="status-badge"' not in page.text
+    assert 'id="lang-select"' in page.text
+    assert 'data-submitting="Anmelden …"' in page.text
+    english = client.get("/login", headers={"Accept-Language": "en"})
+    assert 'data-submitting="Signing in …"' in english.text
     logo = client.get("/static/logo.png")
     assert logo.status_code == 200 and logo.headers["content-type"] == "image/png"
 

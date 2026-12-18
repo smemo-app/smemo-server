@@ -21,17 +21,18 @@
   }
   const next = safeNext(params.get("next") || "/");
   const submitButton = form.querySelector('button[type="submit"]');
-  const GENERIC_LOGIN_ERROR = S.t("login.generic_failed");
+  // Server-rendered labels are available before the shared dictionary loads.
+  const labels = form.dataset;
 
   function friendlyError(message) {
     const text = String(message || "").trim();
-    if (!text) return GENERIC_LOGIN_ERROR;
+    if (!text) return labels.failed;
     if (text.indexOf("2FA-Code erforderlich") !== -1) {
-      return S.t("login.totp_required");
+      return labels.totp;
     }
     if (text.indexOf("Serverfehler") !== -1) return text;
     if (text.indexOf("Fehlversuche") !== -1) return text;
-    return GENERIC_LOGIN_ERROR;
+    return labels.failed;
   }
 
   function showError(message) {
@@ -56,9 +57,8 @@
   async function configure() {
     try {
       await S.api("/api/auth/status");
-      hint.textContent = S.t("login.hint");
     } catch (error) {
-      hint.textContent = S.t("login.status_failed") + ": " + error.message;
+      hint.textContent = labels.unavailable + ": " + error.message;
     }
   }
 
@@ -67,14 +67,14 @@
     const username = document.getElementById("username-input").value.trim();
     const password = document.getElementById("password-input").value;
     if (!username || !password) {
-      showError(S.t("login.required"));
+      showError(labels.required);
       return;
     }
     clearError();
     if (submitButton) {
       submitButton.disabled = true;
       submitButton.dataset.label = submitButton.textContent;
-      submitButton.textContent = S.t("login.submitting");
+      submitButton.textContent = labels.submitting;
     }
     try {
       const totp = totpInput ? totpInput.value.trim() : "";
@@ -95,7 +95,7 @@
     } finally {
       if (submitButton) {
         submitButton.disabled = false;
-        submitButton.textContent = submitButton.dataset.label || S.t("login.submit");
+        submitButton.textContent = submitButton.dataset.label;
       }
     }
   });

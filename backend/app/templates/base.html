@@ -14,6 +14,7 @@
         <img src="/static/logo.png?v={{ asset_version }}" alt="Smemo" class="brand-logo" width="28" height="28" />
         <span>Smemo<span class="brand-dot">·</span><small>{{ t("app.tagline") }}</small></span>
       </a>
+      {% if page != "login" %}
       <nav class="nav">
         <a href="/" class="nav-link">{{ t("nav.recordings") }}</a>
         <a href="/chat" class="nav-link" id="chat-link">{{ t("nav.chat") }}</a>
@@ -25,12 +26,17 @@
         <a href="/control" class="nav-link hidden" id="control-link">{{ t("nav.control") }}</a>
         <a href="/logs" class="nav-link hidden" id="logs-link">{{ t("nav.logs") }}</a>
       </nav>
+      {% endif %}
       <div class="topbar-right">
         {% if mock_pipeline %}<span class="badge badge-warn" title="Mock-Modus aktiv">Demo</span>{% endif %}
+        {% if page != "login" %}
         <span class="badge" id="status-badge">{{ t("status.completed") }}</span>
+        {% endif %}
         <span class="nav-link hidden" id="user-label"></span>
         <button type="button" class="nav-link hidden" id="logout-button">{{ t("nav.logout") }}</button>
+        {% if page != "login" %}
         <a href="/login" class="nav-link hidden" id="login-link">{{ t("nav.login") }}</a>
+        {% endif %}
         <select id="lang-select" class="lang-select" title="{{ t('lang.label') }}" aria-label="{{ t('lang.label') }}">
           <option value="de"{% if lang == 'de' %} selected{% endif %}>🇩🇪 Deutsch</option>
           <option value="en"{% if lang == 'en' %} selected{% endif %}>🇬🇧 English</option>

@@ -10,7 +10,12 @@
     <p class="muted" id="login-hint">{{ t("login.hint") }}</p>
   </header>
 
-  <form id="login-form" class="form">
+  <form id="login-form" class="form"
+        data-failed="{{ t('login.generic_failed') }}"
+        data-required="{{ t('login.required') }}"
+        data-totp="{{ t('login.totp_required') }}"
+        data-submitting="{{ t('login.submitting') }}"
+        data-unavailable="{{ t('login.status_failed') }}">
     <label id="username-field">{{ t("login.username") }}
       <input type="text" id="username-input" autocomplete="username" minlength="3" />
     </label>
