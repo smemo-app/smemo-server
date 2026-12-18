@@ -16,6 +16,12 @@
 
   const ACTIVE = new Set(["queued", "preparing", "transcribing", "diarizing", "analyzing", "capturing"]);
 
+  // Übersetzungen (aus /api/i18n); Fallback bleibt der deutsche Text.
+  const DICT = {};
+  function t(key, fallback) {
+    return DICT[key] !== undefined ? DICT[key] : (fallback !== undefined ? fallback : key);
+  }
+
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs || {})) {
@@ -148,7 +154,7 @@
   }
 
   function statusLabel(status) {
-    return STATUS_LABELS[status] || status || "unbekannt";
+    return t("status." + status, STATUS_LABELS[status] || status || "unbekannt");
   }
 
   function badgeClass(status) {
@@ -359,6 +365,11 @@
     initAuthUi();
     const button = document.getElementById("logout-button");
     if (button) button.addEventListener("click", logout);
+    // Übersetzungen laden (Sprache kommt aus dem Cookie).
+    fetch("/api/i18n")
+      .then(function (response) { return response.json(); })
+      .then(function (data) { if (data && data.t) Object.assign(DICT, data.t); })
+      .catch(function () { /* Fallback: deutscher Text */ });
     // Abschnitte standardmäßig ein-/ausklappbar machen.
     document.querySelectorAll("section.panel").forEach(function (section) {
       const header = section.querySelector(".panel-head") || section.querySelector("h1, h2, h3");
@@ -413,5 +424,7 @@
     escapeHtml: escapeHtml,
     renderMarkdown: renderMarkdown,
     makeCollapsible: makeCollapsible,
+    t: t,
+    lang: function () { return document.body.dataset.lang || "de"; },
   };
 })();

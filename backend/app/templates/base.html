@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="{{ lang }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,26 +8,28 @@
     <script src="/static/app.js?v={{ asset_version }}" defer></script>
     {% block scripts %}{% endblock %}
   </head>
-  <body data-page="{{ page }}">
+  <body data-page="{{ page }}" data-lang="{{ lang }}">
     <header class="topbar">
       <a class="brand" href="/">Smemo<span class="brand-dot">·</span><small>lokal</small></a>
       <nav class="nav">
-        <a href="/" class="nav-link">Aufnahmen</a>
-        <a href="/chat" class="nav-link" id="chat-link">Chat</a>
-        <a href="/skills" class="nav-link" id="skills-link">Skills</a>
-        <a href="/dashboard" class="nav-link hidden" id="dashboard-link">Dashboard</a>
-        <a href="/people" class="nav-link hidden" id="people-link">Personen</a>
-        <a href="/users" class="nav-link hidden" id="users-link">Konto</a>
-        <a href="/settings" class="nav-link hidden" id="settings-link">Einstellungen</a>
-        <a href="/control" class="nav-link hidden" id="control-link">Steuerung</a>
-        <a href="/logs" class="nav-link hidden" id="logs-link">Logs</a>
+        <a href="/" class="nav-link">{{ t("nav.recordings") }}</a>
+        <a href="/chat" class="nav-link" id="chat-link">{{ t("nav.chat") }}</a>
+        <a href="/skills" class="nav-link" id="skills-link">{{ t("nav.skills") }}</a>
+        <a href="/dashboard" class="nav-link hidden" id="dashboard-link">{{ t("nav.dashboard") }}</a>
+        <a href="/people" class="nav-link hidden" id="people-link">{{ t("nav.people") }}</a>
+        <a href="/users" class="nav-link hidden" id="users-link">{{ t("nav.account") }}</a>
+        <a href="/settings" class="nav-link hidden" id="settings-link">{{ t("nav.settings") }}</a>
+        <a href="/control" class="nav-link hidden" id="control-link">{{ t("nav.control") }}</a>
+        <a href="/logs" class="nav-link hidden" id="logs-link">{{ t("nav.logs") }}</a>
       </nav>
       <div class="topbar-right">
         {% if mock_pipeline %}<span class="badge badge-warn" title="Mock-Modus aktiv">Demo</span>{% endif %}
-        <span class="badge" id="status-badge">bereit</span>
+        <span class="badge" id="status-badge">{{ t("status.completed") }}</span>
         <span class="nav-link hidden" id="user-label"></span>
-        <button type="button" class="nav-link hidden" id="logout-button">Abmelden</button>
-        <a href="/login" class="nav-link hidden" id="login-link">Anmelden</a>
+        <button type="button" class="nav-link hidden" id="logout-button">{{ t("nav.logout") }}</button>
+        <a href="/login" class="nav-link hidden" id="login-link">{{ t("nav.login") }}</a>
+        <a href="/lang/de?next={{ request.url.path }}" class="nav-link{% if lang == 'de' %} active{% endif %}" title="Deutsch">DE</a>
+        <a href="/lang/en?next={{ request.url.path }}" class="nav-link{% if lang == 'en' %} active{% endif %}" title="English">EN</a>
       </div>
     </header>
 
@@ -36,8 +38,8 @@
     </main>
 
     <footer class="footer">
-      <span>Smemo {{ app_version }} · alle Daten bleiben auf diesem Rechner</span>
-      <a href="/settings" class="hidden" id="settings-footer-link">Systemstatus</a>
+      <span>Smemo {{ app_version }} · {{ t("footer.text") }}</span>
+      <a href="/settings" class="hidden" id="settings-footer-link">{{ t("footer.system") }}</a>
     </footer>
 
     <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>

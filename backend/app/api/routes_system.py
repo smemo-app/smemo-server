@@ -974,3 +974,12 @@ async def tls_renew(
             status.HTTP_403_FORBIDDEN, detail="Zertifikatserneuerung ist deaktiviert."
         )
     return await asyncio.to_thread(_renew_certificate, settings)
+
+
+@public_router.get("/i18n")
+async def i18n_dictionary(request: Request) -> dict:
+    """Übersetzungen der aktiven Sprache (für die JS-Oberfläche)."""
+    from ..i18n import translations_for
+
+    lang = str(getattr(request.state, "lang", "de"))
+    return {"lang": lang, "t": translations_for(lang)}

@@ -1,44 +1,42 @@
 {% extends "base.html" %}
-{% block title %}Anmelden – Smemo{% endblock %}
+{% block title %}{{ t("login.title") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-login.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <section class="panel narrow">
-  <h1>Anmelden</h1>
-  <p class="muted" id="login-hint">Bitte mit Benutzername und Passwort anmelden.</p>
+  <h1>{{ t("login.title") }}</h1>
+  <p class="muted" id="login-hint">{{ t("login.hint") }}</p>
 
   <form id="login-form" class="form">
-    <label id="username-field">Benutzername
+    <label id="username-field">{{ t("login.username") }}
       <input type="text" id="username-input" autocomplete="username" minlength="3" />
     </label>
-    <label id="password-field">Passwort
+    <label id="password-field">{{ t("login.password") }}
       <input type="password" id="password-input" autocomplete="current-password" />
     </label>
-    <label id="totp-field" class="hidden">2FA-Code (falls aktiviert)
+    <label id="totp-field" class="hidden">{{ t("login.totp") }}
       <input type="text" id="totp-input" inputmode="numeric" autocomplete="one-time-code"
              maxlength="6" placeholder="123456" />
     </label>
-    <button type="submit" class="button primary">Anmelden</button>
+    <button type="submit" class="button primary">{{ t("login.submit") }}</button>
   </form>
 
   {% if registration %}
   <div class="register-cta" id="register-link-row">
     <hr class="login-separator" />
-    <p class="muted">Noch kein Konto?</p>
-    <a href="/register" id="register-link" class="button primary">Konto erstellen</a>
+    <p class="muted">{{ t("login.no_account") }}</p>
+    <a href="/register" id="register-link" class="button primary">{{ t("login.create") }}</a>
     <p class="muted">Dafür wird der Zugangs-Token dieser Installation benötigt.</p>
   </div>
   {% endif %}
 
   <hr class="login-separator hidden" id="login-separator" />
-  <p class="muted hidden" id="token-hint">
-    Alternativ der gemeinsame API-Token aus <code>.env</code> (Break-Glass-Zugang).
-  </p>
+  <p class="muted hidden" id="token-hint">{{ t("login.token_hint") }}</p>
   <form id="token-form" class="form hidden">
     <label>API-Token
       <input type="password" id="token-input" autocomplete="current-password" />
     </label>
-    <button type="submit" class="button ghost">Mit Token anmelden</button>
+    <button type="submit" class="button ghost">{{ t("login.with_token") }}</button>
   </form>
 
   <p class="error-line hidden" id="login-error"></p>

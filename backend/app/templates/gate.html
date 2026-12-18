@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Zugang – Smemo{% endblock %}
+{% block title %}{{ t("gate.title") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-gate.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <section class="panel narrow">
-  <h1>Zugang</h1>
+  <h1>{{ t("gate.title") }}</h1>
   <p class="muted">
     Diese Instanz ist durch einen <strong>Zugangs-Token</strong> geschützt. Du findest ihn in
     der Datei <code>.env</code> als <code>SMEMO_API_TOKEN</code> (wird beim Einrichten erzeugt;
@@ -12,10 +12,10 @@
   </p>
 
   <form id="gate-form" class="form" autocomplete="off">
-    <label>Zugangs-Token
+    <label>{{ t("gate.token") }}
       <input type="password" id="gate-token" autocomplete="current-password" />
     </label>
-    <button type="submit" class="button primary">Weiter zur Anmeldung</button>
+    <button type="submit" class="button primary">{{ t("gate.next") }}</button>
   </form>
 
   <p class="error-line hidden" id="gate-error"></p>

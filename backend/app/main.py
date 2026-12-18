@@ -45,6 +45,7 @@ from .crypto import Keyring
 from .db import Database
 from .db_crypto import FieldCodec
 from .engines import build_engines
+from .i18n import LANGUAGE_COOKIE, language_from_header, normalize_language
 from .llm import build_llm_router
 from .logs import configure_logging
 from .pipeline import (
@@ -400,6 +401,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def guard(request: Request, call_next):
         # 0) Request-ID für Audit-Einträge (Dedupe je Anfrage).
         request.state.request_id = secrets.token_hex(8)
+        # Sprache aus Cookie (oder Accept-Language) ermitteln.
+        cookie_lang = request.cookies.get(LANGUAGE_COOKIE)
+        request.state.lang = (
+            normalize_language(cookie_lang)
+            if cookie_lang
+            else language_from_header(request.headers.get("accept-language", ""))
+        )
         # 1) Pre-Secret: im Modus „drop" verrät der Server ohne gültigen Token nichts.
         if (
             settings.token_required
