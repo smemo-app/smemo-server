@@ -40,23 +40,23 @@
   function render() {
     list.replaceChildren();
     if (!skills.length) {
-      list.appendChild(S.el("p", { class: "muted", text: "Noch keine Skills." }));
+      list.appendChild(S.el("p", { class: "muted", text: S.t("skills.none") }));
       return;
     }
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Titel" }),
-      S.el("th", { text: "Key" }),
-      S.el("th", { text: "Art" }),
+      S.el("th", { text: S.t("skills.name") }),
+      S.el("th", { text: S.t("settings.key") }),
+      S.el("th", { text: S.t("settings.kind") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
     skills.forEach(function (skill) {
-      const art = skill.source === "builtin" ? "eingebaut" : (skill.global ? "global" : "eigen");
+      const art = skill.source === "builtin" ? S.t("skills.type_builtin") : (skill.global ? S.t("skills.type_global") : S.t("skills.type_own"));
       const actions = S.el("div", { class: "row" });
       if (skill.editable) {
-        actions.appendChild(S.el("button", { class: "button ghost", type: "button", text: "Bearbeiten", onclick: function () { startEdit(skill); } }));
-        actions.appendChild(S.el("button", { class: "button danger", type: "button", text: "Löschen", onclick: function () { remove(skill); } }));
+        actions.appendChild(S.el("button", { class: "button ghost", type: "button", text: S.t("common.edit"), onclick: function () { startEdit(skill); } }));
+        actions.appendChild(S.el("button", { class: "button danger", type: "button", text: S.t("common.delete"), onclick: function () { remove(skill); } }));
       }
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("strong", { text: skill.title }), S.el("div", { class: "muted", text: skill.description || "" })),
@@ -78,7 +78,7 @@
     instrInput.value = skill.instruction || "";
     globalBox.checked = !!skill.global;
     cancel.classList.remove("hidden");
-    submit.textContent = "Aktualisieren";
+    submit.textContent = S.t("settings.update");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -88,14 +88,14 @@
     form.reset();
     hint.textContent = "";
     cancel.classList.add("hidden");
-    submit.textContent = "Skill speichern";
+    submit.textContent = S.t("skills.submit");
   }
 
   async function remove(skill) {
-    if (!window.confirm("Skill '" + skill.title + "' wirklich löschen?")) return;
+    if (!window.confirm(S.t("skills.confirm_delete").replace("{title}", skill.title))) return;
     try {
       await S.api("/api/chat/skills/" + encodeURIComponent(skill.key), { method: "DELETE" });
-      S.toast("Skill gelöscht.", "ok");
+      S.toast(S.t("skills.deleted"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   }
@@ -110,12 +110,12 @@
       is_global: !!globalBox.checked,
     };
     if (!payload.key || !payload.title || payload.instruction.trim().length < 3) {
-      hint.textContent = "Key, Titel und Anweisung (min. 3 Zeichen) sind nötig.";
+      hint.textContent = S.t("skills.required");
       return;
     }
     try {
       await S.jsonPost("/api/chat/skills", payload);
-      S.toast("Gespeichert.", "ok");
+      S.toast(S.t("common.saved"), "ok");
       resetForm();
       load();
     } catch (error) {

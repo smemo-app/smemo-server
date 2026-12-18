@@ -25,14 +25,13 @@
   }
   const next = safeNext(params.get("next") || "/");
   const submitButton = form.querySelector('button[type="submit"]');
-  const GENERIC_LOGIN_ERROR =
-    "Anmeldung fehlgeschlagen – Benutzername/Passwort oder 2FA-Code falsch (oder Serverfehler).";
+  const GENERIC_LOGIN_ERROR = S.t("login.generic_failed");
 
   function friendlyError(message) {
     const text = String(message || "").trim();
     if (!text) return GENERIC_LOGIN_ERROR;
     if (text.indexOf("2FA-Code erforderlich") !== -1) {
-      return "2FA-Code erforderlich – bitte den Code aus der Authenticator-App eingeben.";
+      return S.t("login.totp_required");
     }
     if (text.indexOf("Serverfehler") !== -1) return text;
     if (text.indexOf("Fehlversuche") !== -1) return text;
@@ -69,19 +68,19 @@
         form.classList.add("hidden");
         separator.classList.remove("hidden");
         if (registerRow) registerRow.classList.add("hidden");
-        hint.textContent = "Diese Instanz verlangt den gemeinsamen API-Token aus .env.";
+        hint.textContent = S.t("login.token_mode_hint");
       } else {
         // Mehrbenutzer: Zugangs-Token ist bereits über /gate erfolgt -> nur Login.
         tokenForm.classList.add("hidden");
         tokenHint.classList.add("hidden");
         separator.classList.add("hidden");
-        hint.textContent = "Bitte mit Benutzername und Passwort anmelden.";
+        hint.textContent = S.t("login.hint");
         if (registerRow) {
           registerRow.classList.toggle("hidden", !status.registration);
         }
       }
     } catch (error) {
-      hint.textContent = "Status konnte nicht geladen werden: " + error.message;
+      hint.textContent = S.t("login.status_failed") + ": " + error.message;
     }
   }
 
@@ -89,7 +88,7 @@
     if (submitButton) {
       submitButton.disabled = true;
       submitButton.dataset.label = submitButton.textContent;
-      submitButton.textContent = "Anmelden …";
+      submitButton.textContent = S.t("login.submitting");
     }
     try {
       const response = await S.api("/api/auth/login", {
@@ -105,7 +104,7 @@
     } finally {
       if (submitButton) {
         submitButton.disabled = false;
-        submitButton.textContent = submitButton.dataset.label || "Anmelden";
+        submitButton.textContent = submitButton.dataset.label || S.t("login.submit");
       }
     }
   }
@@ -115,7 +114,7 @@
     const username = document.getElementById("username-input").value.trim();
     const password = document.getElementById("password-input").value;
     if (!username || !password) {
-      showError("Bitte Benutzername und Passwort eingeben.");
+      showError(S.t("login.required"));
       return;
     }
     clearError();

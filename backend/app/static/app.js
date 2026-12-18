@@ -66,7 +66,7 @@
       const detail = payload && payload.detail;
       if (typeof detail === "string" && detail.indexOf("X-Smemo-Reason") !== -1) {
         const reason = window.prompt(
-          "Admin-Zugriff auf fremde Daten – Begründung (wird audit-protokolliert):",
+          t("common.reason_prompt", "Admin-Zugriff auf fremde Daten – Begründung (wird audit-protokolliert):"),
           ""
         );
         if (reason && reason.trim().length >= 3) {
@@ -329,7 +329,7 @@
       if (usersLink) {
         usersLink.classList.remove("hidden");
         // Admins landen direkt in der Benutzerverwaltung, alle anderen im Konto.
-        usersLink.textContent = user.role === "admin" ? "Benutzer" : "Konto";
+        usersLink.textContent = user.role === "admin" ? t("nav.users") : t("nav.account");
       }
       // Einstellungen/Systemstatus und Logs nur für Admins
       // (im Token-Betrieb ohne Rollen: alle).

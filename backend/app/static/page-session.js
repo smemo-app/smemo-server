@@ -48,7 +48,7 @@
       return player.play().then(function () {
         return true;
       }).catch(function () {
-        S.toast("Wiedergabe blockiert – bitte Player nutzen.", "error");
+        S.toast(S.t("session.playback_blocked"), "error");
         return false;
       });
     });
@@ -118,7 +118,7 @@
   }
 
   async function playRange(startMs, endMs, row, trackId) {
-    if (!currentSource) { S.toast("Keine Audiodatei vorhanden.", "error"); return; }
+    if (!currentSource) { S.toast(S.t("session.no_audio"), "error"); return; }
     // Zweiter Klick auf denselben Abschnitt stoppt die Wiedergabe.
     if (isPlayingRow(row)) { stopPlayback(); return; }
     // Mix bleibt Mix (beide Stimmen), sonst auf die Spur des Abschnitts wechseln.
@@ -138,7 +138,7 @@
         ready = await setSource("mix");
       }
       if (!ready) {
-        S.toast("Audio konnte nicht geladen werden.", "error");
+        S.toast(S.t("session.audio_load_failed"), "error");
         return;
       }
     }
@@ -185,7 +185,7 @@
     const tracks = (data.tracks || []).filter(function (track) { return track.has_wav; });
     const previous = trackSelect.value || currentSource;
     const options = [];
-    if (tracks.length > 1) options.push({ value: "mix", text: "Alle Spuren (Mix)" });
+    if (tracks.length > 1) options.push({ value: "mix", text: S.t("session.all_tracks_mix") });
     tracks.forEach(function (track) {
       options.push({ value: track.id, text: roleLabel(track.role) });
     });
@@ -213,7 +213,7 @@
   trackSelect.addEventListener("change", function () {
     stopPlayback();
     setSource(trackSelect.value).then(function (ready) {
-      if (!ready) S.toast("Spur konnte nicht geladen werden.", "error");
+      if (!ready) S.toast(S.t("session.track_load_failed"), "error");
     });
   });
 
@@ -271,7 +271,7 @@
 
   function renderMeta(data) {
     const session = data.session;
-    document.getElementById("session-title").textContent = session.title || "(ohne Titel)";
+    document.getElementById("session-title").textContent = session.title || S.t("index.untitled");
     const badge = document.getElementById("session-status");
     badge.className = S.badgeClass(session.status);
     badge.textContent = S.statusLabel(session.status);
@@ -304,7 +304,7 @@
     document.querySelectorAll("a.export-link").forEach(function (link) {
       link.href = "/api/sessions/" + sessionId + "/export?format=" + link.dataset.format;
     });
-    document.getElementById("segment-count").textContent = (data.segments || []).length + " Segmente";
+    document.getElementById("segment-count").textContent = (data.segments || []).length + " " + S.t("index.table_segments");
   }
 
   const STAGE_ORDER = ["preparing", "transcribing", "diarizing", "analyzing", "completed"];
@@ -343,30 +343,30 @@
     const detail = document.getElementById("progress-detail");
 
     let step = "preparing";
-    let headline = "Verarbeitung läuft …";
+    let headline = S.t("session.processing");
     let subline = session.stage_message || "";
 
     if (status === "capturing") {
       step = "transcribing";
-      headline = "Aufnahme läuft …";
-      subline = "Audio wird live übertragen – Abschnitte erscheinen automatisch.";
+      headline = S.t("session.capturing_live");
+      subline = S.t("session.capturing_sub");
     } else if (status === "uploaded" || status === "queued") {
       step = "preparing";
-      headline = "In Warteschlange …";
+      headline = S.t("session.in_queue");
     } else if (status === "preparing") {
       step = "preparing";
-      headline = "Audio wird vorbereitet …";
+      headline = S.t("session.preparing_audio");
     } else if (status === "transcribing") {
       step = "transcribing";
-      headline = "Transkription läuft …";
+      headline = S.t("session.transcribing_live");
       subline = subline || "Audio: " + S.formatDuration(session.duration_ms);
     } else if (status === "diarizing") {
       step = "diarizing";
-      headline = "Sprecher werden erkannt …";
-      subline = subline || "Stimmen werden gruppiert und Profilen zugeordnet.";
+      headline = S.t("session.diarizing_live");
+      subline = subline || S.t("session.diarizing_sub");
     } else if (status === "completed" && runningAnalysis) {
       step = "analyzing";
-      headline = "KI-Auswertung läuft …";
+      headline = S.t("session.analyzing_live");
       subline = runningAnalysis.title || runningAnalysis.template_key || "";
     }
 
@@ -419,7 +419,7 @@
     container.replaceChildren();
     const speakers = speakerIndex(data);
     if (!speakers.length) {
-      container.appendChild(S.el("p", { class: "muted", text: "Keine Sprecher erkannt (Diarization inaktiv oder keine Profile)." }));
+      container.appendChild(S.el("p", { class: "muted", text: S.t("session.no_speaker_profiles") }));
       return;
     }
     speakers.forEach(function (speaker) {
@@ -428,16 +428,16 @@
       remember.checked = Boolean(speaker.hasEmbedding) || Boolean(speaker.profileId);
 
       const save = S.el("button", {
-        class: "button primary", type: "button", text: "Name speichern",
+        class: "button primary", type: "button", text: S.t("session.save_name"),
         onclick: async function () {
           const name = input.value.trim();
-          if (!name) { S.toast("Bitte einen Namen eingeben.", "error"); return; }
+          if (!name) { S.toast(S.t("session.name_required"), "error"); return; }
           try {
             await S.jsonPost("/api/sessions/" + sessionId + "/speakers/" + speaker.clusterId,
               { label: name, remember: remember.checked }, "PATCH");
             S.toast(remember.checked
-              ? "Name gespeichert – Stimme wird künftig erkannt."
-              : "Name gespeichert.", "ok");
+              ? S.t("session.name_saved")
+              : S.t("session.name_saved_plain"), "ok");
             load();
           } catch (error) { S.toast(error.message, "error"); }
         },
@@ -449,14 +449,14 @@
         mergeSelect.appendChild(S.el("option", { value: other.clusterId, text: "… " + other.label }));
       });
       const mergeButton = S.el("button", {
-        class: "button ghost", type: "button", text: "Zusammenführen",
+        class: "button ghost", type: "button", text: S.t("session.merge"),
         disabled: others.length ? null : "disabled",
         onclick: async function () {
           if (!mergeSelect.value) return;
           try {
             await S.jsonPost("/api/sessions/" + sessionId + "/speakers/merge",
               { source_cluster_id: speaker.clusterId, target_cluster_id: mergeSelect.value });
-            S.toast("Sprecher zusammengeführt.", "ok");
+            S.toast(S.t("session.merged"), "ok");
             load();
           } catch (error) { S.toast(error.message, "error"); }
         },
@@ -464,15 +464,15 @@
 
       container.appendChild(S.el("div", { class: "speaker-card" },
         input,
-        S.el("label", { class: "inline-check" }, remember, S.el("span", { text: "Stimme merken" })),
+        S.el("label", { class: "inline-check" }, remember, S.el("span", { text: S.t("session.remember_voice") })),
         save,
         mergeSelect,
         mergeButton,
         S.el("span", {
           class: "muted",
-          text: S.formatDuration(speaker.duration) + " · " + speaker.segments + " Segmente"
-            + (speaker.tracks > 1 ? " · " + speaker.tracks + " Spuren" : "")
-            + (speaker.profileId ? " · Profil verknüpft" : ""),
+          text: S.formatDuration(speaker.duration) + " · " + speaker.segments + " " + S.t("session.segments_word")
+            + (speaker.tracks > 1 ? " · " + speaker.tracks + " " + S.t("session.tracks") : "")
+            + (speaker.profileId ? " · " + S.t("session.profile_linked") : ""),
         })
       ));
     });
@@ -539,7 +539,7 @@
     if (!visible.length) {
       container.appendChild(S.el("p", {
         class: "transcript-empty",
-        text: "Keine Treffer für „" + transcriptQuery + "“.",
+        text: S.t("session.no_transcript_match") + " \u201e" + transcriptQuery + "\u201c.",
       }));
       updateTranscriptUi(segments.length, 0);
       return;
@@ -553,7 +553,7 @@
       // Abschnitt direkt abhören: springt zum Start, stoppt am Segmentende;
       // erneuter Klick auf denselben Abschnitt hält die Wiedergabe an.
       const playButton = S.el("button", {
-        class: "play-button", type: "button", title: "Abschnitt abspielen",
+        class: "play-button", type: "button", title: S.t("session.play_segment"),
         text: "▶",
         onclick: function () {
           playRange(segment.start_ms, segment.end_ms, row, segment.track_id);
@@ -561,13 +561,13 @@
       });
 
       const time = S.el("button", {
-        class: "transcript-time", type: "button", title: "Ab hier abspielen",
+        class: "transcript-time", type: "button", title: S.t("session.play_from"),
         text: S.formatTimestamp(segment.start_ms),
         onclick: function () { seek(segment.start_ms); },
       });
 
       // Sprecher pro Abschnitt korrigieren (falls jemand anderes gesprochen hat).
-      const select = S.el("select", { class: "speaker-select", title: "Sprecher dieses Abschnitts" });
+      const select = S.el("select", { class: "speaker-select", title: S.t("session.speaker_of_segment") });
       speakers.forEach(function (speaker) {
         const option = S.el("option", { value: speaker.clusterId, text: speaker.label });
         if (speaker.key === segment.speaker_key) option.selected = true;
@@ -602,7 +602,7 @@
     container.replaceChildren();
     const analyses = (data.analyses || []).slice().reverse();
     if (!analyses.length) {
-      container.appendChild(S.el("p", { class: "muted", text: "Noch keine Auswertung." }));
+      container.appendChild(S.el("p", { class: "muted", text: S.t("session.no_analysis") }));
       return;
     }
     analyses.forEach(function (analysis) {
@@ -611,7 +611,7 @@
         S.el("strong", { text: analysis.title || analysis.template_key }),
         S.el("span", {
           class: done ? "badge badge-ok" : analysis.status === "failed" ? "badge badge-error" : "badge badge-warn",
-          text: done ? "fertig" : analysis.status === "failed" ? "Fehler" : "läuft …",
+          text: done ? S.t("status.completed") : analysis.status === "failed" ? S.t("common.error") : S.t("session.analysis_running"),
         })
       );
       const card = S.el("div", { class: "analysis-card" }, header);
@@ -620,8 +620,8 @@
       card.appendChild(analysisActions(analysis));
       card.appendChild(S.el("div", {
         class: "muted",
-        text: "Provider: " + (analysis.provider || "–")
-          + " · Modell: " + (analysis.model || "–")
+        text: S.t("session.provider") + ": " + (analysis.provider || "–")
+          + " · " + S.t("session.model") + ": " + (analysis.model || "–")
           + " · " + S.formatDuration(analysis.duration_ms),
       }));
       container.appendChild(card);
@@ -632,12 +632,12 @@
   // Laufende Auswertung abbrechen – mit Sicherheitsabfrage vor dem Abbruch.
   async function cancelAnalysis(analysis) {
     const title = analysis.title || analysis.template_key || "KI-Auswertung";
-    if (!window.confirm("KI-Auswertung „" + title + "“ wirklich abbrechen?")) return;
+    if (!window.confirm(S.t("session.confirm_abort_analysis") + " \u201e" + title + "\u201c?")) return;
     try {
       await S.jsonPost("/api/analyses/" + analysis.id + "/cancel", {});
-      S.toast("KI-Auswertung abgebrochen.", "ok");
+      S.toast(S.t("session.analysis_cancelled"), "ok");
     } catch (error) {
-      S.toast("Abbrechen fehlgeschlagen: " + error.message, "error");
+      S.toast(S.t("session.analysis_cancel_failed") + ": " + error.message, "error");
     }
     load();
   }
@@ -646,14 +646,14 @@
   async function deleteAnalysis(analysis) {
     const title = analysis.title || analysis.template_key || "KI-Auswertung";
     const question = analysis.status === "running"
-      ? "Laufende KI-Auswertung „" + title + "“ abbrechen und löschen?"
-      : "KI-Auswertung „" + title + "“ wirklich löschen?";
+      ? S.t("session.confirm_cancel_analysis") + " \u201e" + title + "\u201c?"
+      : S.t("session.confirm_delete_analysis") + " \u201e" + title + "\u201c?";
     if (!window.confirm(question)) return;
     try {
       await S.jsonPost("/api/analyses/" + analysis.id, {}, "DELETE");
-      S.toast("KI-Auswertung gelöscht.", "ok");
+      S.toast(S.t("session.analysis_deleted"), "ok");
     } catch (error) {
-      S.toast("Löschen fehlgeschlagen: " + error.message, "error");
+      S.toast(S.t("session.delete_failed") + ": " + error.message, "error");
     }
     load();
   }
@@ -663,15 +663,15 @@
     const actions = S.el("div", { class: "analysis-actions" });
     if (analysis.status === "completed" && analysis.content) {
       const copyButton = S.el("button", {
-        class: "button ghost", type: "button", text: "Kopieren",
-        title: "Auswertung in die Zwischenablage kopieren",
+        class: "button ghost", type: "button", text: S.t("session.copy"),
+        title: S.t("session.copy_title"),
         onclick: function () { copyAnalysis(analysis, copyButton); },
       });
       actions.appendChild(copyButton);
       const base = "/api/sessions/" + sessionId + "/analyses/" + analysis.id + "/export?format=";
       [
-        { format: "pdf", text: "PDF", label: "Als PDF herunterladen" },
-        { format: "docx", text: "Word", label: "Als Word-Dokument (DOCX) herunterladen" },
+        { format: "pdf", text: "PDF", label: S.t("session.pdf_export") },
+        { format: "docx", text: "Word", label: S.t("session.docx_export") },
       ].forEach(function (item) {
         actions.appendChild(S.el("a", {
           class: "button ghost",
@@ -683,30 +683,30 @@
     }
     if (analysis.status === "running") {
       actions.appendChild(S.el("button", {
-        class: "button danger", type: "button", text: "Abbrechen",
-        title: "Diese KI-Auswertung abbrechen",
+        class: "button danger", type: "button", text: S.t("session.analysis_cancel"),
+        title: S.t("session.cancel_this_analysis"),
         onclick: function () { cancelAnalysis(analysis); },
       }));
     }
     actions.appendChild(S.el("button", {
-      class: "button ghost", type: "button", text: "Löschen",
-      title: "Diese KI-Auswertung löschen",
+      class: "button ghost", type: "button", text: S.t("common.delete"),
+      title: S.t("session.analysis_delete_title"),
       onclick: function () { deleteAnalysis(analysis); },
     }));
     return actions;
   }
 
   async function copyAnalysis(analysis, button) {
-    const title = analysis.title || analysis.template_key || "Auswertung";
+    const title = analysis.title || analysis.template_key || S.t("session.analysis");
     const text = title + "\n\n" + (analysis.content || "");
     const label = button.textContent;
     try {
       await copyText(text);
-      button.textContent = "Kopiert";
-      S.toast("Auswertung in die Zwischenablage kopiert.", "ok");
+      button.textContent = S.t("session.copied");
+      S.toast(S.t("session.copy_ok"), "ok");
       window.setTimeout(function () { button.textContent = label; }, 1800);
     } catch (error) {
-      S.toast("Kopieren fehlgeschlagen: " + error.message, "error");
+      S.toast(S.t("session.copy_failed") + ": " + error.message, "error");
     }
   }
 
@@ -722,7 +722,7 @@
     helper.select();
     const copied = document.execCommand && document.execCommand("copy");
     document.body.removeChild(helper);
-    if (!copied) throw new Error("Zwischenablage nicht verfügbar");
+    if (!copied) throw new Error(S.t("session.clipboard_unavailable"));
   }
 
   async function loadEvents() {
@@ -732,7 +732,7 @@
       list.replaceChildren();
       const events = data.events || [];
       if (!events.length) {
-        list.appendChild(S.el("li", { class: "muted", text: "keine Ereignisse" }));
+        list.appendChild(S.el("li", { class: "muted", text: S.t("session.no_events") }));
         return;
       }
       events.slice(0, 25).forEach(function (event) {
@@ -756,15 +756,15 @@
         providerSelect.appendChild(S.el("option", {
           value: provider.name,
           text: provider.name + " (" + provider.type + ")"
-            + (provider.available ? "" : " – offline"),
+            + (provider.available ? "" : " – " + S.t("settings.offline")),
         }));
       });
       if (data.default_provider) providerSelect.value = data.default_provider;
       await loadModels(providerSelect.value);
     } catch (error) {
-      providerSelect.replaceChildren(S.el("option", { value: "", text: "kein Provider" }));
+      providerSelect.replaceChildren(S.el("option", { value: "", text: S.t("session.no_provider") }));
       document.getElementById("analysis-hint").textContent =
-        "LLM-Provider konnten nicht geladen werden: " + error.message;
+        S.t("session.providers_failed") + ": " + error.message;
     }
   }
 
@@ -826,7 +826,7 @@
       });
       promptsLoaded = true;
     } catch (error) {
-      document.getElementById("analysis-hint").textContent = "Templates konnten nicht geladen werden.";
+      document.getElementById("analysis-hint").textContent = S.t("session.templates_failed");
     }
   }
 
@@ -852,7 +852,7 @@
     event.preventDefault();
     const select = document.getElementById("analysis-template");
     const button = document.getElementById("analysis-button");
-    if (!select.value) { S.toast("Kein Template verfügbar.", "error"); return; }
+    if (!select.value) { S.toast(S.t("session.analysis_no_template"), "error"); return; }
     button.disabled = true;
     try {
       await S.jsonPost("/api/sessions/" + sessionId + "/analyses", {
@@ -861,7 +861,7 @@
         model: document.getElementById("analysis-model").value || null,
         language: (document.getElementById("analysis-language") || {}).value || null,
       });
-      S.toast("Auswertung gestartet.", "ok");
+      S.toast(S.t("session.analysis_started"), "ok");
       load();
     } catch (error) {
       S.toast(error.message, "error");
@@ -873,18 +873,18 @@
   document.getElementById("reprocess-button").addEventListener("click", async function () {
     const speakers = speakerHintValue();
     const question = speakers > 0
-      ? "Mit Vorgabe " + speakers + " Sprecher neu verarbeiten (Transkript wird verworfen)?"
-      : "Automatisch neu verarbeiten (Transkript wird verworfen)?";
+      ? S.t("session.reprocess_confirm_count").replace("{count}", speakers)
+      : S.t("session.reprocess_confirm_auto");
     if (!window.confirm(question)) return;
     try {
       await S.jsonPost("/api/sessions/" + sessionId + "/reprocess", { speakers: speakers });
-      S.toast("Neuverarbeitung gestartet.", "ok");
+      S.toast(S.t("session.reprocess_started"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   });
 
   document.getElementById("delete-button").addEventListener("click", async function () {
-    if (!window.confirm("Aufnahme inklusive Audio löschen?")) return;
+    if (!window.confirm(S.t("index.confirm_delete"))) return;
     try {
       await S.api("/api/sessions/" + sessionId, { method: "DELETE" });
       window.location.href = "/";
@@ -915,14 +915,14 @@
   function renderTags() {
     editor.replaceChildren();
     if (!currentTags.length) {
-      editor.appendChild(S.el("span", { class: "muted", text: "keine Tags" }));
+      editor.appendChild(S.el("span", { class: "muted", text: S.t("session.tag_none") }));
       return;
     }
     currentTags.forEach(function (tag, index) {
       editor.appendChild(S.el("span", {
         class: "tag", style: S.tagStyle(tag.color),
       }, tag.label, S.el("button", {
-        type: "button", class: "chat-chip-remove", text: "×", title: "Tag entfernen",
+        type: "button", class: "chat-chip-remove", text: "×", title: S.t("session.tag_remove"),
         onclick: function () { currentTags.splice(index, 1); renderTags(); saveTags(); },
       })));
     });

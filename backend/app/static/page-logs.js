@@ -18,7 +18,7 @@
 
   function renderFiles(files, selected) {
     const previous = selected || fileSelect.value;
-    fileSelect.replaceChildren(S.el("option", { value: "", text: "alle Dateien" }));
+    fileSelect.replaceChildren(S.el("option", { value: "", text: S.t("logs.all_files") }));
     (files || []).forEach(function (file) {
       const kilobytes = typeof file.size === "number" ? " · " + Math.max(1, Math.round(file.size / 1024)) + " KB" : "";
       fileSelect.appendChild(S.el("option", {
@@ -33,15 +33,15 @@
     const entries = data.entries || [];
     entriesBox.replaceChildren();
     if (!entries.length) {
-      entriesBox.appendChild(S.el("p", { class: "muted", text: "Keine Einträge für diesen Filter." }));
+      entriesBox.appendChild(S.el("p", { class: "muted", text: S.t("logs.no_entries") }));
       return;
     }
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Zeit" }),
-      S.el("th", { text: "Stufe" }),
-      S.el("th", { text: "Logger" }),
-      S.el("th", { text: "Nachricht" })
+      S.el("th", { text: S.t("logs.time") }),
+      S.el("th", { text: S.t("logs.level") }),
+      S.el("th", { text: S.t("logs.logger") }),
+      S.el("th", { text: S.t("logs.message") })
     )));
     const body = S.el("tbody");
     entries.forEach(function (entry) {
@@ -61,14 +61,14 @@
 
   function renderInfo(data) {
     const parts = [];
-    parts.push((data.entries || []).length + " Einträge");
+    parts.push((data.entries || []).length + " " + S.t("logs.entries"));
     if (typeof data.scanned === "number" && data.scanned > (data.entries || []).length) {
-      parts.push(data.scanned + " geprüft");
+      parts.push(data.scanned + " " + S.t("logs.scanned"));
     }
-    if (data.truncated) parts.push("Limit erreicht – ältere Einträge fehlen");
-    parts.push("Pfad: " + (data.log_path || "–"));
+    if (data.truncated) parts.push(S.t("logs.truncated"));
+    parts.push(S.t("logs.path") + ": " + (data.log_path || "–"));
     if (data.log_enabled === false) {
-      parts.push("Logdatei deaktiviert (SMEMO_LOG_FILE=off)");
+      parts.push(S.t("logs.disabled"));
     }
     infoLine.textContent = parts.join(" · ");
   }

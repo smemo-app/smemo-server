@@ -156,7 +156,7 @@
       const head = S.el("span", { class: "row", style: "gap:6px" },
         S.el("button", {
           type: "button", class: "star-button" + (chat.favorite ? " active" : ""),
-          title: chat.favorite ? "Favorit entfernen" : "Als Favorit markieren",
+          title: chat.favorite ? S.t("index.fav_remove") : S.t("index.fav_add"),
           text: chat.favorite ? "★" : "☆",
           onClick: function (event) {
             event.stopPropagation();
@@ -174,7 +174,7 @@
           },
         },
         head,
-        S.el("span", { class: "chat-list-preview", text: chat.preview || "Noch keine Nachricht" }),
+        S.el("span", { class: "chat-list-preview", text: chat.preview || S.t("chat.no_message") }),
         (chat.tags && chat.tags.length) ? tagChips(chat.tags) : null,
         S.el("span", {
           class: "chat-list-count muted",
@@ -204,7 +204,7 @@
 
   async function deleteChat() {
     if (!state.current) return;
-    if (!window.confirm("Diesen Chat mit allen Nachrichten löschen?")) return;
+    if (!window.confirm(S.t("chat.confirm_delete"))) return;
     try {
       await S.api("/api/chats/" + encodeURIComponent(state.current.id), { method: "DELETE" });
       state.current = null;
@@ -266,7 +266,7 @@
     if (!state.current) return;
     const count = state.messages.length;
     els.meta.textContent =
-      count + (count === 1 ? " Nachricht" : " Nachrichten") + " · verschlüsselt gespeichert";
+      count + " " + (count === 1 ? S.t("chat.message_singular") : S.t("chat.message_plural")) + " · " + S.t("chat.encrypted");
   }
 
   // --- Kontext aus Aufnahmen (Plan 03) -------------------------------------
@@ -277,17 +277,17 @@
     const ids = state.current.context_session_ids || [];
     els.context.append(
       S.el("button", {
-        type: "button", class: "button ghost", text: "Kontext wählen",
+        type: "button", class: "button ghost", text: S.t("chat.context_choose"),
         onClick: toggleContextPicker,
       })
     );
     if (ids.length) {
       els.context.append(
-        S.el("span", { class: "muted", text: ids.length + " Aufnahme(n) als Kontext" })
+        S.el("span", { class: "muted", text: S.t("chat.context_count").replace("{count}", ids.length) })
       );
       els.context.append(
         S.el("button", {
-          type: "button", class: "button danger", text: "Kontext löschen",
+          type: "button", class: "button danger", text: S.t("chat.context_clear"),
           onClick: clearContext,
         })
       );
@@ -296,7 +296,7 @@
 
   async function clearContext() {
     if (!state.current) return;
-    if (!window.confirm("Kontext dieses Chats entfernen? (Nachrichten bleiben erhalten)")) return;
+    if (!window.confirm(S.t("chat.confirm_context_remove"))) return;
     try {
       const data = await S.jsonPost(
         "/api/chats/" + encodeURIComponent(state.current.id),
@@ -320,21 +320,21 @@
       const current = new Set(state.current.context_session_ids || []);
       els.contextPicker.replaceChildren();
       if (!data.retrieval) {
-        els.contextPicker.append(S.el("p", { class: "muted", text: "Volltext-Kontext aktiv (kein Embedding-Modell nötig)." }));
+        els.contextPicker.append(S.el("p", { class: "muted", text: S.t("chat.fulltext_context") }));
       }
       if (!(data.sources || []).length) {
-        els.contextPicker.append(S.el("p", { class: "muted", text: "Keine Aufnahmen verfügbar." }));
+        els.contextPicker.append(S.el("p", { class: "muted", text: S.t("chat.no_recordings") }));
       } else {
         data.sources.forEach(function (source) {
           const check = S.el("input", { type: "checkbox", checked: current.has(source.id) ? "checked" : null });
           check.dataset.id = source.id;
           els.contextPicker.append(
             S.el("label", { class: "inline-check" }, check,
-              (source.title || source.id) + (source.indexed ? "" : " (nicht indexiert)"))
+              (source.title || source.id) + (source.indexed ? "" : " " + S.t("chat.not_indexed")))
           );
         });
         els.contextPicker.append(
-          S.el("button", { type: "button", class: "button primary", text: "Übernehmen", onClick: applyContext })
+          S.el("button", { type: "button", class: "button primary", text: S.t("chat.apply"), onClick: applyContext })
         );
       }
       els.contextPicker.classList.remove("hidden");
@@ -376,7 +376,7 @@
     if (!state.current) return;
     if (!state.messages.length) {
       els.messages.append(
-        S.el("p", { class: "muted chat-messages-empty", text: "Noch keine Nachrichten." })
+        S.el("p", { class: "muted chat-messages-empty", text: S.t("chat.no_messages") })
       );
       return;
     }
@@ -426,7 +426,7 @@
           style: "background:#2a3140;color:#e6e9ef",
           href: "/sessions/" + source.session_id + "#t=" + (source.start_ms || 0),
           title: source.text || "",
-          text: (source.title || "Aufnahme") + " · " + S.formatTimestamp(source.start_ms || 0),
+          text: (source.title || S.t("chat.recording")) + " · " + S.formatTimestamp(source.start_ms || 0),
         }));
       });
       bubble.append(list);
@@ -506,13 +506,13 @@
         return state.capabilityLabels[key] || key;
       })
       .join(", ");
-    els.caps.textContent = info ? "Fähigkeiten: " + labels : "";
+    els.caps.textContent = info ? S.t("chat.caps") + ": " + labels : "";
 
     const vision = capabilities.indexOf("vision") !== -1;
     els.attach.disabled = !vision;
     els.attach.title = vision
-      ? "Bild als Anhang hinzufügen"
-      : "Dieses Modell kann keine Bilder verarbeiten.";
+      ? S.t("chat.image_attach")
+      : S.t("chat.no_vision");
     els.file.setAttribute("accept", vision ? "image/*" : "");
     if (!vision) {
       state.pending = [];
@@ -528,7 +528,7 @@
   function renderSkills() {
     els.skills.replaceChildren();
     if (!state.skills.length) {
-      els.skills.append(S.el("span", { class: "muted", text: "keine" }));
+      els.skills.append(S.el("span", { class: "muted", text: S.t("chat.none") }));
       return;
     }
     state.skills.forEach(function (skill) {
@@ -692,7 +692,7 @@
     const content = els.input.value.trim();
     const pending = state.pending.slice();
     if (!content && !pending.length) {
-      showError(new Error("Bitte eine Nachricht eingeben."));
+      showError(new Error(S.t("chat.message_required")));
       return;
     }
     const selected = currentModel();

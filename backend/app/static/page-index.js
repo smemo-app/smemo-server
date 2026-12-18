@@ -115,15 +115,15 @@
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     const file = fileInput.files && fileInput.files[0];
-    if (!file) { S.toast("Bitte zuerst eine Audiodatei wählen.", "error"); return; }
+    if (!file) { S.toast(S.t("index.choose_file"), "error"); return; }
     const title = document.getElementById("title-input").value;
     const language = document.getElementById("language-input").value;
     const autoAnalyze = document.getElementById("auto-analyze-input").checked;
     const speakers = Math.max(0, Number(document.getElementById("speakers-input").value || 0) || 0);
     uploadButton.disabled = true;
-    uploadButton.textContent = "Lädt hoch …";
+    uploadButton.textContent = S.t("index.uploading");
     const setProgress = function (fraction) {
-      uploadButton.textContent = "Lädt hoch … " + Math.round(fraction * 100) + " %";
+      uploadButton.textContent = S.t("index.uploading") + " " + Math.round(fraction * 100) + " %";
     };
     try {
       let detail;
@@ -140,7 +140,7 @@
         data.append("speakers", String(speakers));
         detail = await uploadFormData(data, setProgress);
       }
-      S.toast("Upload erfolgreich – Verarbeitung läuft im Hintergrund.", "ok");
+      S.toast(S.t("index.upload_ok"), "ok");
       window.location.href = "/sessions/" + (detail.session ? detail.session.id : "");
     } catch (error) {
       S.toast(error.message, "error");
@@ -160,7 +160,7 @@
       cell.appendChild(S.el("div", { class: "mini-progress" }, fill));
       cell.appendChild(S.el("div", {
         class: "muted",
-        text: (session.stage_message || "läuft …") + " · " + percent + " %",
+        text: (session.stage_message || S.t("index.running_short")) + " · " + percent + " %",
       }));
     }
     return cell;
@@ -171,7 +171,7 @@
     return S.el("button", {
       class: "star-button" + (active ? " active" : ""),
       type: "button",
-      title: active ? "Favorit entfernen" : "Als Favorit markieren",
+      title: active ? S.t("index.fav_remove") : S.t("index.fav_add"),
       text: active ? "★" : "☆",
       onclick: async function () {
         try {
@@ -194,14 +194,14 @@
 
   function renderSessions(sessions) {
     tableWrap.replaceChildren();
-    if (filterCount) filterCount.textContent = sessions.length + " Aufnahme(n)";
+    if (filterCount) filterCount.textContent = sessions.length + " " + S.t("index.count_unit");
     if (!sessions.length) {
-      tableWrap.appendChild(S.el("p", { class: "muted", text: "Keine Aufnahmen für diesen Filter." }));
+      tableWrap.appendChild(S.el("p", { class: "muted", text: S.t("index.no_match") }));
       return;
     }
     const table = S.el("table");
     const selectAll = S.el("input", {
-      type: "checkbox", title: "Alle auswählen",
+      type: "checkbox", title: S.t("index.select_all"),
       onChange: function () {
         if (selectAll.checked) sessions.forEach(function (s) { selected.add(s.id); });
         else selected.clear();
@@ -211,28 +211,28 @@
     });
     const header = S.el("tr", {},
       S.el("th", {}, selectAll),
-      S.el("th", { text: "Titel" }),
-      S.el("th", { text: "Status" }),
-      S.el("th", { text: "Dauer" }),
-      S.el("th", { text: "Segmente" }),
-      S.el("th", { text: "Erstellt" }),
+      S.el("th", { text: S.t("index.table_title") }),
+      S.el("th", { text: S.t("index.table_status") }),
+      S.el("th", { text: S.t("index.table_duration") }),
+      S.el("th", { text: S.t("index.table_segments") }),
+      S.el("th", { text: S.t("index.table_created") }),
       S.el("th", { text: "" })
     );
     table.appendChild(S.el("thead", {}, header));
     const body = S.el("tbody");
     sessions.forEach(function (session) {
-      const link = S.el("a", { href: "/sessions/" + session.id, text: session.title || "(ohne Titel)" });
+      const link = S.el("a", { href: "/sessions/" + session.id, text: session.title || S.t("index.untitled") });
       const actions = S.el("div", { class: "row" },
-        S.el("a", { class: "button ghost", href: "/sessions/" + session.id, text: "Öffnen" }),
+        S.el("a", { class: "button ghost", href: "/sessions/" + session.id, text: S.t("common.open") }),
         S.el("button", {
           class: "button danger",
           type: "button",
-          text: "Löschen",
+          text: S.t("common.delete"),
           onclick: async function () {
-            if (!window.confirm("Aufnahme inklusive Audio löschen?")) return;
+            if (!window.confirm(S.t("index.confirm_delete"))) return;
             try {
               await S.api("/api/sessions/" + session.id, { method: "DELETE" });
-              S.toast("Aufnahme gelöscht.", "ok");
+              S.toast(S.t("index.deleted"), "ok");
               load();
             } catch (error) { S.toast(error.message, "error"); }
           },
@@ -266,19 +266,19 @@
   function renderActive(sessions) {
     const counter = document.getElementById("active-count");
     const active = sessions.filter(function (session) { return session.status === "capturing"; });
-    if (counter) counter.textContent = active.length ? active.length + " läuft" : "";
+    if (counter) counter.textContent = active.length ? active.length + " " + S.t("index.active_running") : "";
     if (!activeTable) return;
     activeTable.replaceChildren();
     if (!active.length) {
-      activeTable.appendChild(S.el("p", { class: "muted", text: "keine aktive Aufnahme" }));
+      activeTable.appendChild(S.el("p", { class: "muted", text: S.t("index.active_none") }));
       return;
     }
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Titel" }),
-      S.el("th", { text: "Quelle" }),
-      S.el("th", { text: "Dauer" }),
-      S.el("th", { text: "Live-Vorschau" }),
+      S.el("th", { text: S.t("index.table_title") }),
+      S.el("th", { text: S.t("index.source") }),
+      S.el("th", { text: S.t("index.table_duration") }),
+      S.el("th", { text: S.t("index.live_preview") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
@@ -286,15 +286,15 @@
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("a", {
           href: "/sessions/" + session.id,
-          text: session.title || "(ohne Titel)",
+          text: session.title || S.t("index.untitled"),
         })),
         S.el("td", { text: session.capture_source || "–" }),
         S.el("td", { text: S.formatDuration(session.duration_ms) }),
-        S.el("td", { text: session.live ? "aktiv" : "aus" }),
+        S.el("td", { text: session.live ? S.t("users.active") : S.t("users.totp_off") }),
         S.el("td", {}, S.el("a", {
           class: "button ghost",
           href: "/sessions/" + session.id,
-          text: "Ansehen",
+          text: S.t("index.view"),
         }))
       ));
     });
@@ -377,12 +377,12 @@
   document.getElementById("refresh-button").addEventListener("click", load);
 
   function updateBatchCount() {
-    if (batchCount) batchCount.textContent = selected.size + " ausgewählt";
+    if (batchCount) batchCount.textContent = selected.size + " " + S.t("index.selected");
   }
 
   async function runBatch(path, payload, okMessage) {
     const ids = Array.from(selected);
-    if (!ids.length) { S.toast("Keine Aufnahmen ausgewählt.", "error"); return; }
+    if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
     try {
       const data = await S.jsonPost(path, Object.assign({ ids: ids }, payload || {}));
       S.toast(okMessage(data), "ok");
@@ -430,13 +430,13 @@
     });
     if (analyze) analyze.addEventListener("click", function () {
       const key = batchTemplate ? batchTemplate.value : "";
-      if (!key) { S.toast("Bitte eine Auswertung wählen.", "error"); return; }
+      if (!key) { S.toast(S.t("index.choose_analysis"), "error"); return; }
       runBatch("/api/batch/analyze", { template_key: key }, function (data) { return data.created.length + " gestartet."; });
     });
     if (exportBtn) exportBtn.addEventListener("click", exportZip);
     if (remove) remove.addEventListener("click", function () {
-      if (!window.confirm("Ausgewählte Aufnahmen inkl. Audio löschen?")) return;
-      runBatch("/api/batch/delete", {}, function (data) { return data.deleted.length + " gelöscht."; });
+      if (!window.confirm(S.t("index.confirm_batch_delete"))) return;
+      runBatch("/api/batch/delete", {}, function (data) { return data.deleted.length + " " + S.t("index.batch_deleted"); });
     });
     if (batchTemplate) {
       S.api("/api/prompts").then(function (data) {
@@ -485,12 +485,12 @@
   openBtn.addEventListener("click", function () {
     panel.classList.toggle("hidden");
     if (!window.isSecureContext) {
-      hintEl.textContent = "Aufnahme funktioniert nur über HTTPS oder localhost. Über http://<IP> blockiert der Browser das Mikrofon meist ohne Nachfrage – bitte per https:// oder http://localhost öffnen.";
+      hintEl.textContent = S.t("index.rec_https");
       startBtn.disabled = true;
       return;
     }
     if (!supported()) {
-      hintEl.textContent = "Dieser Browser unterstützt keine Aufnahme (navigator.mediaDevices fehlt).";
+      hintEl.textContent = S.t("index.rec_unsupported");
       startBtn.disabled = true;
       return;
     }
@@ -499,7 +499,7 @@
     if (navigator.permissions && navigator.permissions.query) {
       navigator.permissions.query({ name: "microphone" }).then(function (result) {
         if (result.state === "denied") {
-          hintEl.textContent = "Mikrofon-Zugriff ist blockiert – bitte im Browser (Schloss-Symbol) erlauben.";
+          hintEl.textContent = S.t("index.mic_blocked");
         } else if (result.state === "prompt") {
           hintEl.textContent = "Beim Start fragt der Browser nach Mikrofon-Zugriff.";
         } else {
@@ -512,17 +512,17 @@
   const permissionBtn = document.getElementById("rec-permission");
   if (permissionBtn) permissionBtn.addEventListener("click", async function () {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      hintEl.textContent = "Dieser Browser kann keine Mikrofon-Berechtigung anfragen (kein HTTPS/localhost?).";
+      hintEl.textContent = S.t("index.mic_no_request");
       return;
     }
     permissionBtn.disabled = true;
-    hintEl.textContent = "Frage Mikrofon-Zugriff an …";
+    hintEl.textContent = S.t("index.mic_requesting");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach(function (track) { track.stop(); });
-      hintEl.textContent = "Mikrofon-Zugriff erlaubt.";
+      hintEl.textContent = S.t("index.mic_granted");
     } catch (error) {
-      hintEl.textContent = "Mikrofon-Zugriff abgelehnt/nicht möglich (" + (error && error.name ? error.name : "Fehler") + ").";
+      hintEl.textContent = S.t("index.mic_denied") + " (" + (error && error.name ? error.name : S.t("common.error")) + ").";
     } finally {
       permissionBtn.disabled = false;
     }
@@ -572,14 +572,14 @@
       analysers = {};
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const destination = audioCtx.createMediaStreamDestination();
-      if (!micBox.checked && !sysBox.checked) { statusEl.textContent = "Bitte eine Quelle wählen."; return; }
+      if (!micBox.checked && !sysBox.checked) { statusEl.textContent = S.t("index.choose_source"); return; }
 
       if (micBox.checked) {
         let mic;
         try {
           mic = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (error) {
-          hintEl.textContent = "Mikrofon-Zugriff nicht erlaubt. Bitte im Browser (Schloss-Symbol) erlauben und erneut starten.";
+          hintEl.textContent = S.t("index.mic_not_allowed");
           statusEl.textContent = "";
           return;
         }
@@ -596,7 +596,7 @@
           const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
           const audioTracks = display.getAudioTracks();
           if (!audioTracks.length) {
-            hintEl.textContent = "Kein Systemsound ausgewählt – es wird nur das Mikrofon aufgenommen.";
+            hintEl.textContent = S.t("index.sys_only");
             display.getTracks().forEach(function (track) { track.stop(); });
           } else {
             streams.push(display);
@@ -608,10 +608,10 @@
             analysers.sys = analyser;
           }
         } catch (error) {
-          hintEl.textContent = "Systemsound-Zugriff verweigert – es wird nur das Mikrofon aufgenommen.";
+          hintEl.textContent = S.t("index.sys_denied");
         }
       }
-      if (!Object.keys(analysers).length) { statusEl.textContent = "Keine Quelle verfügbar."; return; }
+      if (!Object.keys(analysers).length) { statusEl.textContent = S.t("index.no_source"); return; }
 
       const mimeType = window.MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
       recorder = new window.MediaRecorder(destination.stream, mimeType ? { mimeType: mimeType } : undefined);
@@ -622,10 +622,10 @@
       timerId = window.setInterval(function () { timerEl.textContent = S.formatTimestamp(Date.now() - startedAt); }, 500);
       startBtn.classList.add("hidden");
       stopBtn.classList.remove("hidden");
-      statusEl.textContent = "Aufnahme läuft …";
+      statusEl.textContent = S.t("index.recording");
       meterLoop();
     } catch (error) {
-      statusEl.textContent = "Aufnahme fehlgeschlagen: " + (error.message || error);
+      statusEl.textContent = S.t("index.record_failed") + ": " + (error.message || error);
     }
   }
 
@@ -668,7 +668,7 @@
     statusEl.textContent = "Lade hoch (" + Math.round(blob.size / 1024) + " kB) …";
     try {
       await uploadBlob(blob, "aufnahme." + ext, titleEl.value.trim());
-      statusEl.textContent = "Hochgeladen – Verarbeitung gestartet.";
+      statusEl.textContent = S.t("index.uploaded_started");
       titleEl.value = "";
       window.setTimeout(function () { window.location.reload(); }, 800);
     } catch (error) {

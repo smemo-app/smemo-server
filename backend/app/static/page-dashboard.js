@@ -26,17 +26,17 @@
   function render(data) {
     const sessions = data.sessions || {};
     cards.replaceChildren(
-      card("Aufnahmen", sessions.total || 0),
-      card("Heute", sessions.today || 0),
-      card("Gesamtdauer", S.formatDuration(sessions.duration_ms || 0)),
-      card("Auswertungen", data.analyses || 0),
-      card("Chats", data.chats || 0),
-      card("Aktive Aufnahmen", data.active_captures || 0)
+      card(S.t("nav.recordings"), sessions.total || 0),
+      card(S.t("dashboard.today"), sessions.today || 0),
+      card(S.t("dashboard.total_duration"), S.formatDuration(sessions.duration_ms || 0)),
+      card(S.t("dashboard.analyses"), data.analyses || 0),
+      card(S.t("dashboard.chats"), data.chats || 0),
+      card(S.t("dashboard.active_captures"), data.active_captures || 0)
     );
 
     storageBox.replaceChildren();
     const st = S.el("table");
-    st.appendChild(S.el("thead", {}, S.el("tr", {}, S.el("th", { text: "Bereich" }), S.el("th", { text: "Größe" }))));
+    st.appendChild(S.el("thead", {}, S.el("tr", {}, S.el("th", { text: S.t("dashboard.area") }), S.el("th", { text: S.t("dashboard.size") }))));
     const sb = S.el("tbody");
     Object.keys(data.storage_bytes || {}).forEach(function (area) {
       sb.appendChild(S.el("tr", {}, S.el("td", { text: area }), S.el("td", { text: fmtBytes(data.storage_bytes[area]) })));
@@ -47,13 +47,13 @@
     modelsBox.replaceChildren();
     const mt = S.el("table");
     mt.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Provider" }), S.el("th", { text: "Status" }),
-      S.el("th", { text: "Modell" }), S.el("th", { text: "Hinweis" }))));
+      S.el("th", { text: S.t("dashboard.provider") }), S.el("th", { text: S.t("dashboard.status") }),
+      S.el("th", { text: S.t("dashboard.model") }), S.el("th", { text: S.t("dashboard.note") }))));
     const mb = S.el("tbody");
     (data.models || []).forEach(function (model) {
       mb.appendChild(S.el("tr", {},
         S.el("td", { text: model.name }),
-        S.el("td", {}, S.el("span", { class: model.available ? "badge badge-ok" : "badge badge-error", text: model.available ? "erreichbar" : "offline" })),
+        S.el("td", {}, S.el("span", { class: model.available ? "badge badge-ok" : "badge badge-error", text: model.available ? S.t("dashboard.reachable") : S.t("settings.offline") })),
         S.el("td", { text: model.active_model || "–" }),
         S.el("td", { class: "muted", text: model.detail || "" })
       ));
@@ -64,7 +64,7 @@
     eventsBox.replaceChildren();
     const events = data.events || [];
     if (!events.length) {
-      eventsBox.appendChild(S.el("li", { class: "muted", text: "keine Ereignisse" }));
+      eventsBox.appendChild(S.el("li", { class: "muted", text: S.t("session.no_events") }));
     } else {
       events.forEach(function (event) {
         eventsBox.appendChild(S.el("li", { class: event.level || "info", text: (event.message || "") }));

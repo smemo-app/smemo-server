@@ -8,7 +8,7 @@
       S.el("strong", { text: title }),
       S.el("span", {
         class: available ? "badge badge-ok" : "badge badge-warn",
-        text: available ? "verfügbar: " + name : "nicht verfügbar",
+        text: available ? S.t("settings.available") + ": " + name : S.t("settings.unavailable"),
       }),
       S.el("p", { class: "muted", text: detail || "" })
     );
@@ -20,11 +20,11 @@
       const info = await S.api("/api/system/info");
       const engines = info.engines || {};
       container.replaceChildren(
-        statusCard("Speech-to-Text", engines.stt ? engines.stt.name : "-",
+        statusCard(S.t("settings.stt"), engines.stt ? engines.stt.name : "-",
           engines.stt && engines.stt.available, engines.stt && engines.stt.detail),
-        statusCard("Sprechertrennung", engines.diarization ? engines.diarization.name : "-",
+        statusCard(S.t("settings.diarization"), engines.diarization ? engines.diarization.name : "-",
           engines.diarization && engines.diarization.available, engines.diarization && engines.diarization.detail),
-        statusCard("Stimm-Embeddings", engines.embedding ? engines.embedding.name : "-",
+        statusCard(S.t("settings.embeddings"), engines.embedding ? engines.embedding.name : "-",
           engines.embedding && engines.embedding.available, engines.embedding && engines.embedding.detail),
         statusCard("LLM (" + (info.llm.provider_type || "ollama") + ")", info.llm.active_model,
           info.llm.available, info.llm.detail)
@@ -41,31 +41,31 @@
       if (timeoutHint) {
         const seconds = info.config && info.config.ollama_timeout_seconds;
         timeoutHint.textContent =
-          "Zeitlimit je KI-Anfrage: " +
-          (seconds ? Math.round(seconds) + " s" : "unbekannt") +
-          " (änderbar in config.json: ollama_timeout_seconds).";
+          S.t("settings.timeout_hint") + " " +
+          (seconds ? Math.round(seconds) + " s" : S.t("settings.unknown")) +
+          S.t("settings.ollama_timeout_hint");
       }
       const hardwareHint = document.getElementById("hardware-hint");
       if (hardwareHint) {
         const cfg = info.config || {};
-        const wanted = cfg.whisper_device === "cuda" ? "GPU (CUDA)" : "CPU";
+        const wanted = cfg.whisper_device === "cuda" ? S.t("settings.gpu_cuda") : S.t("settings.cpu");
         const running =
-          cfg.whisper_effective_device === "cuda" ? "GPU (CUDA)" : "CPU";
+          cfg.whisper_effective_device === "cuda" ? S.t("settings.gpu_cuda") : S.t("settings.cpu");
         const compute = cfg.whisper_effective_compute_type || "";
-        const cuda = cfg.cuda_available ? "ja" : "nein";
+        const cuda = cfg.cuda_available ? S.t("settings.yes") : S.t("settings.no");
         let text =
-          "Transkription läuft auf: " + running +
+          S.t("settings.transcribe_on") + " " + running +
           (compute ? " (" + compute + ")" : "") +
-          " · gewünscht: " + wanted +
-          " · CUDA im Container verfügbar: " + cuda;
-        if (cfg.whisper_device === "cuda" && running !== "GPU (CUDA)") {
-          text += " · GPU nicht nutzbar – Fallback auf CPU";
+          " · " + S.t("settings.wanted") + " " + wanted +
+          " · " + S.t("settings.cuda") + " " + cuda;
+        if (cfg.whisper_device === "cuda" && running !== S.t("settings.gpu_cuda")) {
+          text += S.t("settings.fallback_cpu");
         }
         hardwareHint.textContent = text;
       }
       const badge = document.getElementById("status-badge");
       if (badge) {
-        badge.textContent = info.llm.available ? "LLM bereit" : "LLM offline";
+        badge.textContent = info.llm.available ? S.t("settings.llm_ready") : S.t("settings.llm_offline");
         badge.className = info.llm.available ? "badge badge-ok" : "badge badge-warn";
       }
     } catch (error) {
@@ -80,14 +80,14 @@
       container.replaceChildren();
       const profiles = data.profiles || [];
       if (!profiles.length) {
-        container.appendChild(S.el("p", { class: "muted", text: "Keine Profile angelegt." }));
+        container.appendChild(S.el("p", { class: "muted", text: S.t("settings.no_profiles") }));
         return;
       }
       const table = S.el("table");
       table.appendChild(S.el("thead", {}, S.el("tr", {},
-        S.el("th", { text: "Name" }),
-        S.el("th", { text: "Material" }),
-        S.el("th", { text: "Angelegt" }),
+        S.el("th", { text: S.t("people.name") }),
+        S.el("th", { text: S.t("settings.material") }),
+        S.el("th", { text: S.t("settings.created") }),
         S.el("th", { text: "" })
       )));
       const body = S.el("tbody");
@@ -97,12 +97,12 @@
           S.el("td", { text: Math.round(profile.sample_seconds || 0) + " s" }),
           S.el("td", { text: (profile.created_at || "").replace("T", " ").slice(0, 16) }),
           S.el("td", {}, S.el("button", {
-            class: "button danger", type: "button", text: "Löschen",
+            class: "button danger", type: "button", text: S.t("common.delete"),
             onclick: async function () {
-              if (!window.confirm("Profil löschen?")) return;
+              if (!window.confirm(S.t("settings.delete_profile"))) return;
               try {
                 await S.api("/api/profiles/" + profile.id, { method: "DELETE" });
-                S.toast("Profil gelöscht.", "ok");
+                S.toast(S.t("settings.profile_deleted"), "ok");
                 loadProfiles();
               } catch (error) { S.toast(error.message, "error"); }
             },
@@ -127,7 +127,7 @@
       const data = await S.api("/api/llm/providers");
       providerData = data.providers || [];
       defaultProvider = data.default_provider || "";
-      select.replaceChildren(S.el("option", { value: "", text: "Standard-Provider" }));
+      select.replaceChildren(S.el("option", { value: "", text: S.t("settings.default_provider") }));
       list.replaceChildren();
       providerData.forEach(function (provider) {
         select.appendChild(S.el("option", {
@@ -139,7 +139,7 @@
           list.appendChild(S.el("option", {
             value: model.id,
             label: model.id + (model.strength ? " · " + model.strength : "")
-              + (model.installed === false ? " · Vorschlag (nicht installiert)" : ""),
+              + (model.installed === false ? S.t("settings.proposal_not_installed") : ""),
           }));
         });
       });
@@ -148,7 +148,7 @@
       renderModelList();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
-        S.el("p", { class: "error-line", text: "LLM-Provider: " + error.message })
+        S.el("p", { class: "error-line", text: S.t("settings.llm_provider_error") + ": " + error.message })
       );
     }
   }
@@ -158,7 +158,7 @@
     if (!container) return;
     container.replaceChildren();
     if (!providerData.length) {
-      container.appendChild(S.el("p", { class: "muted", text: "Keine LLM-Provider konfiguriert." }));
+      container.appendChild(S.el("p", { class: "muted", text: S.t("settings.no_providers") }));
       return;
     }
     providerData.forEach(function (provider) {
@@ -167,7 +167,7 @@
         S.el("strong", { text: provider.name + " · " + provider.type }),
         S.el("span", {
           class: provider.available ? "badge badge-ok" : "badge badge-warn",
-          text: provider.available ? "verfügbar" : "offline",
+          text: provider.available ? S.t("settings.available") : S.t("settings.offline"),
         }),
         S.el("span", { class: "muted", text: "  " + (provider.url || "") })
       ));
@@ -177,17 +177,17 @@
       if ((provider.models || []).length) {
         const table = S.el("table");
         table.appendChild(S.el("thead", {}, S.el("tr", {},
-          S.el("th", { text: "Modell" }),
-          S.el("th", { text: "Stärke" }),
-          S.el("th", { text: "Hinweis" })
+          S.el("th", { text: S.t("settings.model") }),
+          S.el("th", { text: S.t("settings.strength") }),
+          S.el("th", { text: S.t("dashboard.note") })
         )));
         const body = S.el("tbody");
         provider.models.forEach(function (model) {
           const note = (model.note || "")
-            + (model.installed === false ? " · Vorschlag, nicht installiert" : "");
+            + (model.installed === false ? S.t("settings.suggestion_not_installed") : "");
           body.appendChild(S.el("tr", {},
             S.el("td", {}, S.el("code", { text: model.id })),
-            S.el("td", { text: model.strength || "unbekannt" }),
+            S.el("td", { text: model.strength || S.t("settings.unknown") }),
             S.el("td", { class: "muted", text: note })
           ));
         });
@@ -205,24 +205,24 @@
       container.replaceChildren();
       const table = S.el("table");
       table.appendChild(S.el("thead", {}, S.el("tr", {},
-        S.el("th", { text: "Key" }),
-        S.el("th", { text: "Titel" }),
-        S.el("th", { text: "Provider" }),
-        S.el("th", { text: "Modell" }),
-        S.el("th", { text: "Kategorien" }),
-        S.el("th", { text: "Art" }),
+        S.el("th", { text: S.t("settings.key") }),
+        S.el("th", { text: S.t("settings.title_label") }),
+        S.el("th", { text: S.t("settings.provider") }),
+        S.el("th", { text: S.t("settings.model") }),
+        S.el("th", { text: S.t("settings.categories") }),
+        S.el("th", { text: S.t("settings.kind") }),
         S.el("th", { text: "" })
       )));
       const body = S.el("tbody");
       (data.prompts || []).forEach(function (prompt) {
         const actions = prompt.source === "custom"
           ? S.el("button", {
-              class: "button danger", type: "button", text: "Löschen",
+              class: "button danger", type: "button", text: S.t("common.delete"),
               onclick: async function () {
-                if (!window.confirm("Template löschen?")) return;
+                if (!window.confirm(S.t("settings.delete_template"))) return;
                 try {
                   await S.api("/api/prompts/" + prompt.key, { method: "DELETE" });
-                  S.toast("Template gelöscht.", "ok");
+                  S.toast(S.t("settings.template_deleted"), "ok");
                   loadPrompts();
                 } catch (error) { S.toast(error.message, "error"); }
               },
@@ -232,10 +232,10 @@
         body.appendChild(S.el("tr", {},
           S.el("td", {}, S.el("code", { text: prompt.key })),
           S.el("td", { text: prompt.title }),
-          S.el("td", { class: "muted", text: prompt.provider || "Standard" }),
-          S.el("td", { class: "muted", text: prompt.model || "Standard" }),
+          S.el("td", { class: "muted", text: prompt.provider || S.t("settings.standard") }),
+          S.el("td", { class: "muted", text: prompt.model || S.t("settings.standard") }),
           S.el("td", { class: "muted", text: categories || "–" }),
-          S.el("td", { text: prompt.source === "custom" ? "eigenes" : "eingebaut" }),
+          S.el("td", { text: prompt.source === "custom" ? S.t("settings.custom") : S.t("settings.builtin") }),
           S.el("td", {}, actions)
         ));
       });
@@ -283,7 +283,7 @@
     const provider = currentProvider();
     if (!provider) {
       modelList.appendChild(
-        S.el("p", { class: "muted", text: "Kein LLM-Provider konfiguriert." })
+        S.el("p", { class: "muted", text: S.t("settings.no_provider") })
       );
       return;
     }
@@ -291,7 +291,7 @@
       modelList.appendChild(S.el("p", {
         class: "muted",
         text:
-          "Downloads sind nur für den lokalen Ollama-Provider möglich " +
+          S.t("settings.ollama_local_only") + " " +
           "(aktueller Typ: " + provider.type + ").",
       }));
       return;
@@ -299,15 +299,15 @@
     const models = provider.models || [];
     if (!models.length) {
       modelList.appendChild(
-        S.el("p", { class: "muted", text: "Noch keine Modelle gemeldet." })
+        S.el("p", { class: "muted", text: S.t("settings.no_models") })
       );
       return;
     }
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Modell" }),
-      S.el("th", { text: "Stärke" }),
-      S.el("th", { text: "Status" }),
+      S.el("th", { text: S.t("settings.model") }),
+      S.el("th", { text: S.t("settings.strength") }),
+      S.el("th", { text: S.t("dashboard.status") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
@@ -316,19 +316,19 @@
       const action = installed
         ? S.el("span", { class: "row", style: "gap:6px" },
             S.el("button", {
-              class: "button ghost", type: "button", text: "Aktualisieren",
-              title: "Modell neu laden (z. B. :latest)",
+              class: "button ghost", type: "button", text: S.t("settings.update"),
+              title: S.t("settings.update_title"),
               onclick: function () { pullModel(model.id); },
             }),
             S.el("button", {
-              class: "button danger", type: "button", text: "Entfernen",
+              class: "button danger", type: "button", text: S.t("settings.remove"),
               onclick: function () { deleteModel(model.id); },
             })
           )
         : S.el("button", {
             class: "button ghost",
             type: "button",
-            text: "Laden",
+            text: S.t("settings.load"),
             onclick: function () {
               modelInput.value = model.id;
               modelInput.focus();
@@ -336,10 +336,10 @@
           });
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("code", { text: model.id })),
-        S.el("td", { class: "muted", text: model.strength || "unbekannt" }),
+        S.el("td", { class: "muted", text: model.strength || S.t("settings.unknown") }),
         S.el("td", {}, S.el("span", {
           class: installed ? "badge badge-ok" : "badge",
-          text: installed ? "installiert" : "Vorschlag",
+          text: installed ? S.t("settings.installed") : S.t("settings.suggestion"),
         })),
         S.el("td", {}, action)
       ));
@@ -355,15 +355,15 @@
       modelProgress.classList.remove("hidden");
       modelProgress.value = percent;
       modelStatus.textContent =
-        (job.model || "") + " · " + (job.step || "läuft") +
+        (job.model || "") + " · " + (job.step || S.t("settings.running")) +
         (job.total > 0 ? " · " + percent + " %" : " …");
       return;
     }
     modelProgress.classList.add("hidden");
     if (status === "done") {
-      modelStatus.textContent = job.detail || "Download abgeschlossen.";
+      modelStatus.textContent = job.detail || S.t("settings.download_done");
     } else if (status === "error") {
-      modelStatus.textContent = "Fehler: " + (job.detail || "unbekannt");
+      modelStatus.textContent = S.t("common.error") + ": " + (job.detail || S.t("settings.unknown"));
     } else {
       modelStatus.textContent = "";
     }
@@ -377,7 +377,7 @@
       renderPull(job);
       lastPullStatus = job.status || "idle";
       if (pullPolled && job.status === "done" && previous !== "done") {
-        S.toast("Modell heruntergeladen: " + job.model, "ok");
+        S.toast(S.t("settings.model_downloaded") + ": " + job.model, "ok");
         loadProviders();
       }
       if (job.status === "running") {
@@ -396,20 +396,20 @@
     event.preventDefault();
     const model = modelInput.value.trim();
     if (!model) {
-      S.toast("Bitte einen Modellnamen eingeben (z. B. llama3.2:1b).", "error");
+      S.toast(S.t("settings.model_name_required"), "error");
       return;
     }
     modelButton.disabled = true;
     try {
       await S.jsonPost("/api/llm/models/pull", { model: model });
-      S.toast("Download gestartet: " + model, "ok");
+      S.toast(S.t("settings.download_started") + " " + model, "ok");
       modelProgress.classList.remove("hidden");
       modelProgress.value = 0;
       lastPullStatus = "running";
       if (!pullTimer) pullTimer = window.setInterval(pollPull, 1500);
     } catch (error) {
       S.toast(error.message, "error");
-      if (error.message.indexOf("läuft bereits") !== -1) {
+      if (error.message.indexOf(S.t("settings.already_running")) !== -1) {
         pollPull();
       }
     } finally {
@@ -422,7 +422,7 @@
   async function pullModel(name) {
     try {
       await S.jsonPost("/api/llm/models/pull", { model: name });
-      S.toast("Download/Aktualisierung gestartet: " + name, "ok");
+      S.toast(S.t("settings.download_update_started") + " " + name, "ok");
       modelProgress.classList.remove("hidden");
       modelProgress.value = 0;
       lastPullStatus = "running";
@@ -431,10 +431,10 @@
   }
 
   async function deleteModel(name) {
-    if (!window.confirm("Modell '" + name + "' wirklich entfernen?")) return;
+    if (!window.confirm(S.t("settings.confirm_remove_model").replace("{name}", name))) return;
     try {
       await S.jsonPost("/api/llm/models/delete", { model: name });
-      S.toast("Modell entfernt: " + name, "ok");
+      S.toast(S.t("settings.model_removed") + " " + name, "ok");
       loadProviders();
     } catch (error) { S.toast(error.message, "error"); }
   }
@@ -443,13 +443,13 @@
     event.preventDefault();
     const name = document.getElementById("profile-name").value.trim();
     const file = document.getElementById("profile-file").files[0];
-    if (!name || !file) { S.toast("Name und Sprachprobe sind nötig.", "error"); return; }
+    if (!name || !file) { S.toast(S.t("settings.name_sample_required"), "error"); return; }
     const data = new FormData();
     data.append("name", name);
     data.append("file", file);
     try {
       await S.api("/api/profiles", { method: "POST", body: data });
-      S.toast("Profil angelegt.", "ok");
+      S.toast(S.t("settings.profile_created"), "ok");
       document.getElementById("profile-form").reset();
       loadProfiles();
     } catch (error) { S.toast(error.message, "error"); }
@@ -468,7 +468,7 @@
     };
     try {
       await S.jsonPost("/api/prompts", payload);
-      S.toast("Template gespeichert.", "ok");
+      S.toast(S.t("settings.template_saved"), "ok");
       document.getElementById("prompt-form").reset();
       loadPrompts();
     } catch (error) { S.toast(error.message, "error"); }

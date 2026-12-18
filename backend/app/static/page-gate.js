@@ -18,7 +18,7 @@
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     const token = input.value.trim();
-    if (!token) { showError("Bitte den Zugangs-Token eingeben."); return; }
+    if (!token) { showError(S.t("gate.token_required")); return; }
     errorLine.classList.add("hidden");
     try {
       await S.api("/api/auth/gate", {

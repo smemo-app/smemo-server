@@ -1,33 +1,31 @@
 {% extends "base.html" %}
-{% block title %}Konto erstellen – Smemo{% endblock %}
+{% block title %}{{ t("register.title") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-register.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <section class="panel narrow">
-  <h1>Konto erstellen</h1>
+  <h1>{{ t("register.title") }}</h1>
   <p class="muted">
-    Mit dem Zugangs-Token dieser Installation kannst du ein eigenes Konto anlegen.
-    Neue Konten sehen ausschließlich ihre eigenen Aufnahmen; Aufnahmen bleiben
-    lokal auf diesem Rechner.
+    {{ t("register.hint_long") }}
   </p>
 
   <form id="register-form" class="form">
-    <label>Benutzername
+    <label>{{ t("register.username") }}
       <input type="text" id="register-username" autocomplete="username"
              minlength="3" maxlength="64" required />
     </label>
-    <label>Passwort (mindestens 10 Zeichen)
+    <label>{{ t("register.password") }}
       <input type="password" id="register-password" autocomplete="new-password"
              minlength="8" required />
     </label>
-    <label>Passwort wiederholen
+    <label>{{ t("register.password2") }}
       <input type="password" id="register-password2" autocomplete="new-password"
              required />
     </label>
-    <button type="submit" class="button primary">Konto erstellen und anmelden</button>
+    <button type="submit" class="button primary">{{ t("register.submit_login") }}</button>
   </form>
 
-  <p class="muted"><a href="/login">Zurück zur Anmeldung</a></p>
+  <p class="muted"><a href="/login">{{ t("register.back_to_login") }}</a></p>
   <p class="error-line hidden" id="register-error"></p>
 </section>
 {% endblock %}

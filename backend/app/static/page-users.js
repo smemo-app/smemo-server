@@ -29,9 +29,9 @@
       return;
     }
     me = status.user || {};
-    const role = me.role === "admin" ? "Administrator" : "Benutzer";
+    const role = me.role === "admin" ? S.t("users.admin") : S.t("users.user");
     const last = me.last_login ? String(me.last_login).replace("T", " ").slice(0, 16) : "–";
-    info.textContent = (me.username || "?") + " · " + role + " · letzte Anmeldung: " + last;
+    info.textContent = (me.username || "?") + " · " + role + " · " + S.t("users.last_login_prefix") + " " + last;
     await loadSecurity();
     await loadLogins();
     if (me.role === "admin") {
@@ -45,14 +45,14 @@
     const current = document.getElementById("current-password").value;
     const first = document.getElementById("new-password").value;
     const second = document.getElementById("new-password-2").value;
-    if (!current || !first) { S.toast("Bitte alle Felder ausfüllen.", "error"); return; }
-    if (first !== second) { S.toast("Die neuen Passwörter stimmen nicht überein.", "error"); return; }
+    if (!current || !first) { S.toast(S.t("users.fill_all"), "error"); return; }
+    if (first !== second) { S.toast(S.t("users.pw_mismatch"), "error"); return; }
     try {
       await S.jsonPost("/api/auth/password", {
         current_password: current,
         new_password: first,
       });
-      S.toast("Passwort geändert – bitte neu anmelden.", "ok");
+      S.toast(S.t("users.pw_changed"), "ok");
       window.setTimeout(function () { window.location.href = "/login"; }, 900);
     } catch (error) {
       S.toast(error.message, "error");
@@ -64,17 +64,17 @@
     try {
       const data = await S.api("/api/auth/totp");
       if (data.enabled) {
-        const since = data.confirmed_at ? " (seit " + formatTime(data.confirmed_at) + ")" : "";
-        totpStatusLine.textContent = "2FA ist aktiv" + since + ".";
+        const since = data.confirmed_at ? " (" + S.t("users.since") + " " + formatTime(data.confirmed_at) + ")" : "";
+        totpStatusLine.textContent = S.t("users.totp_active") + since + ".";
         totpStart.classList.add("hidden");
         totpDisableOpen.classList.remove("hidden");
       } else {
-        totpStatusLine.textContent = "2FA ist nicht aktiv. Einrichtung ist optional.";
+        totpStatusLine.textContent = S.t("users.totp_inactive");
         totpStart.classList.remove("hidden");
         totpDisableOpen.classList.add("hidden");
       }
     } catch (error) {
-      totpStatusLine.textContent = "2FA-Status konnte nicht geladen werden: " + error.message;
+      totpStatusLine.textContent = S.t("users.totp_status_failed") + ": " + error.message;
     }
   }
 
@@ -94,7 +94,7 @@
       } else {
         totpQr.appendChild(S.el("p", {
           class: "muted",
-          text: "QR-Code nicht verfügbar (Paket 'qrcode' fehlt) – Secret manuell eintragen.",
+          text: S.t("users.qr_unavailable"),
         }));
       }
       totpSecret.textContent = data.secret || "";
@@ -117,13 +117,13 @@
     event.preventDefault();
     const code = document.getElementById("totp-enable-code").value.trim();
     if (!/^\d{6}$/.test(code)) {
-      S.toast("Bitte den 6-stelligen Code aus der App eingeben.", "error");
+      S.toast(S.t("users.code_required"), "error");
       return;
     }
     try {
       await S.jsonPost("/api/auth/totp/enable", { code: code });
       hideTotpSetup();
-      S.toast("2FA aktiviert.", "ok");
+      S.toast(S.t("users.totp_enabled"), "ok");
       await loadSecurity();
     } catch (error) {
       S.toast(error.message, "error");
@@ -146,13 +146,13 @@
     const password = document.getElementById("totp-disable-password").value;
     const code = document.getElementById("totp-disable-code").value.trim();
     if (!password || !/^\d{6}$/.test(code)) {
-      S.toast("Passwort und aktuellen 2FA-Code eingeben.", "error");
+      S.toast(S.t("users.pw_code_required"), "error");
       return;
     }
     try {
       await S.jsonPost("/api/auth/totp/disable", { password: password, code: code });
       totpDisableForm.classList.add("hidden");
-      S.toast("2FA deaktiviert.", "ok");
+      S.toast(S.t("users.totp_disabled"), "ok");
       await loadSecurity();
     } catch (error) {
       S.toast(error.message, "error");
@@ -172,12 +172,12 @@
 
   function methodLabel(method) {
     const labels = {
-      password: "Passwort",
-      totp: "Passwort + 2FA",
-      token: "API-Token",
-      register: "Registrierung",
-      "admin-password-reset": "Passwort-Reset (Admin)",
-      "admin-totp-reset": "2FA-Reset (Admin)",
+      password: S.t("users.method_password"),
+      totp: S.t("users.method_totp"),
+      token: S.t("users.method_token"),
+      register: S.t("users.method_register"),
+      "admin-password-reset": S.t("users.method_admin_password_reset"),
+      "admin-totp-reset": S.t("users.method_admin_totp_reset"),
     };
     return labels[method] || method || "–";
   }
@@ -195,7 +195,7 @@
   function renderLoginPage() {
     loginHistory.replaceChildren();
     if (!loginEvents.length) {
-      loginHistory.appendChild(S.el("p", { class: "muted", text: "Noch keine Anmeldungen protokolliert." }));
+      loginHistory.appendChild(S.el("p", { class: "muted", text: S.t("users.no_logins") }));
       return;
     }
     const pages = Math.max(1, Math.ceil(loginEvents.length / LOGINS_PER_PAGE));
@@ -204,13 +204,13 @@
 
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Zeit" }),
-      S.el("th", { text: "Ergebnis" }),
-      S.el("th", { text: "Client" }),
+      S.el("th", { text: S.t("users.time") }),
+      S.el("th", { text: S.t("users.result") }),
+      S.el("th", { text: S.t("users.client") }),
       S.el("th", { text: "IP" }),
-      S.el("th", { text: "Netz" }),
-      S.el("th", { text: "Methode" }),
-      S.el("th", { text: "Hinweis" })
+      S.el("th", { text: S.t("users.network") }),
+      S.el("th", { text: S.t("users.method") }),
+      S.el("th", { text: S.t("dashboard.note") })
     )));
     const body = S.el("tbody");
     slice.forEach(function (event) {
@@ -218,7 +218,7 @@
         S.el("td", { text: formatTime(event.at) }),
         S.el("td", {}, S.el("span", {
           class: event.success ? "badge badge-ok" : "badge badge-error",
-          text: event.success ? "erfolgreich" : "fehlgeschlagen",
+          text: event.success ? S.t("users.success") : S.t("users.failed"),
         })),
         S.el("td", { text: event.client || "–" }),
         S.el("td", {}, S.el("code", { text: event.ip || "–" })),
@@ -232,13 +232,13 @@
 
     const pager = S.el("div", { class: "row", style: "margin-top:8px;align-items:center;gap:8px" },
       S.el("button", {
-        type: "button", class: "button ghost", text: "Zurück",
+        type: "button", class: "button ghost", text: S.t("common.back"),
         disabled: loginPage === 0 ? "disabled" : null,
         onclick: function () { if (loginPage > 0) { loginPage -= 1; renderLoginPage(); } },
       }),
-      S.el("span", { class: "muted", text: "Seite " + (loginPage + 1) + " von " + pages }),
+      S.el("span", { class: "muted", text: S.t("users.page").replace("{page}", loginPage + 1).replace("{pages}", pages) }),
       S.el("button", {
-        type: "button", class: "button ghost", text: "Weiter",
+        type: "button", class: "button ghost", text: S.t("common.next"),
         disabled: loginPage >= pages - 1 ? "disabled" : null,
         onclick: function () { if (loginPage < pages - 1) { loginPage += 1; renderLoginPage(); } },
       })
@@ -258,24 +258,24 @@
   function renderUsers(users) {
     userList.replaceChildren();
     if (!users.length) {
-      userList.appendChild(S.el("p", { class: "muted", text: "Keine Benutzer." }));
+      userList.appendChild(S.el("p", { class: "muted", text: S.t("users.none") }));
       return;
     }
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
-      S.el("th", { text: "Benutzer" }),
-      S.el("th", { text: "Rolle" }),
-      S.el("th", { text: "Status" }),
-      S.el("th", { text: "2FA" }),
-      S.el("th", { text: "Letzte Anmeldung" }),
+      S.el("th", { text: S.t("users.col_user") }),
+      S.el("th", { text: S.t("users.col_role") }),
+      S.el("th", { text: S.t("users.col_status") }),
+      S.el("th", { text: S.t("users.col_2fa") }),
+      S.el("th", { text: S.t("users.col_last_login") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
     users.forEach(function (user) {
       const isSelf = me && user.id === me.id;
       const roleSelect = S.el("select", { class: "speaker-select" },
-        S.el("option", { value: "user", text: "Benutzer" }),
-        S.el("option", { value: "admin", text: "Administrator" }));
+        S.el("option", { value: "user", text: S.t("users.user") }),
+        S.el("option", { value: "admin", text: S.t("users.admin") }));
       roleSelect.value = user.role;
       roleSelect.addEventListener("change", function () {
         patch(user, { role: roleSelect.value });
@@ -283,34 +283,34 @@
       const actions = S.el("div", { class: "row" },
         S.el("button", {
           class: "button ghost", type: "button",
-          text: user.is_active ? "Deaktivieren" : "Aktivieren",
+          text: user.is_active ? S.t("users.deactivate") : S.t("users.activate"),
           onclick: function () { patch(user, { is_active: !user.is_active }); },
         }),
         S.el("button", {
-          class: "button ghost", type: "button", text: "Passwort setzen",
+          class: "button ghost", type: "button", text: S.t("users.set_password"),
           onclick: function () { resetPassword(user); },
         }),
         user.totp_enabled ? S.el("button", {
-          class: "button ghost", type: "button", text: "2FA zurücksetzen",
+          class: "button ghost", type: "button", text: S.t("users.reset_2fa"),
           onclick: function () { resetTotp(user); },
         }) : null,
         S.el("button", {
-          class: "button danger", type: "button", text: "Löschen",
+          class: "button danger", type: "button", text: S.t("common.delete"),
           disabled: isSelf ? "disabled" : null,
           onclick: function () { removeUser(user); },
         })
       );
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("strong", { text: user.username }),
-          isSelf ? S.el("span", { class: "muted", text: " (du)" }) : null),
+          isSelf ? S.el("span", { class: "muted", text: S.t("users.you") }) : null),
         S.el("td", {}, roleSelect),
         S.el("td", {}, S.el("span", {
           class: user.is_active ? "badge badge-ok" : "badge badge-error",
-          text: user.is_active ? "aktiv" : "deaktiviert",
+          text: user.is_active ? S.t("users.active") : S.t("users.inactive"),
         })),
         S.el("td", {}, S.el("span", {
           class: user.totp_enabled ? "badge badge-ok" : "badge",
-          text: user.totp_enabled ? "aktiv" : "aus",
+          text: user.totp_enabled ? S.t("users.totp_on") : S.t("users.totp_off"),
         })),
         S.el("td", { text: (user.last_login || "").replace("T", " ").slice(0, 16) || "–" }),
         S.el("td", {}, actions)
@@ -324,7 +324,7 @@
     let ok = false;
     try {
       await S.jsonPost("/api/users/" + user.id, payload, "PATCH");
-      S.toast("Gespeichert.", "ok");
+      S.toast(S.t("common.saved"), "ok");
       ok = true;
     } catch (error) {
       S.toast(error.message, "error");
@@ -335,23 +335,22 @@
 
   async function resetPassword(user) {
     const password = window.prompt(
-      "Neues Startpasswort für '" + user.username + "' (mindestens 10 Zeichen):"
+      S.t("users.new_password_prompt").replace("{username}", user.username)
     );
     if (!password) return;
     const ok = await patch(user, { password: password });
     if (ok) {
-      S.toast("Passwort gesetzt – beim nächsten Login muss es geändert werden.", "ok");
+      S.toast(S.t("users.password_set"), "ok");
     }
   }
 
   async function resetTotp(user) {
     if (!window.confirm(
-      "2FA für '" + user.username + "' wirklich zurücksetzen? " +
-      "Der Benutzer kann sich danach nur mit Passwort anmelden."
+      S.t("users.confirm_reset_2fa").replace("{username}", user.username) + " " + S.t("users.reset_2fa_extra")
     )) return;
     const reason = window.prompt(
-      "Grund für den 2FA-Reset (wird protokolliert):",
-      "Gerät verloren"
+      S.t("users.reset_reason"),
+      S.t("users.device_lost")
     );
     if (reason === null) return;
     try {
@@ -359,7 +358,7 @@
         method: "DELETE",
         headers: { "X-Smemo-Reason": (reason.trim() || "2FA-Reset") },
       });
-      S.toast("2FA zurückgesetzt.", "ok");
+      S.toast(S.t("users.reset_done"), "ok");
       await loadUsers();
     } catch (error) {
       S.toast(error.message, "error");
@@ -367,10 +366,10 @@
   }
 
   async function removeUser(user) {
-    if (!window.confirm("Benutzer '" + user.username + "' wirklich löschen?")) return;
+    if (!window.confirm(S.t("users.confirm_delete").replace("{username}", user.username))) return;
     try {
       await S.api("/api/users/" + user.id, { method: "DELETE" });
-      S.toast("Benutzer gelöscht.", "ok");
+      S.toast(S.t("users.deleted"), "ok");
       await loadUsers();
     } catch (error) {
       S.toast(error.message, "error");
@@ -383,13 +382,13 @@
     const password = document.getElementById("new-user-password").value;
     const role = document.getElementById("new-user-role").value;
     if (!username || !password) {
-      userHint.textContent = "Benutzername und Startpasswort angeben.";
+      userHint.textContent = S.t("users.new_user_required");
       return;
     }
     userHint.textContent = "";
     try {
       await S.jsonPost("/api/users", { username: username, password: password, role: role });
-      S.toast("Benutzer angelegt.", "ok");
+      S.toast(S.t("users.created"), "ok");
       userForm.reset();
       await loadUsers();
     } catch (error) {

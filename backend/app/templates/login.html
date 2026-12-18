@@ -26,14 +26,14 @@
     <hr class="login-separator" />
     <p class="muted">{{ t("login.no_account") }}</p>
     <a href="/register" id="register-link" class="button primary">{{ t("login.create") }}</a>
-    <p class="muted">Dafür wird der Zugangs-Token dieser Installation benötigt.</p>
+    <p class="muted">{{ t("login.register_hint") }}</p>
   </div>
   {% endif %}
 
   <hr class="login-separator hidden" id="login-separator" />
   <p class="muted hidden" id="token-hint">{{ t("login.token_hint") }}</p>
   <form id="token-form" class="form hidden">
-    <label>API-Token
+    <label>{{ t("login.api_token") }}
       <input type="password" id="token-input" autocomplete="current-password" />
     </label>
     <button type="submit" class="button ghost">{{ t("login.with_token") }}</button>

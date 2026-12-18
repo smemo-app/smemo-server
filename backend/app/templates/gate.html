@@ -6,9 +6,7 @@
 <section class="panel narrow">
   <h1>{{ t("gate.title") }}</h1>
   <p class="muted">
-    Diese Instanz ist durch einen <strong>Zugangs-Token</strong> geschützt. Du findest ihn in
-    der Datei <code>.env</code> als <code>SMEMO_API_TOKEN</code> (wird beim Einrichten erzeugt;
-    Anzeige z. B. mit <code>scripts/show-token.ps1</code>).
+    {{ t("gate.hint") | safe }}
   </p>
 
   <form id="gate-form" class="form" autocomplete="off">

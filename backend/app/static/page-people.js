@@ -17,15 +17,15 @@
   function render(people) {
     list.replaceChildren();
     if (!people.length) {
-      list.appendChild(S.el("p", { class: "muted", text: "Keine Personen." }));
+      list.appendChild(S.el("p", { class: "muted", text: S.t("people.none") }));
       return;
     }
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
       S.el("th", { text: "" }),
-      S.el("th", { text: "Name" }),
-      S.el("th", { text: "Sitzungen" }),
-      S.el("th", { text: "Sprechzeit" }),
+      S.el("th", { text: S.t("people.name") }),
+      S.el("th", { text: S.t("people.sessions") }),
+      S.el("th", { text: S.t("people.talk_time") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
@@ -39,16 +39,16 @@
       });
       body.appendChild(S.el("tr", {},
         S.el("td", {}, check),
-        S.el("td", { text: person.name || "(ohne Namen)" }),
+        S.el("td", { text: person.name || S.t("people.unnamed") }),
         S.el("td", { text: String(person.sessions || 0) }),
         S.el("td", { text: S.formatDuration(person.duration_ms || 0) }),
         S.el("td", {}, S.el("div", { class: "row" },
           S.el("button", {
-            class: "button ghost", type: "button", text: "Umbenennen",
+            class: "button ghost", type: "button", text: S.t("common.rename"),
             onclick: function () { rename(person); },
           }),
           S.el("button", {
-            class: "button danger", type: "button", text: "Löschen",
+            class: "button danger", type: "button", text: S.t("common.delete"),
             onclick: function () { remove(person); },
           })
         ))
@@ -68,20 +68,20 @@
   }
 
   async function rename(person) {
-    const name = window.prompt("Neuer Name:", person.name || "");
+    const name = window.prompt(S.t("people.new_name"), person.name || "");
     if (!name) return;
     try {
       await S.jsonPost("/api/people/" + person.id, { name: name.trim() }, "PATCH");
-      S.toast("Gespeichert.", "ok");
+      S.toast(S.t("common.saved"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   }
 
   async function remove(person) {
-    if (!window.confirm("Person '" + (person.name || "") + "' löschen?")) return;
+    if (!window.confirm(S.t("people.confirm_delete").replace("{name}", person.name || ""))) return;
     try {
       await S.api("/api/people/" + person.id, { method: "DELETE" });
-      S.toast("Person gelöscht.", "ok");
+      S.toast(S.t("people.deleted"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   }
@@ -89,7 +89,7 @@
   if (form) form.addEventListener("submit", async function (event) {
     event.preventDefault();
     const name = nameInput.value.trim();
-    if (!name) { if (hint) hint.textContent = "Bitte einen Namen angeben."; return; }
+    if (!name) { if (hint) hint.textContent = S.t("people.name_required"); return; }
     try {
       await S.jsonPost("/api/people", { name: name });
       nameInput.value = "";
@@ -100,9 +100,9 @@
 
   if (mergeButton) mergeButton.addEventListener("click", async function () {
     const ids = Array.from(selected);
-    if (ids.length < 2) { S.toast("Bitte mindestens zwei Personen wählen.", "error"); return; }
+    if (ids.length < 2) { S.toast(S.t("people.choose_two"), "error"); return; }
     const target = window.prompt(
-      "In welchen Eintrag zusammenführen? Name eingeben (Ziel bleibt bestehen):",
+      S.t("people.merge_prompt"),
       ""
     );
     if (target === null) return;
@@ -111,10 +111,10 @@
       const match = (data.people || []).find(function (p) {
         return (p.name || "").toLowerCase() === target.trim().toLowerCase();
       });
-      if (!match) { S.toast("Zielperson nicht gefunden.", "error"); return; }
+      if (!match) { S.toast(S.t("people.target_not_found"), "error"); return; }
       const sources = ids.filter(function (id) { return id !== match.id; });
       await S.jsonPost("/api/people/merge", { source_ids: sources, target_id: match.id });
-      S.toast("Zusammengeführt.", "ok");
+      S.toast(S.t("people.merged"), "ok");
       selected.clear();
       updateMerge();
       load();

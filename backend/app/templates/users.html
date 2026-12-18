@@ -1,99 +1,96 @@
 {% extends "base.html" %}
-{% block title %}Konto – Smemo{% endblock %}
+{% block title %}{{ t("users.account") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-users.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <div id="account-root">
   <section class="panel">
-    <h1>Konto</h1>
-    <p class="muted" id="account-info">Lade Konto …</p>
+    <h1>{{ t("users.account") }}</h1>
+    <p class="muted" id="account-info">{{ t("users.loading_account") }}</p>
 
     <form id="password-form" class="form">
       <div class="grid-3">
-        <label>Aktuelles Passwort
+        <label>{{ t("users.current_password") }}
           <input type="password" id="current-password" autocomplete="current-password" />
         </label>
-        <label>Neues Passwort
+        <label>{{ t("users.new_password") }}
           <input type="password" id="new-password" autocomplete="new-password" minlength="10" />
         </label>
-        <label>Neues Passwort wiederholen
+        <label>{{ t("users.new_password_repeat") }}
           <input type="password" id="new-password-2" autocomplete="new-password" minlength="10" />
         </label>
       </div>
       <div class="row">
-        <button type="submit" class="button primary">Passwort ändern</button>
-        <span class="muted">Nach dem Ändern wirst du abgemeldet.</span>
+        <button type="submit" class="button primary">{{ t("users.change_password") }}</button>
+        <span class="muted">{{ t("users.logout_after") }}</span>
       </div>
     </form>
   </section>
 
   <section class="panel">
-    <h2>Sicherheit</h2>
-    <p class="muted" id="totp-status">Lade 2FA-Status …</p>
+    <h2>{{ t("users.security") }}</h2>
+    <p class="muted" id="totp-status">{{ t("users.loading_2fa") }}</p>
     <div class="row wrap">
-      <button type="button" id="totp-start" class="button">2FA einrichten</button>
-      <button type="button" id="totp-disable-open" class="button ghost hidden">2FA deaktivieren</button>
+      <button type="button" id="totp-start" class="button">{{ t("users.setup_2fa") }}</button>
+      <button type="button" id="totp-disable-open" class="button ghost hidden">{{ t("users.disable_2fa") }}</button>
     </div>
 
     <div id="totp-setup" class="hidden">
       <p class="muted">
-        QR-Code mit einer Authenticator-App scannen (Google Authenticator, Aegis, 1Password …)
-        und anschließend den angezeigten Code bestätigen.
+        {{ t("users.qr_hint") }}
       </p>
       <div id="totp-qr" class="totp-qr"></div>
-      <p class="muted">Secret für manuelle Eingabe: <code id="totp-secret"></code></p>
+      <p class="muted">{{ t("users.secret_manual") }} <code id="totp-secret"></code></p>
       <form id="totp-enable-form" class="row wrap">
         <input type="text" id="totp-enable-code" inputmode="numeric" autocomplete="one-time-code"
-               maxlength="6" placeholder="Code aus der App" />
-        <button type="submit" class="button primary">2FA aktivieren</button>
-        <button type="button" id="totp-cancel" class="button ghost">Abbrechen</button>
+               maxlength="6" placeholder="{{ t('users.code_placeholder') }}" />
+        <button type="submit" class="button primary">{{ t("users.enable_2fa") }}</button>
+        <button type="button" id="totp-cancel" class="button ghost">{{ t("common.cancel") }}</button>
       </form>
     </div>
 
     <form id="totp-disable-form" class="hidden">
-      <p class="muted">Zum Deaktivieren Passwort und aktuellen 2FA-Code eingeben.</p>
+      <p class="muted">{{ t("users.disable_hint") }}</p>
       <div class="grid-3">
-        <label>Passwort
+        <label>{{ t("login.password") }}
           <input type="password" id="totp-disable-password" autocomplete="current-password" />
         </label>
-        <label>2FA-Code
+        <label>{{ t("users.totp_code") }}
           <input type="text" id="totp-disable-code" inputmode="numeric"
                  autocomplete="one-time-code" maxlength="6" />
         </label>
       </div>
       <div class="row">
-        <button type="submit" class="button danger">2FA deaktivieren</button>
-        <button type="button" id="totp-disable-cancel" class="button ghost">Abbrechen</button>
+        <button type="submit" class="button danger">{{ t("users.disable_2fa") }}</button>
+        <button type="button" id="totp-disable-cancel" class="button ghost">{{ t("common.cancel") }}</button>
       </div>
     </form>
 
-    <h3>Anmeldeverlauf</h3>
-    <p class="muted">Eigene Anmeldungen der letzten Zeit (Zeit, Ergebnis, Client, IP, Netz, Methode).</p>
+    <h3>{{ t("users.login_history") }}</h3>
+    <p class="muted">{{ t("users.login_history_hint") }}</p>
     <div id="login-history" class="table-wrap">
-      <p class="muted">Lade Anmeldungen …</p>
+      <p class="muted">{{ t("users.loading_logins") }}</p>
     </div>
   </section>
 
   <section class="panel hidden" id="admin-panel">
-    <h2>Benutzerverwaltung</h2>
+    <h2>{{ t("users.user_management") }}</h2>
     <p class="muted">
-      Administratoren verwalten Konten: anlegen, Passwort setzen, 2FA zurücksetzen,
-      deaktivieren, löschen. Aufnahmen, Transkripte, Chats und Dateien sieht jedoch
-      <strong>jedes Konto – auch Admins – ausschließlich für sich selbst</strong>.
+      {{ t("users.admin_hint") | safe }}
     </p>
     <form id="user-form" class="row wrap" autocomplete="off">
-      <input type="text" id="new-username" placeholder="Benutzername" minlength="3" maxlength="64" />
-      <input type="password" id="new-user-password" placeholder="Startpasswort (min. 10 Zeichen)"
+      <input type="text" id="new-username" placeholder="{{ t('users.username_placeholder') }}" minlength="3" maxlength="64" />
+      <input type="password" id="new-user-password" placeholder="{{ t('users.start_password_placeholder') }}"
              autocomplete="new-password" minlength="10" />
       <select id="new-user-role">
-        <option value="user">Benutzer</option>
-        <option value="admin">Administrator</option>
+        <option value="user">{{ t("users.user") }}</option>
+        <option value="admin">{{ t("users.admin") }}</option>
       </select>
-      <button type="submit" class="button primary">Benutzer anlegen</button>
+      <button type="submit" class="button primary">{{ t("users.create_user") }}</button>
       <span class="muted" id="user-hint"></span>
     </form>
     <div id="user-list" class="table-wrap">
-      <p class="muted">Lade Benutzer …</p>
+      <p class="muted">{{ t("users.loading_users") }}</p>
     </div>
   </section>
 </div>

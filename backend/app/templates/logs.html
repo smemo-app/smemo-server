@@ -1,27 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Logs – Smemo{% endblock %}
+{% block title %}{{ t("nav.logs") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-logs.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <section class="panel">
   <div class="panel-head">
-    <h1>Logs &amp; Diagnose</h1>
+    <h1>{{ t("logs.heading") }}</h1>
     <div class="row wrap">
       <label class="checkbox-label inline">
         <input type="checkbox" id="log-autorefresh" />
-        <span>automatisch (5 s)</span>
+        <span>{{ t("logs.auto") }}</span>
       </label>
-      <button type="button" class="button ghost" id="log-refresh">Aktualisieren</button>
+      <button type="button" class="button ghost" id="log-refresh">{{ t("common.refresh") }}</button>
     </div>
   </div>
   <p class="muted">
-    Nur für Administratoren. Gezeigt werden die letzten Einträge der Logdatei –
-    hilfreich, wenn eine KI-Auswertung mit einer Zeitüberschreitung endet.
+    {{ t("logs.admin_hint") }}
   </p>
 
   <form id="log-filter" class="form">
     <div class="grid-3">
-      <label>Stufe (mindestens)
+      <label>{{ t("logs.level_min") }}
         <select id="log-level">
           <option value="DEBUG">DEBUG</option>
           <option value="INFO" selected>INFO</option>
@@ -30,29 +29,29 @@
           <option value="CRITICAL">CRITICAL</option>
         </select>
       </label>
-      <label>Suche (Text)
+      <label>{{ t("logs.search_text") }}
         <input type="search" id="log-query" maxlength="200"
-               placeholder="z. B. Timeout, ReadTimeout, Ollama" />
+               placeholder="{{ t('logs.search_placeholder') }}" />
       </label>
-      <label>Logger (Präfix)
+      <label>{{ t("logs.logger_prefix") }}
         <input type="text" id="log-logger" maxlength="160"
-               placeholder="z. B. app.pipeline" />
+               placeholder="{{ t('logs.logger_placeholder') }}" />
       </label>
     </div>
     <div class="grid-3">
-      <label>Datei
-        <select id="log-file"><option value="">alle Dateien</option></select>
+      <label>{{ t("logs.file") }}
+        <select id="log-file"><option value="">{{ t("logs.all_files") }}</option></select>
       </label>
-      <label>Zeitraum
+      <label>{{ t("logs.timerange") }}
         <select id="log-minutes">
-          <option value="0" selected>alles</option>
-          <option value="15">letzte 15 Minuten</option>
-          <option value="60">letzte Stunde</option>
-          <option value="240">letzte 4 Stunden</option>
-          <option value="1440">letzter Tag</option>
+          <option value="0" selected>{{ t("logs.all") }}</option>
+          <option value="15">{{ t("logs.last_15") }}</option>
+          <option value="60">{{ t("logs.last_hour") }}</option>
+          <option value="240">{{ t("logs.last_4h") }}</option>
+          <option value="1440">{{ t("logs.last_day") }}</option>
         </select>
       </label>
-      <label>Einträge
+      <label>{{ t("logs.limit_label") }}
         <select id="log-limit">
           <option value="100">100</option>
           <option value="300" selected>300</option>
@@ -62,39 +61,30 @@
       </label>
     </div>
     <div class="row wrap">
-      <button type="submit" class="button primary">Anzeigen</button>
-      <button type="button" class="button ghost" id="log-reset">Filter zurücksetzen</button>
-      <span class="muted" id="log-info">Lade Logs …</span>
+      <button type="submit" class="button primary">{{ t("logs.show") }}</button>
+      <button type="button" class="button ghost" id="log-reset">{{ t("logs.reset_filter") }}</button>
+      <span class="muted" id="log-info">{{ t("logs.loading_logs") }}</span>
     </div>
   </form>
 
   <div id="log-entries" class="table-wrap log-table">
-    <p class="muted">Lade Log-Einträge …</p>
+    <p class="muted">{{ t("logs.loading_entries") }}</p>
   </div>
 </section>
 
 <section class="panel">
-  <h2>Typische Ursachen für einen 5-Minuten-Timeout</h2>
+  <h2>{{ t("logs.causes_title") }}</h2>
   <p class="muted">
-    Eine KI-Auswertung bricht ab, wenn Ollama innerhalb von
-    <code>ollama_timeout_seconds</code> (Standard <b>3600 s = 1 Stunde</b>;
-    einstellbar in <code>config.json</code>) nicht antwortet.
-    Im Log steht dann z. B. <code>ReadTimeout</code> oder
-    <code>Ollama nicht erreichbar</code> beim Logger <code>app.llm</code> bzw.
-    <code>app.pipeline.analysis</code>.
+    {{ t("logs.causes_hint") | safe }}
   </p>
   <ul class="muted log-hints">
-    <li>Modell zu groß für RAM/VRAM – Ollama bricht ab oder rechnet sehr lange
-      (kleineres Modell, z. B. <code>llama3.2:3b</code>, oder kleinere
-      <code>num_ctx</code> in <code>config.json</code>).</li>
-    <li>Ollama-Container nicht erreichbar oder Modell fehlt
-      (<code>docker compose logs ollama</code> prüfen).</li>
-    <li>Sehr langes Transkript – Auswertung dauert länger als das Zeitlimit
-      (<code>SMEMO_OLLAMA_TIMEOUT_SECONDS</code> erhöhen).</li>
-    <li>Erststart lädt das Modell – die erste Anfrage kann das Limit reißen.</li>
+    <li>{{ t("logs.causes_li1") | safe }}</li>
+    <li>{{ t("logs.causes_li2") | safe }}</li>
+    <li>{{ t("logs.causes_li3") | safe }}</li>
+    <li>{{ t("logs.causes_li4") | safe }}</li>
   </ul>
   <p class="muted">
-    Weiter zur <a href="/settings">Systemdiagnose</a> (LLM-Status, Modell, Worker).
+    {{ t("logs.footer") | safe }}
   </p>
 </section>
 {% endblock %}

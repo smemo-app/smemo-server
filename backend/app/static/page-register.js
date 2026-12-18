@@ -22,15 +22,15 @@
     const password = document.getElementById("register-password").value;
     const confirm = document.getElementById("register-password2").value;
     if (!username || username.length < 3) {
-      showError("Bitte einen Benutzernamen mit mindestens 3 Zeichen eingeben.");
+      showError(S.t("register.username_required"));
       return;
     }
     if (!password || password.length < 10) {
-      showError("Das Passwort muss mindestens 10 Zeichen haben.");
+      showError(S.t("register.password_min"));
       return;
     }
     if (password !== confirm) {
-      showError("Die beiden Passwörter stimmen nicht überein.");
+      showError(S.t("register.pw_mismatch"));
       return;
     }
     try {
