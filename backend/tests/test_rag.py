@@ -267,3 +267,20 @@ def test_saved_sources_respect_current_ownership(client, wav_bytes, wait_for):
     db.execute("UPDATE sessions SET user_id = 'other' WHERE id = ?", (ids[0],))
     repo.delete_session(db, ids[1])
     assert client.get(url).json()["messages"][-1]["sources"] == sources[2:]
+
+
+def test_speaker_role_reindexes_chat_sources(rag_client, wav_bytes, wait_for):
+    from app import repository as repo
+
+    ctx = rag_client.app.state.context
+    sid = _upload(rag_client, wav_bytes, "Rollen")
+    cluster = wait_for(rag_client, sid)["clusters"][0]
+    assert sid in repo.indexed_session_ids(ctx.db, ctx.rag.model)
+    response = rag_client.patch(
+        f"/api/sessions/{sid}/speakers/{cluster['id']}",
+        json={"label": "Julia", "role": "Moderation"},
+    )
+    assert response.status_code == 200
+    assert not repo.get_index_state(ctx.db, sid, ctx.rag.model)
+    assert _ask(rag_client, [sid])[0]["speaker"] == "Julia · Moderation"
+    assert sid in repo.indexed_session_ids(ctx.db, ctx.rag.model)

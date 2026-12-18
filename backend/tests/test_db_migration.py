@@ -89,3 +89,12 @@ def test_existing_chat_messages_get_empty_sources(tmp_path: Path) -> None:
     assert db.query_one("SELECT content, sources FROM chat_messages") == {
         "content": "Alt", "sources": "[]",
     }
+
+
+def test_existing_clusters_default_to_no_role(tmp_path):
+    db = Database(tmp_path / "smemo.db")
+    db.execute("CREATE TABLE speaker_clusters (id TEXT PRIMARY KEY, label TEXT)")
+    db.execute("INSERT INTO speaker_clusters VALUES ('1', 'Alt')")
+    db.init_schema()
+    db.init_schema()
+    assert db.query_one("SELECT label, role FROM speaker_clusters") == {"label": "Alt", "role": ""}

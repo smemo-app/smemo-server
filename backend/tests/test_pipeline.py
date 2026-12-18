@@ -249,3 +249,48 @@ def test_health_and_pages(client) -> None:
     # Security-Header werden gesetzt
     assert response.headers["x-content-type-options"] == "nosniff"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+def test_speaker_role_is_local_sealed_and_removable(client, wav_bytes, wait_for):
+    sid = _upload(client, wav_bytes, embedding=_DistinctEmbedding())["session"]["id"]
+    cluster = wait_for(client, sid)["clusters"][0]
+    path = f"/api/sessions/{sid}/speakers/{cluster['id']}"
+    assert cluster["role"] == ""
+    assert client.patch(path, json={"label": "Anna", "role": "a" * 81}).status_code == 422
+    assert client.patch(path, json={"label": "  "}).status_code == 422
+    response = client.patch(path, json={
+        "label": "Anna", "role": " Leitung ", "remember": True,
+    })
+    current = response.json()["clusters"][0]
+    assert current["role"] == "Leitung" and current["label"] == "Anna"
+    assert client.get("/api/profiles").json()["profiles"][0]["name"] == "Anna"
+    raw = client.app.state.context.db.query_one(
+        "SELECT role FROM speaker_clusters WHERE id = ?", (cluster["id"],)
+    )["role"]
+    assert raw.startswith("{") and "Leitung" not in raw
+
+    renamed = client.patch(path, json={"label": "Ann"}).json()
+    assert renamed["clusters"][0]["profile_id"] == current["profile_id"]
+    assert any(s["speaker_label"] == "Ann · Leitung" for s in renamed["segments"])
+    cleared = client.patch(path, json={"label": "Ann", "role": "", "profile_id": None}).json()
+    assert cleared["clusters"][0]["role"] == ""
+    assert cleared["clusters"][0]["profile_id"] is None
+    assert any(s["speaker_label"] == "Ann" for s in cleared["segments"])
+
+
+def test_segment_and_merge_adopt_target_role(client, wav_bytes, wait_for):
+    sid = _upload(client, wav_bytes, embedding=_DistinctEmbedding())["session"]["id"]
+    data = wait_for(client, sid)
+    source, target = data["clusters"][:2]
+    base = f"/api/sessions/{sid}"
+    client.patch(base + "/speakers/" + target["id"], json={"label": "Ali", "role": "Gast"})
+    segment = next(s for s in data["segments"] if s["speaker_key"] == source["cluster_key"])
+    assigned = client.patch(
+        base + "/segments/" + str(segment["id"]), json={"cluster_id": target["id"]}
+    ).json()
+    assert next(s for s in assigned["segments"] if s["id"] == segment["id"])["speaker_label"] == "Ali · Gast"
+    merged = client.post(base + "/speakers/merge", json={
+        "source_cluster_id": source["id"], "target_cluster_id": target["id"],
+    }).json()
+    assert {s["speaker_label"] for s in merged["segments"]} == {"Ali · Gast"}
+    assert merged["clusters"][0]["role"] == "Gast"

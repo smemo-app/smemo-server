@@ -27,7 +27,7 @@ from .crypto.owners import SYSTEM_OWNER, KeyService
 SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "sessions": ("title", "notes", "recording_pauses"),
     "segments": ("text", "speaker_label"),
-    "speaker_clusters": ("label",),
+    "speaker_clusters": ("label", "role"),
     "voice_profiles": ("name",),
     "analyses": ("content",),
     "events": ("message",),

@@ -44,7 +44,8 @@ class SessionPatch(BaseModel):
 
 
 class SpeakerPatch(BaseModel):
-    label: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    role: str | None = Field(default=None, max_length=80)
     profile_id: str | None = None
     # Stimme unter diesem Namen merken -> automatische Zuordnung in künftigen Aufnahmen
     remember: bool = False
@@ -442,19 +443,19 @@ async def patch_speaker(
     cluster = repo.get_cluster(ctx.db, cluster_id)
     if cluster is None or cluster["session_id"] != session_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Sprecher nicht gefunden.")
-    if payload.profile_id is not None:
-        profile = repo.get_profile(ctx.db, payload.profile_id)
-        if profile is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Voice-Profil unbekannt.")
-        if profile.get("user_id") and profile.get("user_id") != session.get("user_id"):
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Voice-Profil gehört zu einer anderen Person.")
-
-    label = payload.label.strip()[:80]
+    owner = session.get("user_id")
+    label = payload.label.strip()
     profile_id = payload.profile_id
+    existing_profile = None
+    if profile_id is not None:
+        if repo.get_owned_profile(ctx.db, profile_id, owner) is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Voice-Profil unbekannt.")
+    elif cluster.get("profile_id"):
+        existing_profile = repo.get_owned_profile(ctx.db, cluster["profile_id"], owner)
+        if existing_profile and "profile_id" not in payload.model_fields_set and not payload.remember:
+            profile_id = existing_profile["id"]
+
     if payload.remember and profile_id is None:
-        existing_profile = (
-            repo.get_profile(ctx.db, str(cluster["profile_id"])) if cluster.get("profile_id") else None
-        )
         same_name = (
             existing_profile is not None
             and str(existing_profile["name"]).strip().lower() == label.lower()
@@ -502,6 +503,7 @@ async def patch_speaker(
         ctx.db,
         cluster_id,
         label=label,
+        role=payload.role.strip() if payload.role is not None else None,
         profile_id=profile_id,
     )
     return session_detail(request, session_id)
@@ -522,7 +524,7 @@ async def patch_segment(
         session_id=session_id,
         segment_id=segment_id,
         speaker_key=cluster["cluster_key"],
-        speaker_label=cluster["label"],
+        speaker_label=repo.speaker_label(cluster["label"], cluster["role"]),
     )
     if not updated:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Abschnitt nicht gefunden.")
@@ -548,7 +550,7 @@ async def merge_speakers(request: Request, session_id: str, payload: SpeakerMerg
         session_id=session_id,
         source_key=source["cluster_key"],
         target_key=target["cluster_key"],
-        target_label=target["label"],
+        target_label=repo.speaker_label(target["label"], target["role"]),
     )
 
     # Embeddings zusammenführen, damit die Person später wiedererkannt wird.
@@ -574,7 +576,7 @@ async def merge_speakers(request: Request, session_id: str, payload: SpeakerMerg
                 (ctx.storage.relative(target_path), session_id, target["cluster_key"]),
             )
             if target.get("profile_id"):
-                profile = repo.get_profile(ctx.db, target["profile_id"])
+                profile = repo.get_owned_profile(ctx.db, target["profile_id"], session.get("user_id"))
                 if profile is not None:
                     remember_voice(
                         ctx.db,

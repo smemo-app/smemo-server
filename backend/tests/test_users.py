@@ -428,3 +428,30 @@ def test_recording_pauses_are_sealed_and_private(users_client):
     _login(client, "bob", USER_PASSWORD)
     assert client.get(f"/api/sessions/{sid}").status_code == 404
     assert client.get("/api/uploads/" + created["upload_id"]).status_code == 404
+
+
+def test_speaker_profile_must_belong_to_session_owner(users_client, wav_bytes, wait_for):
+    from app import repository as repo
+
+    client = users_client
+    db = client.app.state.context.db
+    admin = _login(client, "admin", ADMIN_PASSWORD)["user"]
+    _create_user(client, "bob", USER_PASSWORD)
+    client.post("/api/auth/logout")
+    bob = _login(client, "bob", USER_PASSWORD)["user"]
+    sid = _upload(client, wav_bytes, "Zuordnung")["session"]["id"]
+    cluster = wait_for(client, sid)["clusters"][0]
+    path = f"/api/sessions/{sid}/speakers/{cluster['id']}"
+    for owner in (None, admin["id"], bob["id"]):
+        profile = repo.add_profile(db, name="Max", embedding_path="", user_id=owner)
+        result = client.patch(
+            path, headers=_csrf(client),
+            json={"label": "Max", "role": "Gast", "profile_id": profile["id"]},
+        )
+        if owner != bob["id"]:
+            assert result.status_code == 400
+            assert not client.get("/api/profiles").json()["profiles"]
+        else:
+            assert result.status_code == 200
+            assert result.json()["clusters"][0]["profile_id"] == profile["id"]
+    assert client.get("/api/people").status_code == 403

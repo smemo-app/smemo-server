@@ -403,28 +403,18 @@ def list_segments(
 
 
 # --- Sprecher-Cluster -------------------------------------------------------
-def set_segment_labels(
-    db: Database, session_id: str, speaker_key: str, label: str
-) -> None:
-    """Setzt ``speaker_label`` für alle Segmente eines Sprechers (versiegelt).
+def speaker_label(label: str, role: str) -> str:
+    """Nur die Anzeige im Transkript kombiniert Name und Gesprächsrolle."""
+    return f"{label} · {role}" if role else label
 
-    Ein einzelnes ``UPDATE … WHERE speaker_key = ?`` ist nicht möglich, weil jeder
-    Wert seinen eigenen Nonce bekommt – daher je Zeile ein Update mit demselben
-    versiegelten Envelope.
-    """
-    sealed = _seal(
-        db,
-        "segments",
-        "speaker_label",
-        label,
-        owner_id=session_owner(db, session_id),
+
+def set_segment_labels(db: Database, session_id: str, speaker_key: str, label: str) -> None:
+    """Alle Spuren gemeinsam aktualisieren; SQLite invalidiert den RAG-Index."""
+    sealed = _seal(db, "segments", "speaker_label", label, owner_id=session_owner(db, session_id))
+    db.execute(
+        "UPDATE segments SET speaker_label = ? WHERE session_id = ? AND speaker_key = ?",
+        (sealed, session_id, speaker_key),
     )
-    rows = db.query(
-        "SELECT id FROM segments WHERE session_id = ? AND speaker_key = ?",
-        (session_id, speaker_key),
-    )
-    for row in rows:
-        db.execute("UPDATE segments SET speaker_label = ? WHERE id = ?", (sealed, row["id"]))
 
 
 def upsert_cluster(
@@ -486,9 +476,14 @@ def upsert_cluster(
 
 def list_clusters(db: Database, session_id: str) -> list[dict[str, Any]]:
     rows = db.query(
-        "SELECT * FROM speaker_clusters WHERE session_id = ? ORDER BY track_id, cluster_key",
+        """SELECT c.*, p.id AS owned_profile_id FROM speaker_clusters c
+           JOIN sessions s ON s.id = c.session_id
+           LEFT JOIN voice_profiles p ON p.id = c.profile_id AND p.user_id IS s.user_id
+           WHERE c.session_id = ? ORDER BY c.track_id, c.cluster_key""",
         (session_id,),
     )
+    for row in rows:
+        row["profile_id"] = row.pop("owned_profile_id")
     return _open_rows(db, "speaker_clusters", rows)
 
 
@@ -504,8 +499,9 @@ def update_cluster(
     db: Database,
     cluster_id: str,
     *,
-    label: str | None = None,
-    profile_id: str | None = None,
+    label: str,
+    profile_id: str | None,
+    role: str | None = None,
 ) -> None:
     """Benennt eine Person um – inklusive aller Spur-Zeilen und Segmente.
 
@@ -515,26 +511,21 @@ def update_cluster(
     cluster = get_cluster(db, cluster_id)
     if cluster is None:
         return
-    new_label = cluster["label"] if label is None else label
-    new_profile = cluster["profile_id"] if profile_id is None else profile_id
+    session_id = str(cluster["session_id"])
+    owner = session_owner(db, session_id)
+    if role is None:
+        role = cluster["role"]
     db.execute(
-        "UPDATE speaker_clusters SET label = ?, profile_id = ? WHERE session_id = ? AND cluster_key = ?",
+        "UPDATE speaker_clusters SET label = ?, role = ?, profile_id = ?"
+        " WHERE session_id = ? AND cluster_key = ?",
         (
-            _seal(
-                db,
-                "speaker_clusters",
-                "label",
-                new_label,
-                owner_id=session_owner(db, str(cluster["session_id"])),
-            ),
-            new_profile,
-            cluster["session_id"],
-            cluster["cluster_key"],
+            _seal(db, "speaker_clusters", "label", label, owner_id=owner),
+            _seal(db, "speaker_clusters", "role", role, owner_id=owner),
+            profile_id, session_id, cluster["cluster_key"],
         ),
     )
-    set_segment_labels(
-        db, str(cluster["session_id"]), str(cluster["cluster_key"]), str(new_label)
-    )
+    if (label, role) != (cluster["label"], cluster["role"]):
+        set_segment_labels(db, session_id, cluster["cluster_key"], speaker_label(label, role))
 
 
 def delete_clusters(db: Database, session_id: str) -> None:
@@ -658,6 +649,19 @@ def get_profile(db: Database, profile_id: str) -> dict[str, Any] | None:
         db,
         "voice_profiles",
         db.query_one("SELECT * FROM voice_profiles WHERE id = ?", (profile_id,)),
+    )
+
+
+def get_owned_profile(
+    db: Database, profile_id: str, owner_id: str | None
+) -> dict[str, Any] | None:
+    # Vor der Entschlüsselung filtern. IS lässt NULL nur für Altbestand
+    # ohne Benutzerkonto zu, nie als Platzhalter für beliebige Nutzer.
+    return _open_row(
+        db, "voice_profiles",
+        db.query_one(
+            "SELECT * FROM voice_profiles WHERE id = ? AND user_id IS ?", (profile_id, owner_id)
+        ),
     )
 
 
@@ -1679,7 +1683,7 @@ def merge_people(
                 "UPDATE speaker_clusters SET person_id = ? WHERE id = ?",
                 (target_id, cluster["id"]),
             )
-            set_segment_labels(db, str(cluster["session_id"]), str(cluster["cluster_key"]), name)
+            update_cluster(db, cluster["id"], label=name, profile_id=cluster["profile_id"])
             affected.add(str(cluster["session_id"]))
         db.execute(
             "INSERT OR REPLACE INTO person_aliases (alias_id, person_id, created_at) VALUES (?, ?, ?)",

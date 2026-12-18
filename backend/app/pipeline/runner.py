@@ -380,6 +380,8 @@ class PipelineRunner:
         """Voice-Profile des Session-Besitzers (Mandantentrennung)."""
         session = repo.get_session(self.db, session_id) or {}
         owner = session.get("user_id")
+        if self.settings.multi_user and not owner:
+            return []
         scope = str(owner) if owner else None
         profiles: list[dict[str, Any]] = []
         for row in repo.list_profiles(self.db, user_id=scope):

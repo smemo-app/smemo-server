@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS speaker_clusters (
     track_id        TEXT NOT NULL,
     cluster_key     TEXT NOT NULL,
     label           TEXT NOT NULL,
+    role            TEXT NOT NULL DEFAULT '',
     profile_id      TEXT,
     person_id       TEXT,
     embedding_path  TEXT,
@@ -512,6 +513,8 @@ class Database:
 
         # Globale Personenzuordnung (Plan 06) an Sprecher-Clustern nachrüsten.
         cluster_columns = {row["name"] for row in self.query("PRAGMA table_info(speaker_clusters)")}
+        if cluster_columns and "role" not in cluster_columns:
+            self.execute("ALTER TABLE speaker_clusters ADD COLUMN role TEXT NOT NULL DEFAULT ''")
         if cluster_columns and "person_id" not in cluster_columns:
             self.execute("ALTER TABLE speaker_clusters ADD COLUMN person_id TEXT")
 
