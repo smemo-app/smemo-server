@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import threading
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -124,6 +128,29 @@ class SherpaDiarization:
         *,
         num_speakers: int | None = None,
     ) -> list[DiarizationTurn]:
+        # sherpa's native process() holds the GIL for the complete recording.
+        # A thread cannot keep HTTP responsive while it runs; use a separate
+        # process and retain its loaded models between recordings.
+        try:
+            return _diarization_pool().submit(
+                _process_diarization,
+                str(self.model_dir),
+                float(self.settings.diarization_threshold),
+                self._num_clusters(num_speakers),
+                np.ascontiguousarray(samples, dtype=np.float32),
+                int(sample_rate),
+            ).result()
+        except BrokenProcessPool as exc:
+            _diarization_pool.cache_clear()
+            raise EngineError("Sprechererkennung wurde unterbrochen. Bitte erneut verarbeiten.") from exc
+
+    def _diarize_local(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        *,
+        num_speakers: int | None = None,
+    ) -> list[DiarizationTurn]:
         pipeline = self._build_pipeline(self._num_clusters(num_speakers))
         audio = np.ascontiguousarray(np.asarray(samples, dtype=np.float32))
         expected_rate = int(getattr(pipeline, "sample_rate", 16000) or 16000)
@@ -142,6 +169,32 @@ class SherpaDiarization:
                 )
                 for turn in ordered
             ]
+
+
+@lru_cache(maxsize=1)
+def _diarization_pool() -> ProcessPoolExecutor:
+    return ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+
+
+@lru_cache(maxsize=2)
+def _isolated_diarizer(model_dir: str, threshold: float) -> SherpaDiarization:
+    return SherpaDiarization(Settings(
+        diarization_model_dir=Path(model_dir),
+        diarization_threshold=threshold,
+        diarization_num_speakers=-1,
+    ))
+
+
+def _process_diarization(
+    model_dir: str,
+    threshold: float,
+    clusters: int,
+    samples: np.ndarray,
+    sample_rate: int,
+) -> list[DiarizationTurn]:
+    return _isolated_diarizer(model_dir, threshold)._diarize_local(
+        samples, sample_rate, num_speakers=clusters if clusters > 0 else None,
+    )
 
 
 class SherpaEmbedding:
