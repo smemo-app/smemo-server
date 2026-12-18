@@ -1,4 +1,8 @@
-"""Selbst-Registrierung: Konto anlegen nur mit gültigem Zugangs-Token (Gate)."""
+"""Konten werden ausschließlich vom Admin angelegt – keine Selbstregistrierung.
+
+Die frühere Selbst-Registrierung (``/api/auth/register``, Seite ``/register``)
+wurde entfernt. Benutzer legt nur ein Administrator über ``POST /api/users`` an.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +14,9 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 
-TOKEN = "RegistrierungsToken-123456"
-PASSWORD = "BenutzerPasswort123"
+ADMIN_PASSWORD = "AdminPasswort123"
+USER_PASSWORD = "BenutzerPasswort123"
+TOKEN = "VerwaltungsToken-123456"
 
 
 def _settings(tmp_path: Path, **overrides) -> Settings:
@@ -29,127 +34,64 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
 
 
 @pytest.fixture()
-def client(tmp_path: Path):
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SMEMO_ADMIN_INITIAL_PASSWORD", ADMIN_PASSWORD)
     with TestClient(create_app(_settings(tmp_path))) as test_client:
         yield test_client
 
 
 def _gate(client: TestClient) -> None:
-    response = client.post("/api/auth/gate", json={"token": TOKEN})
-    assert response.status_code == 200, response.text
+    assert client.post("/api/auth/gate", json={"token": TOKEN}).status_code == 200
 
 
-def _register(client: TestClient, username: str, password: str = PASSWORD):
-    return client.post(
-        "/api/auth/register",
-        json={"username": username, "password": password},
-        headers={"X-API-Token": TOKEN},
-    )
-
-
-def test_registration_requires_gate_token(client: TestClient) -> None:
-    denied = client.post(
-        "/api/auth/register", json={"username": "anna", "password": PASSWORD}
-    )
-    assert denied.status_code == 403
-    assert "Zugangs-Token" in denied.text
-
-    _gate(client)
-    created = client.post(
-        "/api/auth/register", json={"username": "anna", "password": PASSWORD}
-    )
-    assert created.status_code == 200, created.text
-
-
-def test_registration_creates_user_and_logs_in(client: TestClient) -> None:
+def _login_admin(client: TestClient) -> dict[str, str]:
     _gate(client)
     response = client.post(
-        "/api/auth/register", json={"username": "anna", "password": PASSWORD}
+        "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
     )
     assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["registered"] is True
-    assert payload["user"]["username"] == "anna"
-    assert payload["user"]["role"] == "user"
-    assert payload["csrf_token"]
+    return {"X-CSRF-Token": client.cookies.get("smemo_csrf") or ""}
 
-    # Direkt angemeldet (Cookie gesetzt)
-    assert client.get("/api/auth/me").json()["authenticated"] is True
-    assert client.get("/api/sessions").status_code == 200
 
-    # Später erneut anmelden
-    client.post("/api/auth/logout")
-    login = client.post(
-        "/api/auth/login", json={"username": "anna", "password": PASSWORD}
+def test_registration_endpoint_is_gone(client: TestClient) -> None:
+    response = client.post(
+        "/api/auth/register", json={"username": "anna", "password": USER_PASSWORD}
     )
-    assert login.status_code == 200, login.text
+    assert response.status_code == 404
 
 
-def test_registration_rejects_weak_password_and_duplicates(
-    client: TestClient,
-) -> None:
-    _gate(client)
-    weak = client.post(
-        "/api/auth/register", json={"username": "weak", "password": "kurz1234"}
-    )
-    assert weak.status_code == 400
-    assert "mindestens 10" in weak.text
-
-    assert _register(client, "anna").status_code == 200
-    duplicate = _register(client, "anna")
-    assert duplicate.status_code == 400
-    assert "vergeben" in duplicate.text
-
-    reserved = _register(client, "admin")
-    assert reserved.status_code == 400
+def test_register_page_is_gone(client: TestClient) -> None:
+    assert client.get("/register").status_code == 404
 
 
-def test_registration_can_be_disabled(tmp_path: Path) -> None:
-    with TestClient(
-        create_app(_settings(tmp_path, allow_registration=False))
-    ) as client:
-        _gate(client)
-        response = client.post(
-            "/api/auth/register", json={"username": "anna", "password": PASSWORD}
-        )
-        assert response.status_code == 403
-        assert "deaktiviert" in response.text
-        assert client.get("/api/auth/status").json()["registration"] is False
+def test_auth_status_has_no_registration_flag(client: TestClient) -> None:
+    assert "registration" not in client.get("/api/auth/status").json()
 
 
-def test_register_page_requires_gate_and_renders(client: TestClient) -> None:
-    page = client.get("/register", follow_redirects=False)
-    assert page.status_code == 303
-    assert page.headers["location"] == "/gate?next=/register"
-
-    _gate(client)
-    rendered = client.get("/register")
-    assert rendered.status_code == 200
-    assert 'id="register-form"' in rendered.text
-    assert "/static/page-register.js" in rendered.text
-    assert client.get("/api/auth/status").json()["registration"] is True
-
-
-def test_login_page_shows_registration_button(client: TestClient) -> None:
+def test_login_page_has_no_registration_button(client: TestClient) -> None:
     _gate(client)
     page = client.get("/login")
-
-    assert page.status_code == 200
-    assert 'id="register-link"' in page.text
-    assert 'href="/register"' in page.text
-    assert "Konto erstellen" in page.text
-    assert "button primary" in page.text
-
-
-def test_login_page_hides_registration_button_when_disabled(
-    tmp_path: Path,
-) -> None:
-    with TestClient(
-        create_app(_settings(tmp_path, allow_registration=False))
-    ) as client:
-        _gate(client)
-        page = client.get("/login")
-
     assert page.status_code == 200
     assert 'id="register-link"' not in page.text
+    assert 'href="/register"' not in page.text
     assert "Konto erstellen" not in page.text
+
+
+def test_admin_creates_user_who_can_log_in(client: TestClient) -> None:
+    csrf = _login_admin(client)
+    created = client.post(
+        "/api/users",
+        json={"username": "anna", "password": USER_PASSWORD, "role": "user"},
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["username"] == "anna"
+    assert created.json()["role"] == "user"
+
+    # Abmelden, dann als der neu angelegte Benutzer anmelden.
+    client.post("/api/auth/logout")
+    login = client.post(
+        "/api/auth/login", json={"username": "anna", "password": USER_PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+    assert client.get("/api/auth/me").json()["authenticated"] is True

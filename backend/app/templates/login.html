@@ -21,15 +21,6 @@
     <button type="submit" class="button primary">{{ t("login.submit") }}</button>
   </form>
 
-  {% if registration %}
-  <div class="register-cta" id="register-link-row">
-    <hr class="login-separator" />
-    <p class="muted">{{ t("login.no_account") }}</p>
-    <a href="/register" id="register-link" class="button primary">{{ t("login.create") }}</a>
-    <p class="muted">{{ t("login.register_hint") }}</p>
-  </div>
-  {% endif %}
-
   <hr class="login-separator hidden" id="login-separator" />
   <p class="muted hidden" id="token-hint">{{ t("login.token_hint") }}</p>
   <form id="token-form" class="form hidden">

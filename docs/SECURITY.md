@@ -95,11 +95,9 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
   am Konto (`admin-password-reset`, `admin-totp-reset`) erscheinen dort ebenfalls.
   Es werden keine Passwörter oder 2FA-Codes gespeichert; die Anzeige ist auf die
   letzten 25 (max. 100) Einträge begrenzt.
-* **Selbst-Registrierung:** Wer den Zugangs-Token (Gate) vorgelegt hat, kann unter
-  `/register` bzw. `POST /api/auth/register` ein Konto anlegen. Neue Konten
-  erhalten **immer** die Rolle `user` (Adminrechte vergibt nur ein Admin), die
-  Registrierung ist rate-limitiert und meldet direkt an. Abschaltbar über
-  `SMEMO_ALLOW_REGISTRATION=false`.
+* **Keine Selbst-Registrierung:** Konten legt ausschließlich ein Administrator unter
+  **Benutzerverwaltung** (`/users`, `POST /api/users`) an. Die frühere
+  Registrierung (`/register`, `POST /api/auth/register`) wurde entfernt.
 
 **2a-2. Zugangs-Token (Gate) im Mehrbenutzer-Betrieb**
 

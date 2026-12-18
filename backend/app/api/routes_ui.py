@@ -52,9 +52,6 @@ def _base_context(request: Request, page: str, **extra: object) -> dict:
         "app_name": "Smemo",
         "app_version": app_version,
         "token_required": ctx.settings.token_required,
-        "registration": bool(
-            ctx.settings.multi_user and ctx.settings.allow_registration
-        ),
         "mock_pipeline": ctx.settings.mock_pipeline,
         **extra,
     }
@@ -163,18 +160,6 @@ async def login_page(request: Request) -> HTMLResponse:
     if redirect is not None:
         return redirect
     return _render(request, "login.html", "login")
-
-
-@router.get("/register", response_class=HTMLResponse)
-async def register_page(request: Request) -> HTMLResponse:
-    """Konto anlegen – nur mit gültigem Zugangs-Token (Gate)."""
-    redirect = _gate_redirect(request, "/register")
-    if redirect is not None:
-        return redirect
-    ctx = context(request)
-    if not (ctx.settings.multi_user and ctx.settings.allow_registration):
-        return RedirectResponse(url="/login", status_code=303)
-    return _render(request, "register.html", "register")
 
 
 @router.get("/users", response_class=HTMLResponse)

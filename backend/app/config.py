@@ -327,9 +327,6 @@ class Settings(BaseSettings):
     # True: Anmeldung mit Benutzerkonten (Admin + Benutzer). False: alter
     # Shared-Token-Betrieb ohne Konten (v. a. für Tests/Kompatibilität).
     multi_user: bool = True
-    # Selbst-Registrierung: Wer den Zugangs-Token (Gate) hat, darf ein Konto
-    # anlegen (immer Rolle "user"). Abschaltbar über SMEMO_ALLOW_REGISTRATION.
-    allow_registration: bool = True
     # Master-Key für die Envelope-Verschlüsselung. Leer = <data>/keys/master.key.
     # Für Container empfohlen: Docker-Secret, z. B. /run/secrets/smemo_mk
     master_key_file: Path | None = None

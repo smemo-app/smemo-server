@@ -8,7 +8,6 @@
   const hint = document.getElementById("login-hint");
   const tokenHint = document.getElementById("token-hint");
   const separator = document.getElementById("login-separator");
-  const registerRow = document.getElementById("register-link-row");
   const totpField = document.getElementById("totp-field");
   const totpInput = document.getElementById("totp-input");
 
@@ -67,7 +66,6 @@
         tokenHint.classList.remove("hidden");
         form.classList.add("hidden");
         separator.classList.remove("hidden");
-        if (registerRow) registerRow.classList.add("hidden");
         hint.textContent = S.t("login.token_mode_hint");
       } else {
         // Mehrbenutzer: Zugangs-Token ist bereits über /gate erfolgt -> nur Login.
@@ -75,9 +73,6 @@
         tokenHint.classList.add("hidden");
         separator.classList.add("hidden");
         hint.textContent = S.t("login.hint");
-        if (registerRow) {
-          registerRow.classList.toggle("hidden", !status.registration);
-        }
       }
     } catch (error) {
       hint.textContent = S.t("login.status_failed") + ": " + error.message;

@@ -1053,10 +1053,10 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
   alle anderen ausschließlich für das eigene Konto** – es gibt **keinen**
   Admin-Zugriff auf fremde Inhalte.
 * **Benutzer** sehen ausschließlich **ihre eigenen** Aufnahmen (serverseitig erzwungen).
-* **Konto erstellen (Selbst-Registrierung):** Wer den Zugangs-Token unter `/gate`
-  eingegeben hat, kann auf der Anmeldeseite **„Konto erstellen“** wählen
-  (`/register`, `POST /api/auth/register`). Neue Konten haben immer die Rolle
-  `user`; abschaltbar über `SMEMO_ALLOW_REGISTRATION=false`.
+* **Keine Selbst-Registrierung:** Konten legt ausschließlich ein Administrator in
+  der **Benutzerverwaltung** (`/users` → „Benutzerverwaltung“, `POST /api/users`)
+  an. Die frühere Registrierung (`/register`, `POST /api/auth/register`) wurde
+  entfernt.
 * Passwörter werden mit **Argon2id** gehasht; die Anmeldung läuft über ein
   HttpOnly-Session-Cookie (bzw. `Authorization: Bearer` für CLI/App) mit CSRF-Schutz.
 * **Zwei-Faktor-Authentifizierung (TOTP, optional):** Unter **Konto → Sicherheit**
