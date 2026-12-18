@@ -894,3 +894,79 @@
   load();
 })();
 
+
+/* Organisation (Plan 02): Tags + Favorit + Notizen. */
+(function () {
+  "use strict";
+  const S = window.Smemo;
+  const root = document.getElementById("session-root");
+  const editor = document.getElementById("tag-editor");
+  if (!root || !editor) return;
+  const sessionId = root.dataset.sessionId;
+  const tagInput = document.getElementById("tag-input");
+  const tagColor = document.getElementById("tag-color");
+  const tagAdd = document.getElementById("tag-add");
+  const favBox = document.getElementById("session-favorite");
+  const notesBox = document.getElementById("session-notes");
+  let currentTags = [];
+
+  function renderTags() {
+    editor.replaceChildren();
+    if (!currentTags.length) {
+      editor.appendChild(S.el("span", { class: "muted", text: "keine Tags" }));
+      return;
+    }
+    currentTags.forEach(function (tag, index) {
+      editor.appendChild(S.el("span", {
+        class: "tag", style: "background:" + tag.color + ";color:#0b1220",
+      }, tag.label, S.el("button", {
+        type: "button", class: "chat-chip-remove", text: "×", title: "Tag entfernen",
+        onclick: function () { currentTags.splice(index, 1); renderTags(); saveTags(); },
+      })));
+    });
+  }
+
+  async function saveTags() {
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId + "/tags", { tags: currentTags }, "PUT");
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
+  if (tagAdd) {
+    tagAdd.addEventListener("click", function () {
+      const label = tagInput.value.trim();
+      if (!label) return;
+      if (!currentTags.some(function (t) { return t.label.toLowerCase() === label.toLowerCase(); })) {
+        currentTags.push({ label: label, color: tagColor.value });
+      }
+      tagInput.value = "";
+      renderTags();
+      saveTags();
+    });
+  }
+  if (tagInput) tagInput.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") { event.preventDefault(); if (tagAdd) tagAdd.click(); }
+  });
+  if (favBox) favBox.addEventListener("change", async function () {
+    try { await S.jsonPost("/api/sessions/" + sessionId, { favorite: favBox.checked }, "PATCH"); }
+    catch (error) { S.toast(error.message, "error"); }
+  });
+  let notesTimer = null;
+  if (notesBox) notesBox.addEventListener("input", function () {
+    if (notesTimer) window.clearTimeout(notesTimer);
+    notesTimer = window.setTimeout(async function () {
+      try { await S.jsonPost("/api/sessions/" + sessionId, { notes: notesBox.value }, "PATCH"); }
+      catch (error) { S.toast(error.message, "error"); }
+    }, 800);
+  });
+
+  (async function loadOrg() {
+    try {
+      const data = await S.api("/api/sessions/" + sessionId);
+      currentTags = (data.tags || []).map(function (t) { return { label: t.label, color: t.color }; });
+      renderTags();
+      if (favBox) favBox.checked = !!(data.session && data.session.favorite);
+      if (notesBox) notesBox.value = (data.session && data.session.notes) || "";
+    } catch (error) { /* Organisation ist optional */ }
+  })();
+})();

@@ -557,6 +557,32 @@ button.nav-link:hover { color: var(--text); }
 .chat-skills { display: inline-flex; flex-wrap: wrap; gap: 10px; }
 .chat-skills label { font-size: 12px; color: var(--text); }
 
+/* --- Tags & Favoriten (Plan 02) ------------------------------------------ */
+.tag-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.star-button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+  padding: 0 2px;
+}
+.star-button.active { color: var(--warn); }
+.star-button:hover { color: var(--warn); }
+.tag-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tag-editor .tag { cursor: pointer; }
+.tag-input-row { display: flex; gap: 6px; align-items: center; }
+.tag-input-row input[type="color"] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
+
 @media (max-width: 720px) {
   .chat-layout { grid-template-columns: 1fr; }
   .chat-messages { max-height: none; }

@@ -62,6 +62,24 @@
   </section>
 
   <section class="panel">
+    <div class="panel-head">
+      <h2>Organisation</h2>
+      <label class="inline-check" title="Als Favorit markieren">
+        <input type="checkbox" id="session-favorite" /> Favorit
+      </label>
+    </div>
+    <div class="tag-editor" id="tag-editor"></div>
+    <div class="tag-input-row" style="margin-top: 8px">
+      <input type="text" id="tag-input" placeholder="Tag hinzufügen …" maxlength="50" />
+      <input type="color" id="tag-color" value="#5b9dff" title="Farbe" />
+      <button type="button" class="button" id="tag-add">Hinzufügen</button>
+    </div>
+    <label style="margin-top: 12px">Notizen
+      <textarea id="session-notes" rows="3" placeholder="Eigene Notizen zu dieser Aufnahme …"></textarea>
+    </label>
+  </section>
+
+  <section class="panel">
     <h2>Speaker</h2>
     <p class="muted">
       Stimmt die Zuordnung nicht? Zahl oben bei „Sprecher“ eintragen und „Neu verarbeiten“ –

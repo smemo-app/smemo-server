@@ -25,7 +25,7 @@ from .crypto.envelope import ENVELOPE_VERSION
 from .crypto.owners import SYSTEM_OWNER, KeyService
 
 SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
-    "sessions": ("title",),
+    "sessions": ("title", "notes"),
     "segments": ("text", "speaker_label"),
     "speaker_clusters": ("label",),
     "voice_profiles": ("name",),
@@ -33,9 +33,11 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "events": ("message",),
     "custom_prompts": ("title", "description", "body"),
     # Chats werden wie Audios/Auswertungen verschlüsselt (Titel, Inhalte, Anhänge).
-    "chats": ("title",),
+    "chats": ("title", "notes"),
     "chat_messages": ("content", "reasoning", "attachments"),
     "custom_chat_skills": ("title", "description", "instruction"),
+    # Farbige Tags (Plan 02): Bezeichnung versiegelt, Farbe nicht sensibel.
+    "tags": ("label",),
     # 2FA-Secret wird mit dem User-KEK versiegelt (kein Klartext in der DB).
     "users": ("totp_secret",),
 }

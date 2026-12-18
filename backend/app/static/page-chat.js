@@ -31,6 +31,7 @@
     els.list = $("chat-list");
     els.listEmpty = $("chat-list-empty");
     els.search = $("chat-search");
+    els.favOnly = $("chat-fav-only");
     els.newButton = $("chat-new");
     els.placeholder = $("chat-placeholder");
     els.view = $("chat-view");
@@ -64,6 +65,7 @@
       if (state.searchTimer) window.clearTimeout(state.searchTimer);
       state.searchTimer = window.setTimeout(loadChats, 250);
     });
+    els.favOnly.addEventListener("change", loadChats);
     els.deleteButton.addEventListener("click", deleteChat);
     els.title.addEventListener("change", renameChat);
     els.model.addEventListener("change", onModelChange);
@@ -103,10 +105,30 @@
   }
 
   async function loadChats() {
-    const query = state.search ? "?search=" + encodeURIComponent(state.search) : "";
+    const params = new URLSearchParams();
+    if (state.search) params.set("search", state.search);
+    if (els.favOnly && els.favOnly.checked) params.set("favorite", "1");
+    const query = params.toString() ? "?" + params.toString() : "";
     const data = await S.api("/api/chats" + query);
     state.chats = data.chats || [];
     renderChatList();
+  }
+
+  async function toggleFavorite(chat) {
+    try {
+      await S.jsonPost("/api/chats/" + encodeURIComponent(chat.id), { favorite: !chat.favorite }, "PATCH");
+      chat.favorite = !chat.favorite;
+      renderChatList();
+      if (state.current && state.current.id === chat.id) state.current.favorite = chat.favorite;
+    } catch (error) { showError(error); }
+  }
+
+  function tagChips(tags) {
+    const wrap = S.el("span", { class: "tag-chips" });
+    (tags || []).forEach(function (tag) {
+      wrap.append(S.el("span", { class: "tag", style: "background:" + tag.color + ";color:#0b1220", text: tag.label }));
+    });
+    return wrap;
   }
 
   // --- Chat-Liste -----------------------------------------------------------
@@ -114,6 +136,18 @@
     els.list.replaceChildren();
     els.listEmpty.classList.toggle("hidden", state.chats.length > 0);
     state.chats.forEach(function (chat) {
+      const head = S.el("span", { class: "row", style: "gap:6px" },
+        S.el("button", {
+          type: "button", class: "star-button" + (chat.favorite ? " active" : ""),
+          title: chat.favorite ? "Favorit entfernen" : "Als Favorit markieren",
+          text: chat.favorite ? "★" : "☆",
+          onClick: function (event) {
+            event.stopPropagation();
+            toggleFavorite(chat);
+          },
+        }),
+        S.el("span", { class: "chat-list-title", text: chat.title || "Neuer Chat" })
+      );
       const item = S.el(
         "li",
         {
@@ -122,8 +156,9 @@
             selectChat(chat.id);
           },
         },
-        S.el("span", { class: "chat-list-title", text: chat.title || "Neuer Chat" }),
+        head,
         S.el("span", { class: "chat-list-preview", text: chat.preview || "Noch keine Nachricht" }),
+        (chat.tags && chat.tags.length) ? tagChips(chat.tags) : null,
         S.el("span", {
           class: "chat-list-count muted",
           text: chat.message_count ? chat.message_count + " Nachr." : "",

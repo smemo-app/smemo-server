@@ -41,6 +41,7 @@ class ChatCreate(BaseModel):
     provider: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=120)
     skills: list[str] = Field(default_factory=list)
+    context_session_ids: list[str] = Field(default_factory=list)
 
 
 class ChatUpdate(BaseModel):
@@ -48,6 +49,9 @@ class ChatUpdate(BaseModel):
     provider: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=120)
     skills: list[str] | None = None
+    context_session_ids: list[str] | None = None
+    favorite: bool | None = None
+    notes: str | None = Field(default=None, max_length=20_000)
 
 
 class MessageCreate(BaseModel):
@@ -86,14 +90,19 @@ def _validate_provider(request: Request, provider: str | None) -> str:
 
 
 def _chat_dict(row: dict[str, Any]) -> dict[str, Any]:
+    context = parse_skills(row.get("context_session_ids"))
     return {
         "id": str(row.get("id")),
         "title": str(row.get("title") or DEFAULT_TITLE),
         "provider": str(row.get("provider") or ""),
         "model": str(row.get("model") or ""),
         "skills": parse_skills(row.get("skills")),
+        "context_session_ids": context,
+        "favorite": bool(row.get("favorite")),
+        "notes": str(row.get("notes") or ""),
         "message_count": int(row.get("message_count") or 0),
         "preview": str(row.get("preview") or ""),
+        "tags": row.get("tags") or [],
         "created_at": str(row.get("created_at") or ""),
         "updated_at": str(row.get("updated_at") or ""),
     }
@@ -252,14 +261,27 @@ async def delete_skill(
 
 # --- Chats ------------------------------------------------------------------
 @router.get("/chats")
-async def list_chats(request: Request, search: str = "") -> dict:
+async def list_chats(
+    request: Request,
+    search: str = "",
+    tag: str = "",
+    favorite: bool = False,
+) -> dict:
     ctx = context(request)
     user = current_user(request)
     # Jeder sieht nur eigene Chats – auch Admins.
     user_id = None if user is None else str(user.get("id") or "")
-    rows = repo.list_chats(ctx.db, user_id=user_id)
-    needle = search.strip().lower()
+    rows = repo.list_chats(ctx.db, user_id=user_id, tag_id=tag, favorite=favorite)
+    tags_map = repo.tags_for_entities(
+        ctx.db,
+        owner_id=user_id,
+        entity_kind="chat",
+        entity_ids=[str(row["id"]) for row in rows],
+    )
+    for row in rows:
+        row["tags"] = tags_map.get(str(row["id"]), [])
     chats = [_chat_dict(row) for row in rows]
+    needle = search.strip().lower()
     if needle:
         chats = [
             item
@@ -273,21 +295,28 @@ async def list_chats(request: Request, search: str = "") -> dict:
 async def create_chat(request: Request, payload: ChatCreate) -> dict:
     ctx = context(request)
     provider = _validate_provider(request, payload.provider)
+    owner_id = session_owner_id(request)
     chat = repo.create_chat(
         ctx.db,
         title=(payload.title or "").strip(),
         provider=provider,
         model=(payload.model or "").strip(),
         skills=dump_skills(payload.skills),
-        user_id=session_owner_id(request),
+        context_session_ids=dump_skills(payload.context_session_ids),
+        user_id=owner_id,
     )
+    chat["tags"] = []
     return {"chat": _chat_dict(chat)}
 
 
 @router.get("/chats/{chat_id}")
 async def get_chat(request: Request, chat_id: str) -> dict:
+    ctx = context(request)
     chat = _require_chat(request, chat_id)
-    messages = repo.list_chat_messages(context(request).db, chat_id)
+    chat["tags"] = repo.list_entity_tags(
+        ctx.db, owner_id=chat.get("user_id"), entity_kind="chat", entity_id=chat_id
+    )
+    messages = repo.list_chat_messages(ctx.db, chat_id)
     return {
         "chat": _chat_dict(chat),
         "messages": [_message_dict(chat_id, row) for row in messages],
@@ -306,6 +335,12 @@ async def update_chat(request: Request, chat_id: str, payload: ChatUpdate) -> di
         fields["model"] = payload.model.strip()
     if payload.skills is not None:
         fields["skills"] = dump_skills(payload.skills)
+    if payload.context_session_ids is not None:
+        fields["context_session_ids"] = dump_skills(payload.context_session_ids)
+    if payload.favorite is not None:
+        fields["favorite"] = int(payload.favorite)
+    if payload.notes is not None:
+        fields["notes"] = payload.notes
     repo.update_chat(context(request).db, chat_id, **fields)
     return {"chat": _chat_dict(_require_chat(request, chat_id))}
 

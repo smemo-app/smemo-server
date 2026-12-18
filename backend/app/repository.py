@@ -6,6 +6,9 @@ Stufe 3): Schreiben versiegelt, Lesen entsiegelt – Aufrufer sehen Klartext.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -115,6 +118,8 @@ SESSION_FIELDS = {
     "original_filename",
     "capture_source",
     "speaker_count",
+    "favorite",
+    "notes",
 }
 
 TRACK_FIELDS = {"role", "position", "pcm_path", "wav_path", "duration_ms", "chunk_seq"}
@@ -191,6 +196,8 @@ def list_sessions(
     owner: str = "",
     sort: str = "created_at",
     direction: str = "desc",
+    tag_id: str = "",
+    favorite: bool = False,
 ) -> list[dict[str, Any]]:
     """Sessions auflisten – mit Datumsbereich, Benutzer und Sortierung.
 
@@ -206,6 +213,14 @@ def list_sessions(
     if user_id is not None:
         clauses.append("s.user_id = ?")
         params.append(user_id)
+    if favorite:
+        clauses.append("s.favorite = 1")
+    if tag_id:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM entity_tags et WHERE et.entity_kind = 'session'"
+            " AND et.entity_id = s.id AND et.tag_id = ?)"
+        )
+        params.append(str(tag_id))
     owner_name = (owner or "").strip()
     if owner_name:
         clauses.append("lower(u.username) = lower(?)")
@@ -804,7 +819,15 @@ def delete_custom_prompt(db: Database, key: str) -> None:
 
 
 # --- Chats ------------------------------------------------------------------
-CHAT_FIELDS = {"title", "provider", "model", "skills"}
+CHAT_FIELDS = {
+    "title",
+    "provider",
+    "model",
+    "skills",
+    "context_session_ids",
+    "favorite",
+    "notes",
+}
 
 
 def create_chat(
@@ -814,6 +837,9 @@ def create_chat(
     provider: str = "",
     model: str = "",
     skills: str = "",
+    context_session_ids: str = "",
+    favorite: int = 0,
+    notes: str = "",
     user_id: str | None = None,
     chat_id: str | None = None,
 ) -> dict[str, Any]:
@@ -821,8 +847,9 @@ def create_chat(
     now = utcnow_iso()
     db.execute(
         """
-        INSERT INTO chats (id, user_id, title, provider, model, skills, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chats (id, user_id, title, provider, model, skills,
+                           context_session_ids, favorite, notes, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -831,6 +858,9 @@ def create_chat(
             provider,
             model,
             skills,
+            context_session_ids,
+            int(bool(favorite)),
+            _seal(db, "chats", "notes", notes, owner_id=user_id),
             now,
             now,
         ),
@@ -843,7 +873,12 @@ def get_chat(db: Database, chat_id: str) -> dict[str, Any] | None:
 
 
 def list_chats(
-    db: Database, *, user_id: str | None = None, limit: int = 200
+    db: Database,
+    *,
+    user_id: str | None = None,
+    limit: int = 200,
+    tag_id: str = "",
+    favorite: bool = False,
 ) -> list[dict[str, Any]]:
     """Chats auflisten (neueste zuerst) inkl. Nachrichtenanzahl und Vorschau.
 
@@ -855,6 +890,14 @@ def list_chats(
     if user_id is not None:
         clauses.append("c.user_id = ?")
         params.append(user_id)
+    if favorite:
+        clauses.append("c.favorite = 1")
+    if tag_id:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM entity_tags et WHERE et.entity_kind = 'chat'"
+            " AND et.entity_id = c.id AND et.tag_id = ?)"
+        )
+        params.append(str(tag_id))
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     params.append(max(1, min(int(limit), 1000)))
     rows = db.query(
@@ -1085,6 +1128,154 @@ def list_custom_chat_skills(db: Database) -> list[dict[str, Any]]:
 
 def delete_custom_chat_skill(db: Database, key: str) -> None:
     db.execute("DELETE FROM custom_chat_skills WHERE key = ?", (key,))
+
+
+# --- Farbige Tags (Plan 02) -------------------------------------------------
+_TAG_SPACE = re.compile(r"\s+")
+
+
+def normalize_tag(text: str) -> str:
+    return _TAG_SPACE.sub(" ", str(text or "").strip()).lower()
+
+
+def tag_key(db: Database, label: str) -> str:
+    """Stabiler, nicht-klartextlicher Schlüssel für den Tag-Namen (HMAC).
+
+    Erlaubt exakte SQL-Filterung, ohne den Tag im Klartext zu speichern. Der
+    HMAC-Schlüssel kommt aus dem Feld-Codec (aus dem Master abgeleitet).
+    """
+    key = getattr(db.codec, "key", b"\x00" * 32) or b"\x00" * 32
+    return hmac.new(key, normalize_tag(label).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def get_or_create_tag(
+    db: Database, *, owner_id: str | None, label: str, color: str = ""
+) -> dict[str, Any]:
+    owner = str(owner_id or "")
+    key = tag_key(db, label)
+    row = db.query_one(
+        "SELECT * FROM tags WHERE owner_id = ? AND tag_key = ?", (owner, key)
+    )
+    if row is not None:
+        if color and color != str(row.get("color") or ""):
+            db.execute("UPDATE tags SET color = ? WHERE id = ?", (color, row["id"]))
+            row["color"] = color
+        return _open_row(db, "tags", row)
+    identifier = new_id()
+    db.execute(
+        "INSERT INTO tags (id, owner_id, tag_key, label, color, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            identifier,
+            owner,
+            key,
+            _seal(db, "tags", "label", label, owner_id=owner_id),
+            color or "#5b9dff",
+            utcnow_iso(),
+        ),
+    )
+    return _open_row(db, "tags", db.query_one("SELECT * FROM tags WHERE id = ?", (identifier,)))
+
+
+def list_tags(db: Database, *, owner_id: str | None = None) -> list[dict[str, Any]]:
+    owner = str(owner_id or "")
+    rows = _open_rows(
+        db, "tags", db.query("SELECT * FROM tags WHERE owner_id = ?", (owner,))
+    )
+    rows.sort(key=lambda item: str(item.get("label") or "").lower())
+    return rows
+
+
+def update_tag(
+    db: Database, tag_id: str, *, owner_id: str | None, label: str | None = None,
+    color: str | None = None,
+) -> None:
+    owner = str(owner_id or "")
+    if color is not None:
+        db.execute(
+            "UPDATE tags SET color = ? WHERE id = ? AND owner_id = ?",
+            (color, tag_id, owner),
+        )
+    if label is not None:
+        db.execute(
+            "UPDATE tags SET label = ?, tag_key = ? WHERE id = ? AND owner_id = ?",
+            (
+                _seal(db, "tags", "label", label, owner_id=owner_id),
+                tag_key(db, label),
+                tag_id,
+                owner,
+            ),
+        )
+
+
+def delete_tag(db: Database, tag_id: str, *, owner_id: str | None = None) -> None:
+    owner = str(owner_id or "")
+    db.execute("DELETE FROM entity_tags WHERE tag_id = ? AND owner_id = ?", (tag_id, owner))
+    db.execute("DELETE FROM tags WHERE id = ? AND owner_id = ?", (tag_id, owner))
+
+
+def set_entity_tags(
+    db: Database,
+    *,
+    owner_id: str | None,
+    entity_kind: str,
+    entity_id: str,
+    tags: list[dict[str, str]],
+) -> None:
+    """Ersetzt die Tags einer Entität durch die übergebene Liste ``[{label,color}]``."""
+    owner = str(owner_id or "")
+    db.execute(
+        "DELETE FROM entity_tags WHERE owner_id = ? AND entity_kind = ? AND entity_id = ?",
+        (owner, entity_kind, entity_id),
+    )
+    for item in tags:
+        label = str(item.get("label") or "").strip()
+        if not label:
+            continue
+        tag = get_or_create_tag(
+            db, owner_id=owner_id, label=label, color=str(item.get("color") or "")
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO entity_tags"
+            " (id, owner_id, entity_kind, entity_id, tag_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (new_id(), owner, entity_kind, entity_id, tag["id"], utcnow_iso()),
+        )
+
+
+def list_entity_tags(
+    db: Database, *, owner_id: str | None, entity_kind: str, entity_id: str
+) -> list[dict[str, Any]]:
+    return tags_for_entities(
+        db, owner_id=owner_id, entity_kind=entity_kind, entity_ids=[entity_id]
+    ).get(str(entity_id), [])
+
+
+def tags_for_entities(
+    db: Database,
+    *,
+    owner_id: str | None,
+    entity_kind: str,
+    entity_ids: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Tags für mehrere Entitäten auf einmal: ``{entity_id: [tag, …]}``."""
+    owner = str(owner_id or "")
+    result: dict[str, list[dict[str, Any]]] = {str(item): [] for item in entity_ids}
+    if not entity_ids:
+        return result
+    placeholders = ",".join("?" for _ in entity_ids)
+    rows = db.query(
+        "SELECT e.entity_id AS entity_id, t.* FROM entity_tags e"
+        " JOIN tags t ON t.id = e.tag_id"
+        f" WHERE e.owner_id = ? AND e.entity_kind = ? AND e.entity_id IN ({placeholders})",
+        (owner, entity_kind, *[str(item) for item in entity_ids]),
+    )
+    opened = _open_rows(db, "tags", rows)
+    for row in opened:
+        result.setdefault(str(row.get("entity_id")), []).append(
+            {"id": row.get("id"), "label": row.get("label"), "color": row.get("color")}
+        )
+    return result
 
 
 # --- Benutzer ---------------------------------------------------------------

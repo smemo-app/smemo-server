@@ -12,6 +12,8 @@
   const filterQ = document.getElementById("filter-q");
   const filterFrom = document.getElementById("filter-from");
   const filterTo = document.getElementById("filter-to");
+  const filterTag = document.getElementById("filter-tag");
+  const filterFav = document.getElementById("filter-fav");
   const filterSort = document.getElementById("filter-sort");
   const filterCount = document.getElementById("filter-count");
   let pollTimer = null;
@@ -86,6 +88,32 @@
     return cell;
   }
 
+  function starButton(session) {
+    const active = !!session.favorite;
+    return S.el("button", {
+      class: "star-button" + (active ? " active" : ""),
+      type: "button",
+      title: active ? "Favorit entfernen" : "Als Favorit markieren",
+      text: active ? "★" : "☆",
+      onclick: async function () {
+        try {
+          await S.jsonPost("/api/sessions/" + session.id, { favorite: !active }, "PATCH");
+          load();
+        } catch (error) { S.toast(error.message, "error"); }
+      },
+    });
+  }
+
+  function tagChips(tags) {
+    const wrap = S.el("span", { class: "tag-chips" });
+    (tags || []).forEach(function (tag) {
+      wrap.appendChild(S.el("span", {
+        class: "tag", style: "background:" + tag.color + ";color:#0b1220", title: tag.label, text: tag.label,
+      }));
+    });
+    return wrap;
+  }
+
   function renderSessions(sessions) {
     tableWrap.replaceChildren();
     if (filterCount) filterCount.textContent = sessions.length + " Aufnahme(n)";
@@ -123,7 +151,11 @@
         })
       );
       body.appendChild(S.el("tr", {},
-        S.el("td", {}, link, session.error ? S.el("div", { class: "error-line", text: session.error }) : null),
+        S.el("td", {},
+          S.el("div", { class: "row" }, starButton(session), link),
+          session.error ? S.el("div", { class: "error-line", text: session.error }) : null,
+          tagChips(session.tags)
+        ),
         statusCell(session),
         S.el("td", { text: S.formatDuration(session.duration_ms) }),
         S.el("td", { text: String(session.segment_count || 0) }),
@@ -181,6 +213,8 @@
     if (q) params.set("q", q);
     if (filterFrom && filterFrom.value) params.set("created_from", filterFrom.value);
     if (filterTo && filterTo.value) params.set("created_to", filterTo.value);
+    if (filterTag && filterTag.value) params.set("tag", filterTag.value);
+    if (filterFav && filterFav.checked) params.set("favorite", "1");
     if (filterSort && filterSort.value) {
       const parts = filterSort.value.split(":");
       params.set("sort", parts[0] || "created_at");
@@ -213,12 +247,24 @@
   }
 
   async function initFilters() {
+    if (filterTag) {
+      try {
+        const data = await S.api("/api/tags");
+        (data.tags || []).forEach(function (tag) {
+          filterTag.appendChild(S.el("option", { value: tag.id, text: tag.label }));
+        });
+      } catch (error) {
+        /* Tag-Liste ist optional */
+      }
+    }
     load();
   }
 
   if (filterQ) filterQ.addEventListener("input", reloadSoon);
   if (filterFrom) filterFrom.addEventListener("change", load);
   if (filterTo) filterTo.addEventListener("change", load);
+  if (filterTag) filterTag.addEventListener("change", load);
+  if (filterFav) filterFav.addEventListener("change", load);
   if (filterSort) filterSort.addEventListener("change", load);
   const resetFilters = document.getElementById("filter-reset");
   if (resetFilters) {
@@ -226,6 +272,8 @@
       if (filterQ) filterQ.value = "";
       if (filterFrom) filterFrom.value = "";
       if (filterTo) filterTo.value = "";
+      if (filterTag) filterTag.value = "";
+      if (filterFav) filterFav.checked = false;
       if (filterSort) filterSort.value = "created_at:desc";
       load();
     });

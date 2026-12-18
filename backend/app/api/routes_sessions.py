@@ -38,7 +38,9 @@ ACTIVE_STATUSES = {"queued", "preparing", "transcribing", "diarizing", "analyzin
 
 
 class SessionPatch(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    favorite: bool | None = None
+    notes: str | None = Field(default=None, max_length=20_000)
 
 
 class SpeakerPatch(BaseModel):
@@ -129,6 +131,12 @@ def session_detail(request: Request, session_id: str) -> dict:
     return {
         "session": session,
         "language_report": _language_report(session),
+        "tags": repo.list_entity_tags(
+            ctx.db,
+            owner_id=session.get("user_id"),
+            entity_kind="session",
+            entity_id=session_id,
+        ),
         "tracks": [
             {
                 "id": track["id"],
@@ -163,6 +171,8 @@ async def list_sessions(
     user: str = Query("", max_length=64),
     sort: str = Query("created_at", max_length=20),
     direction: str = Query("desc", max_length=4),
+    tag: str = Query("", max_length=64),
+    favorite: bool = Query(False),
 ) -> dict:
     ctx = context(request)
     current = current_user(request)
@@ -178,7 +188,17 @@ async def list_sessions(
         # Titel sind versiegelt – SQL-Sortierung nach Titel gibt es nicht mehr.
         sort="created_at" if sort_key == "title" else sort_key,
         direction=direction,
+        tag_id=tag,
+        favorite=favorite,
     )
+    tags_map = repo.tags_for_entities(
+        ctx.db,
+        owner_id=scope,
+        entity_kind="session",
+        entity_ids=[str(item["id"]) for item in sessions],
+    )
+    for item in sessions:
+        item["tags"] = tags_map.get(str(item["id"]), [])
     # Titelsuche läuft auf den bereits autorisierten (eigenen) Zeilen – entschlüsselt
     # im Arbeitsspeicher, nicht per SQL. So bleibt die Suche ohne Klartext-Index.
     needle = (q or "").strip().lower()
@@ -276,7 +296,15 @@ async def get_session(request: Request, session_id: str) -> dict:
 @router.patch("/{session_id}")
 async def patch_session(request: Request, session_id: str, payload: SessionPatch) -> dict:
     _require_session(request, session_id)
-    repo.update_session(context(request).db, session_id, title=payload.title.strip())
+    fields: dict[str, Any] = {}
+    if payload.title is not None:
+        fields["title"] = payload.title.strip()
+    if payload.favorite is not None:
+        fields["favorite"] = int(payload.favorite)
+    if payload.notes is not None:
+        fields["notes"] = payload.notes
+    if fields:
+        repo.update_session(context(request).db, session_id, **fields)
     return session_detail(request, session_id)
 
 

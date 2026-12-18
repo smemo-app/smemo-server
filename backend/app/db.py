@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     original_filename TEXT NOT NULL DEFAULT '',
     diarization_used INTEGER NOT NULL DEFAULT 0,
     speaker_count    INTEGER NOT NULL DEFAULT 0,
+    favorite         INTEGER NOT NULL DEFAULT 0,
+    notes            TEXT NOT NULL DEFAULT '',
     user_id          TEXT,
     created_at       TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
@@ -217,6 +219,9 @@ CREATE TABLE IF NOT EXISTS chats (
     provider   TEXT NOT NULL DEFAULT '',
     model      TEXT NOT NULL DEFAULT '',
     skills     TEXT NOT NULL DEFAULT '',
+    context_session_ids TEXT NOT NULL DEFAULT '',
+    favorite   INTEGER NOT NULL DEFAULT 0,
+    notes      TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -261,6 +266,37 @@ CREATE TABLE IF NOT EXISTS custom_chat_skills (
 );
 
 
+
+-- Farbige Tags (Plan 02): Master je Konto + Zuordnung zu Sessions/Chats
+CREATE TABLE IF NOT EXISTS tags (
+    id         TEXT PRIMARY KEY,
+    owner_id   TEXT,
+    tag_key    TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    color      TEXT NOT NULL DEFAULT '#5b9dff',
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_owner_key ON tags(owner_id, tag_key);
+
+CREATE TABLE IF NOT EXISTS entity_tags (
+    id          TEXT PRIMARY KEY,
+    owner_id    TEXT,
+    entity_kind TEXT NOT NULL,
+    entity_id   TEXT NOT NULL,
+    tag_id      TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_tags_unique
+    ON entity_tags(owner_id, entity_kind, entity_id, tag_id);
+CREATE INDEX IF NOT EXISTS idx_entity_tags_lookup
+    ON entity_tags(owner_id, entity_kind, tag_id);
+
+-- Laufzeit-Einstellungen (Plan 10): u. a. rotierter Share-Token (nur Digest)
+CREATE TABLE IF NOT EXISTS system_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -385,6 +421,23 @@ class Database:
             self.execute(
                 "ALTER TABLE chat_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT ''"
             )
+
+        # Favoriten/Notizen (Plan 02) + Chat-Kontext (Plan 03) nachrüsten.
+        for column, ddl in (
+            ("favorite", "INTEGER NOT NULL DEFAULT 0"),
+            ("notes", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in session_columns:
+                self.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl}")
+
+        chat_columns = {row["name"] for row in self.query("PRAGMA table_info(chats)")}
+        for column, ddl in (
+            ("context_session_ids", "TEXT NOT NULL DEFAULT ''"),
+            ("favorite", "INTEGER NOT NULL DEFAULT 0"),
+            ("notes", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if chat_columns and column not in chat_columns:
+                self.execute(f"ALTER TABLE chats ADD COLUMN {column} {ddl}")
 
         # Indizes auf Migrations-Spalten erst hier anlegen: ältere Datenbanken
         # kennen ``user_id`` noch nicht, ``CREATE INDEX`` würde sonst mit

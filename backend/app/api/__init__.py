@@ -7,6 +7,7 @@ from . import (
     routes_profiles,
     routes_sessions,
     routes_system,
+    routes_tags,
     routes_ui,
     routes_users,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "routes_profiles",
     "routes_sessions",
     "routes_system",
+    "routes_tags",
     "routes_ui",
     "routes_users",
 ]
