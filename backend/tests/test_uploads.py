@@ -39,3 +39,21 @@ def test_resumable_upload_chunks_and_finish(client, wav_bytes, wait_for) -> None
 def test_resumable_upload_rejects_bad_extension(client) -> None:
     response = client.post("/api/uploads", json={"filename": "notiz.txt", "size": 10})
     assert response.status_code == 400
+
+
+def test_upload_returns_before_decode(client, wav_bytes, wait_for) -> None:
+    """Plan 20: Der Upload kehrt sofort zurück; Dekodierung läuft im Hintergrund."""
+    response = client.post(
+        "/api/sessions",
+        files={"file": ("fast.wav", wav_bytes(2.0), "audio/wav")},
+        data={"title": "Fast"},
+    )
+    assert response.status_code == 201, response.text
+    session = response.json()["session"]
+    assert session["status"] in {"queued", "uploaded"}
+    assert session["duration_ms"] == 0
+
+    wait_for(client, session["id"])
+    final = client.get(f"/api/sessions/{session['id']}").json()["session"]
+    assert final["status"] == "completed"
+    assert final["duration_ms"] > 0

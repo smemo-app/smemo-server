@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from .. import repository as repo
-from ..audio import SAMPLE_RATE, build_wav_from_pcm, load_mono_16k, pcm16_duration_ms
+from ..audio import SAMPLE_RATE, build_wav_from_pcm, decode_to_wav16k, load_mono_16k, pcm16_duration_ms
 from ..config import Settings
 from ..crypto import CryptoError
 from ..db import Database
@@ -311,6 +311,31 @@ class PipelineRunner:
                     # Engines/ffmpeg brauchen Klartext – transparent entschlüsseln.
                     prepared.append(
                         PreparedTrack(track=track, wav=self.storage.plain_path(wav))
+                    )
+                    continue
+            # Roh-Upload (Container): hier – im Hintergrund-Worker – dekodieren.
+            source_relative = track.get("source_path")
+            if source_relative:
+                source = self.storage.resolve(source_relative)
+                if source.is_file() and source.stat().st_size > 0:
+                    wav = self.storage.wav_path(session_id, track["id"])
+                    plain_source = self.storage.plain_path(source)
+                    decoded = decode_to_wav16k(plain_source, wav, self.settings)
+                    self.storage.seal_in_place(wav)
+                    if decoded.duration_ms <= 0:
+                        raise PipelineError("Audio enthält keine Samples.")
+                    relative = self.storage.relative(wav)
+                    repo.update_track(
+                        self.db,
+                        track["id"],
+                        wav_path=relative,
+                        duration_ms=decoded.duration_ms,
+                    )
+                    prepared.append(
+                        PreparedTrack(
+                            track={**track, "wav_path": relative, "duration_ms": decoded.duration_ms},
+                            wav=self.storage.plain_path(wav),
+                        )
                     )
                     continue
             pcm_relative = track.get("pcm_path")

@@ -122,7 +122,15 @@ SESSION_FIELDS = {
     "notes",
 }
 
-TRACK_FIELDS = {"role", "position", "pcm_path", "wav_path", "duration_ms", "chunk_seq"}
+TRACK_FIELDS = {
+    "role",
+    "position",
+    "pcm_path",
+    "wav_path",
+    "source_path",
+    "duration_ms",
+    "chunk_seq",
+}
 
 
 def new_id() -> str:
@@ -281,6 +289,7 @@ def add_track(
     position: int,
     pcm_path: str | None = None,
     wav_path: str | None = None,
+    source_path: str | None = None,
     sample_rate: int = 16_000,
     channels: int = 1,
     duration_ms: int = 0,
@@ -290,8 +299,8 @@ def add_track(
     db.execute(
         """
         INSERT INTO tracks (id, session_id, role, position, pcm_path, wav_path,
-                            sample_rate, channels, duration_ms, chunk_seq, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                            source_path, sample_rate, channels, duration_ms, chunk_seq, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
         """,
         (
             identifier,
@@ -300,6 +309,7 @@ def add_track(
             position,
             pcm_path,
             wav_path,
+            source_path,
             sample_rate,
             channels,
             duration_ms,

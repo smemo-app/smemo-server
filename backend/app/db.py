@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     position    INTEGER NOT NULL DEFAULT 0,
     pcm_path    TEXT,
     wav_path    TEXT,
+    source_path TEXT,
     sample_rate INTEGER NOT NULL DEFAULT 16000,
     channels    INTEGER NOT NULL DEFAULT 1,
     duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -484,6 +485,11 @@ class Database:
         cluster_columns = {row["name"] for row in self.query("PRAGMA table_info(speaker_clusters)")}
         if cluster_columns and "person_id" not in cluster_columns:
             self.execute("ALTER TABLE speaker_clusters ADD COLUMN person_id TEXT")
+
+        # Roh-Upload-Pfad je Track (Plan 20: Dekodierung im Hintergrund) nachrüsten.
+        track_columns = {row["name"] for row in self.query("PRAGMA table_info(tracks)")}
+        if track_columns and "source_path" not in track_columns:
+            self.execute("ALTER TABLE tracks ADD COLUMN source_path TEXT")
 
         # Favoriten/Notizen (Plan 02) + Chat-Kontext (Plan 03) nachrüsten.
         for column, ddl in (

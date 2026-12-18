@@ -51,22 +51,97 @@
     setFile(fileInput.files && fileInput.files[0]);
   });
 
+  function csrfHeader() {
+    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
+    return match ? { "X-CSRF-Token": decodeURIComponent(match[1]) } : {};
+  }
+
+  // Upload per XHR (echter Fortschritt); blockiert die Seite nicht.
+  function uploadFormData(formData, onProgress) {
+    return new Promise(function (resolve, reject) {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/sessions");
+      xhr.withCredentials = true;
+      const csrf = csrfHeader();
+      Object.keys(csrf).forEach(function (key) { xhr.setRequestHeader(key, csrf[key]); });
+      xhr.upload.onprogress = function (event) {
+        if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+      };
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try { resolve(JSON.parse(xhr.responseText)); } catch (error) { resolve({}); }
+        } else {
+          let detail = "Upload fehlgeschlagen (" + xhr.status + ").";
+          try { detail = JSON.parse(xhr.responseText).detail || detail; } catch (error) { /* egal */ }
+          reject(new Error(detail));
+        }
+      };
+      xhr.onerror = function () { reject(new Error("Server nicht erreichbar.")); };
+      xhr.send(formData);
+    });
+  }
+
+  // Große Dateien in Chunks (resumierbar); die Verarbeitung läuft im Hintergrund.
+  async function uploadResumable(file, meta, onProgress) {
+    const created = await S.jsonPost("/api/uploads", {
+      filename: file.name,
+      size: file.size,
+      title: meta.title,
+      language: meta.language,
+      speakers: meta.speakers,
+      auto_analyze: meta.autoAnalyze,
+    });
+    const uploadId = created.upload_id;
+    const CHUNK = 4 * 1024 * 1024;
+    let offset = 0;
+    while (offset < file.size) {
+      const blob = file.slice(offset, offset + CHUNK);
+      const response = await fetch("/api/uploads/" + uploadId + "/chunk?offset=" + offset, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: Object.assign({ "Content-Type": "application/octet-stream" }, csrfHeader()),
+        body: blob,
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(function () { return {}; });
+        throw new Error(detail.detail || "Upload-Fehler");
+      }
+      offset += blob.size;
+      if (onProgress) onProgress(offset / file.size);
+    }
+    return S.jsonPost("/api/uploads/" + uploadId + "/finish", {});
+  }
+
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     const file = fileInput.files && fileInput.files[0];
     if (!file) { S.toast("Bitte zuerst eine Audiodatei wählen.", "error"); return; }
-    const data = new FormData();
-    data.append("file", file);
-    data.append("title", document.getElementById("title-input").value);
-    data.append("language", document.getElementById("language-input").value);
-    data.append("auto_analyze", document.getElementById("auto-analyze-input").checked ? "true" : "false");
-    data.append("speakers", String(Math.max(0, Number(document.getElementById("speakers-input").value || 0) || 0)));
+    const title = document.getElementById("title-input").value;
+    const language = document.getElementById("language-input").value;
+    const autoAnalyze = document.getElementById("auto-analyze-input").checked;
+    const speakers = Math.max(0, Number(document.getElementById("speakers-input").value || 0) || 0);
     uploadButton.disabled = true;
     uploadButton.textContent = "Lädt hoch …";
+    const setProgress = function (fraction) {
+      uploadButton.textContent = "Lädt hoch … " + Math.round(fraction * 100) + " %";
+    };
     try {
-      const detail = await S.api("/api/sessions", { method: "POST", body: data });
-      S.toast("Upload erfolgreich – Verarbeitung läuft.", "ok");
-      window.location.href = "/sessions/" + detail.session.id;
+      let detail;
+      if (file.size >= 20 * 1024 * 1024) {
+        detail = await uploadResumable(
+          file, { title: title, language: language, speakers: speakers, autoAnalyze: autoAnalyze }, setProgress
+        );
+      } else {
+        const data = new FormData();
+        data.append("file", file);
+        data.append("title", title);
+        data.append("language", language);
+        data.append("auto_analyze", autoAnalyze ? "true" : "false");
+        data.append("speakers", String(speakers));
+        detail = await uploadFormData(data, setProgress);
+      }
+      S.toast("Upload erfolgreich – Verarbeitung läuft im Hintergrund.", "ok");
+      window.location.href = "/sessions/" + (detail.session ? detail.session.id : "");
     } catch (error) {
       S.toast(error.message, "error");
       uploadButton.disabled = false;

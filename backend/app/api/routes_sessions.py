@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
-from ..audio import SAMPLE_RATE, decode_to_wav16k, mix_audio_files
+from ..audio import SAMPLE_RATE, mix_audio_files
 from ..audio.decode import DecodeError
 from ..crypto import CryptoError
 from ..exporters import FORMATS, export_session
@@ -216,46 +216,29 @@ async def list_sessions(
 
 async def _ingest_uploaded(
     ctx: Any, session_id: str, destination: Path, *, auto_analyze: bool = False
-) -> Any:
-    """Roh-Upload versiegeln, dekodieren (16 kHz mono) und für die Pipeline vorbereiten.
+) -> None:
+    """Roh-Upload versiegeln und einreihen.
 
-    Geteilt von Datei-Upload und resumierbarem Upload (Plan 05). Der Aufrufer
-    startet anschließend ``ctx.runner.start(session_id)``.
+    Die (CPU-lastige) Dekodierung passiert **nicht** hier, sondern im
+    Hintergrund-Worker (``runner._prepare_tracks``) – so kehrt der Upload-Request
+    schnell zurück und der Browser blockiert nicht (Plan 20).
     """
-    settings = ctx.settings
-    # Stufe 2: Roh-Upload verschlüsselt ablegen.
     ctx.storage.seal_in_place(destination)
-    track = repo.add_track(
-        ctx.db, session_id=session_id, role="upload", position=0, sample_rate=SAMPLE_RATE
-    )
-    wav = ctx.storage.wav_path(session_id, track["id"])
-    plain_source = await asyncio.to_thread(ctx.storage.plain_path, destination)
-    decoded = await asyncio.to_thread(decode_to_wav16k, plain_source, wav, settings)
-    ctx.storage.seal_in_place(wav)
-    if decoded.duration_ms <= 0:
-        raise DecodeError("Audio enthält keine Samples.")
-    repo.update_track(
+    relative = ctx.storage.relative(destination)
+    repo.add_track(
         ctx.db,
-        track["id"],
-        wav_path=ctx.storage.relative(wav),
-        duration_ms=decoded.duration_ms,
+        session_id=session_id,
+        role="upload",
+        position=0,
+        source_path=relative,
+        sample_rate=SAMPLE_RATE,
     )
     repo.update_session(
-        ctx.db,
-        session_id,
-        status="queued",
-        stage_message="In Warteschlange ...",
-        progress=1,
-        duration_ms=decoded.duration_ms,
+        ctx.db, session_id, status="queued", stage_message="In Warteschlange ...", progress=1
     )
-    repo.add_event(
-        ctx.db,
-        session_id,
-        f"Upload gespeichert ({decoded.decoder}, {decoded.duration_ms} ms).",
-    )
-    if auto_analyze and settings.auto_analyze_template:
+    repo.add_event(ctx.db, session_id, "Upload gespeichert; Verarbeitung läuft im Hintergrund.")
+    if auto_analyze and ctx.settings.auto_analyze_template:
         repo.add_event(ctx.db, session_id, "Auto-Analyse nach Transkription aktiv.")
-    return decoded
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
