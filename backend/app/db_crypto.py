@@ -38,6 +38,8 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "custom_chat_skills": ("title", "description", "instruction"),
     # Farbige Tags (Plan 02): Bezeichnung versiegelt, Farbe nicht sensibel.
     "tags": ("label",),
+    # Globale Personen (Plan 06): Name/Notiz versiegelt, kein Audio.
+    "people": ("name", "notes"),
     # 2FA-Secret wird mit dem User-KEK versiegelt (kein Klartext in der DB).
     "users": ("totp_secret",),
 }

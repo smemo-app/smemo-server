@@ -1548,3 +1548,108 @@ def update_upload(db: Database, upload_id: str, **fields: Any) -> None:
 
 def delete_upload(db: Database, upload_id: str) -> None:
     db.execute("DELETE FROM uploads WHERE id = ?", (upload_id,))
+
+
+# --- Globale Personen (Plan 06) ---------------------------------------------
+def create_person(db: Database, *, name: str, notes: str = "", person_id: str | None = None) -> dict[str, Any]:
+    identifier = person_id or new_id()
+    now = utcnow_iso()
+    db.execute(
+        "INSERT INTO people (id, name, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        (
+            identifier,
+            _seal(db, "people", "name", name),
+            _seal(db, "people", "notes", notes),
+            now,
+            now,
+        ),
+    )
+    return get_person(db, identifier) or {}
+
+
+def get_person(db: Database, person_id: str) -> dict[str, Any] | None:
+    return _open_row(db, "people", db.query_one("SELECT * FROM people WHERE id = ?", (person_id,)))
+
+
+def list_people(db: Database) -> list[dict[str, Any]]:
+    rows = _open_rows(db, "people", db.query("SELECT * FROM people"))
+    rows.sort(key=lambda item: str(item.get("name") or "").lower())
+    return rows
+
+
+def update_person(
+    db: Database, person_id: str, *, name: str | None = None, notes: str | None = None
+) -> None:
+    fields: dict[str, Any] = {}
+    if name is not None:
+        fields["name"] = _seal(db, "people", "name", name)
+    if notes is not None:
+        fields["notes"] = _seal(db, "people", "notes", notes)
+    if not fields:
+        return
+    fields["updated_at"] = utcnow_iso()
+    assignments = ", ".join(f"{key} = ?" for key in fields)
+    db.execute(f"UPDATE people SET {assignments} WHERE id = ?", (*fields.values(), person_id))
+
+
+def delete_person(db: Database, person_id: str) -> None:
+    db.execute("UPDATE speaker_clusters SET person_id = NULL WHERE person_id = ?", (person_id,))
+    db.execute("DELETE FROM person_aliases WHERE person_id = ?", (person_id,))
+    db.execute("DELETE FROM people WHERE id = ?", (person_id,))
+
+
+def assign_cluster_person(db: Database, cluster_id: str, person_id: str | None) -> dict[str, Any] | None:
+    cluster = get_cluster(db, cluster_id)
+    if cluster is None:
+        return None
+    db.execute("UPDATE speaker_clusters SET person_id = ? WHERE id = ?", (person_id, cluster_id))
+    return cluster
+
+
+def merge_people(
+    db: Database, *, source_ids: list[str], target_id: str
+) -> dict[str, Any] | None:
+    """Mehrere Personen zu einer zusammenführen (dieselbe Person).
+
+    Ordnet Cluster der Quellen der Zielperson zu und setzt die Sprecher-Labels
+    in den betroffenen Sitzungen auf den Zielnamen (Labels sind versiegelt →
+    je Cluster sequenziell).
+    """
+    target = get_person(db, target_id)
+    if target is None:
+        return None
+    name = str(target.get("name") or "")
+    affected: set[str] = set()
+    for source in source_ids:
+        source_id = str(source)
+        if source_id == str(target_id):
+            continue
+        clusters = db.query("SELECT * FROM speaker_clusters WHERE person_id = ?", (source_id,))
+        for cluster in clusters:
+            db.execute(
+                "UPDATE speaker_clusters SET person_id = ? WHERE id = ?",
+                (target_id, cluster["id"]),
+            )
+            set_segment_labels(db, str(cluster["session_id"]), str(cluster["cluster_key"]), name)
+            affected.add(str(cluster["session_id"]))
+        db.execute(
+            "INSERT OR REPLACE INTO person_aliases (alias_id, person_id, created_at) VALUES (?, ?, ?)",
+            (source_id, target_id, utcnow_iso()),
+        )
+        db.execute("DELETE FROM people WHERE id = ?", (source_id,))
+    return {"target": target_id, "sessions": sorted(affected)}
+
+
+def person_stats(db: Database) -> dict[str, dict[str, int]]:
+    rows = db.query(
+        "SELECT person_id, COUNT(DISTINCT session_id) AS sessions,"
+        " COALESCE(SUM(duration_ms), 0) AS duration FROM speaker_clusters"
+        " WHERE person_id IS NOT NULL GROUP BY person_id"
+    )
+    return {
+        str(row["person_id"]): {
+            "sessions": int(row["sessions"]),
+            "duration_ms": int(row["duration"]),
+        }
+        for row in rows
+    }

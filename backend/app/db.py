@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS speaker_clusters (
     cluster_key     TEXT NOT NULL,
     label           TEXT NOT NULL,
     profile_id      TEXT,
+    person_id       TEXT,
     embedding_path  TEXT,
     segment_count   INTEGER NOT NULL DEFAULT 0,
     duration_ms     INTEGER NOT NULL DEFAULT 0,
@@ -298,6 +299,21 @@ CREATE TABLE IF NOT EXISTS system_settings (
     updated_at TEXT NOT NULL
 );
 
+-- Globale Personen (Plan 06): admin-verwaltet, für Nutzer nicht einsehbar.
+CREATE TABLE IF NOT EXISTS people (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL DEFAULT '',
+    notes      TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS person_aliases (
+    alias_id   TEXT PRIMARY KEY,
+    person_id  TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 -- Resumierbare Uploads (Plan 05): Chunks werden serverseitig zusammengesetzt.
 CREATE TABLE IF NOT EXISTS uploads (
     id           TEXT PRIMARY KEY,
@@ -438,6 +454,11 @@ class Database:
             self.execute(
                 "ALTER TABLE chat_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT ''"
             )
+
+        # Globale Personenzuordnung (Plan 06) an Sprecher-Clustern nachrüsten.
+        cluster_columns = {row["name"] for row in self.query("PRAGMA table_info(speaker_clusters)")}
+        if cluster_columns and "person_id" not in cluster_columns:
+            self.execute("ALTER TABLE speaker_clusters ADD COLUMN person_id TEXT")
 
         # Favoriten/Notizen (Plan 02) + Chat-Kontext (Plan 03) nachrüsten.
         for column, ddl in (

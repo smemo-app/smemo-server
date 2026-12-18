@@ -35,6 +35,7 @@ PRIMARY_KEYS = {
     "chat_attachments": "id",
     "custom_chat_skills": "key",
     "tags": "id",
+    "people": "id",
     "users": "id",
 }
 
@@ -51,6 +52,7 @@ OWNER_COLUMNS = {
     "chat_attachments": "chat_id",
     "custom_chat_skills": "",
     "tags": "owner_id",
+    "people": "",
     "users": "id",
 }
 
