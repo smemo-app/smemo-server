@@ -88,6 +88,11 @@ class PasswordChange(BaseModel):
     new_password: str = Field(min_length=8, max_length=256)
 
 
+class PreferencesUpdate(BaseModel):
+    # Anzahl der „letzten“ Sessions, die im Chat-Kontext oben angezeigt werden.
+    context_latest_limit: int = Field(default=5, ge=1, le=50)
+
+
 class TotpEnableRequest(BaseModel):
     """Code aus der Authenticator-App zum Abschließen der Einrichtung."""
 
@@ -370,6 +375,19 @@ async def change_password(request: Request, payload: PasswordChange) -> dict:
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return {"ok": True}
+
+
+@router.patch("/auth/preferences")
+async def update_preferences(request: Request, payload: PreferencesUpdate) -> dict:
+    """Eigene Einstellungen (u. a. Anzahl der „letzten“ Sessions im Chat-Kontext)."""
+    user = _account_user(request)
+    repo.update_user(
+        context(request).db,
+        str(user["id"]),
+        context_latest_limit=int(payload.context_latest_limit),
+    )
+    fresh = repo.get_user(context(request).db, str(user["id"])) or {}
+    return {"preferences": {"context_latest_limit": int(fresh.get("context_latest_limit") or 5)}}
 
 
 @router.get("/auth/logins")

@@ -123,6 +123,7 @@ SESSION_FIELDS = {
     "speaker_count",
     "favorite",
     "notes",
+    "folder_id",
 }
 
 TRACK_FIELDS = {
@@ -212,6 +213,8 @@ def list_sessions(
     direction: str = "desc",
     tag_id: str = "",
     favorite: bool = False,
+    folder_id: str | None = None,
+    root_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Sessions auflisten – mit Datumsbereich, Benutzer und Sortierung.
 
@@ -229,6 +232,11 @@ def list_sessions(
         params.append(user_id)
     if favorite:
         clauses.append("s.favorite = 1")
+    if folder_id is not None:
+        clauses.append("s.folder_id = ?")
+        params.append(str(folder_id))
+    elif root_only:
+        clauses.append("s.folder_id IS NULL")
     if tag_id:
         clauses.append(
             "EXISTS (SELECT 1 FROM entity_tags et WHERE et.entity_kind = 'session'"
@@ -287,6 +295,80 @@ def update_session(db: Database, session_id: str, **fields: Any) -> None:
 
 def delete_session(db: Database, session_id: str) -> None:
     db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+
+
+# --- Ordner (Dateiverwaltung) ------------------------------------------------
+FOLDER_FIELDS = {"name", "parent_id"}
+
+
+def create_folder(
+    db: Database,
+    *,
+    name: str,
+    parent_id: str | None = None,
+    owner_id: str | None = None,
+    folder_id: str | None = None,
+) -> dict[str, Any]:
+    identifier = folder_id or new_id()
+    now = utcnow_iso()
+    db.execute(
+        "INSERT INTO folders (id, owner_id, name, parent_id, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            identifier,
+            str(owner_id or ""),
+            _seal(db, "folders", "name", str(name or ""), owner_id=owner_id),
+            str(parent_id) if parent_id else None,
+            now,
+            now,
+        ),
+    )
+    return get_folder(db, identifier) or {}
+
+
+def get_folder(db: Database, folder_id: str) -> dict[str, Any] | None:
+    return _open_row(
+        db, "folders", db.query_one("SELECT * FROM folders WHERE id = ?", (folder_id,))
+    )
+
+
+def list_folders(db: Database, *, owner_id: str | None = None) -> list[dict[str, Any]]:
+    owner = str(owner_id or "")
+    rows = db.query("SELECT * FROM folders WHERE owner_id = ?", (owner,))
+    return _open_rows(db, "folders", rows)
+
+
+def update_folder(db: Database, folder_id: str, **fields: Any) -> None:
+    updates = {key: value for key, value in fields.items() if key in FOLDER_FIELDS}
+    if not updates:
+        return
+    owner = folder_owner(db, folder_id)
+    updates = _seal_fields(db, "folders", updates, owner_id=owner)
+    if "parent_id" in updates:
+        updates["parent_id"] = str(updates["parent_id"]) if updates["parent_id"] else None
+    updates["updated_at"] = utcnow_iso()
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(
+        f"UPDATE folders SET {assignments} WHERE id = ?", (*updates.values(), folder_id)
+    )
+
+
+def folder_owner(db: Database, folder_id: str | None) -> str | None:
+    if not folder_id:
+        return None
+    row = db.query_one("SELECT owner_id FROM folders WHERE id = ?", (str(folder_id),))
+    return str((row or {}).get("owner_id") or "") or None
+
+
+def delete_folder(db: Database, folder_id: str) -> None:
+    """Ordner löschen: Unterordner und Aufnahmen wandern in den Elternordner."""
+    folder = db.query_one("SELECT parent_id, owner_id FROM folders WHERE id = ?", (folder_id,))
+    if folder is None:
+        return
+    parent = folder.get("parent_id") or None
+    db.execute("UPDATE folders SET parent_id = ? WHERE parent_id = ?", (parent, folder_id))
+    db.execute("UPDATE sessions SET folder_id = ? WHERE folder_id = ?", (parent, folder_id))
+    db.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
 
 
 # --- Tracks -----------------------------------------------------------------
@@ -1218,7 +1300,7 @@ def tag_key(db: Database, label: str) -> str:
 
 
 def get_or_create_tag(
-    db: Database, *, owner_id: str | None, label: str, color: str = ""
+    db: Database, *, owner_id: str | None, label: str
 ) -> dict[str, Any]:
     owner = str(owner_id or "")
     key = tag_key(db, label)
@@ -1226,20 +1308,16 @@ def get_or_create_tag(
         "SELECT * FROM tags WHERE owner_id = ? AND tag_key = ?", (owner, key)
     )
     if row is not None:
-        if color and color != str(row.get("color") or ""):
-            db.execute("UPDATE tags SET color = ? WHERE id = ?", (color, row["id"]))
-            row["color"] = color
         return _open_row(db, "tags", row)
     identifier = new_id()
     db.execute(
-        "INSERT INTO tags (id, owner_id, tag_key, label, color, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO tags (id, owner_id, tag_key, label, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
         (
             identifier,
             owner,
             key,
             _seal(db, "tags", "label", label, owner_id=owner_id),
-            color or "#5b9dff",
             utcnow_iso(),
         ),
     )
@@ -1256,15 +1334,9 @@ def list_tags(db: Database, *, owner_id: str | None = None) -> list[dict[str, An
 
 
 def update_tag(
-    db: Database, tag_id: str, *, owner_id: str | None, label: str | None = None,
-    color: str | None = None,
+    db: Database, tag_id: str, *, owner_id: str | None, label: str | None = None
 ) -> None:
     owner = str(owner_id or "")
-    if color is not None:
-        db.execute(
-            "UPDATE tags SET color = ? WHERE id = ? AND owner_id = ?",
-            (color, tag_id, owner),
-        )
     if label is not None:
         db.execute(
             "UPDATE tags SET label = ?, tag_key = ? WHERE id = ? AND owner_id = ?",
@@ -1291,7 +1363,7 @@ def set_entity_tags(
     entity_id: str,
     tags: list[dict[str, str]],
 ) -> None:
-    """Ersetzt die Tags einer Entität durch die übergebene Liste ``[{label,color}]``."""
+    """Ersetzt die Tags einer Entität durch die übergebene Liste ``[{label}]``."""
     owner = str(owner_id or "")
     db.execute(
         "DELETE FROM entity_tags WHERE owner_id = ? AND entity_kind = ? AND entity_id = ?",
@@ -1301,9 +1373,7 @@ def set_entity_tags(
         label = str(item.get("label") or "").strip()
         if not label:
             continue
-        tag = get_or_create_tag(
-            db, owner_id=owner_id, label=label, color=str(item.get("color") or "")
-        )
+        tag = get_or_create_tag(db, owner_id=owner_id, label=label)
         db.execute(
             "INSERT OR IGNORE INTO entity_tags"
             " (id, owner_id, entity_kind, entity_id, tag_id, created_at)"
@@ -1342,7 +1412,7 @@ def tags_for_entities(
     opened = _open_rows(db, "tags", rows)
     for row in opened:
         result.setdefault(str(row.get("entity_id")), []).append(
-            {"id": row.get("id"), "label": row.get("label"), "color": row.get("color")}
+            {"id": row.get("id"), "label": row.get("label")}
         )
     return result
 
@@ -1360,6 +1430,7 @@ USER_FIELDS = {
     "totp_secret",
     "totp_enabled",
     "totp_confirmed_at",
+    "context_latest_limit",
 }
 
 

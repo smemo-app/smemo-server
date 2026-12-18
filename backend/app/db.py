@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     favorite         INTEGER NOT NULL DEFAULT 0,
     notes            TEXT NOT NULL DEFAULT '',
     user_id          TEXT,
+    folder_id        TEXT,
     created_at       TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
     completed_at     TEXT
@@ -110,6 +111,7 @@ CREATE TABLE IF NOT EXISTS users (
     totp_secret    TEXT NOT NULL DEFAULT '',
     totp_enabled   INTEGER NOT NULL DEFAULT 0,
     totp_confirmed_at TEXT NOT NULL DEFAULT '',
+    context_latest_limit INTEGER NOT NULL DEFAULT 5,
     created_at     TEXT NOT NULL,
     last_login     TEXT
 );
@@ -275,7 +277,19 @@ CREATE TABLE IF NOT EXISTS custom_chat_skills (
 
 
 
--- Farbige Tags (Plan 02): Master je Konto + Zuordnung zu Sessions/Chats
+-- Ordner (Plan: Dateiverwaltung): nur Metadaten; Dateien bleiben im Storage.
+-- ``parent_id`` erlaubt verschachtelte Ordner (Baum je Besitzer).
+CREATE TABLE IF NOT EXISTS folders (
+    id         TEXT PRIMARY KEY,
+    owner_id   TEXT,
+    name       TEXT NOT NULL DEFAULT '',
+    parent_id  TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_folders_owner ON folders(owner_id, parent_id);
+
+-- Tags (Plan 02): Master je Konto + Zuordnung zu Sessions/Chats
 CREATE TABLE IF NOT EXISTS tags (
     id         TEXT PRIMARY KEY,
     owner_id   TEXT,
@@ -472,6 +486,9 @@ class Database:
         # Admin-Bootstrap übernommen.
         if "user_id" not in session_columns:
             self.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
+        # Ordner-Zuordnung (Dateiverwaltung) für bestehende Datenbanken.
+        if "folder_id" not in session_columns:
+            self.execute("ALTER TABLE sessions ADD COLUMN folder_id TEXT")
         # Bestehende, abgeschlossene Sessions gelten als vollständig.
         self.execute("UPDATE sessions SET progress = 100 WHERE status = 'completed' AND progress = 0")
 
@@ -481,6 +498,7 @@ class Database:
             ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
             ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
             ("totp_confirmed_at", "TEXT NOT NULL DEFAULT ''"),
+            ("context_latest_limit", "INTEGER NOT NULL DEFAULT 5"),
         ):
             if column not in user_columns:
                 self.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")

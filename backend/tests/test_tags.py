@@ -9,23 +9,20 @@ def _chat(client, title: str = "Chat") -> str:
     return client.post("/api/chats", json={"title": title}).json()["chat"]["id"]
 
 
-def test_tag_create_list_and_color(client) -> None:
-    created = client.post("/api/tags", json={"label": "Wichtig", "color": "#ff0000"})
+def test_tag_create_list(client) -> None:
+    created = client.post("/api/tags", json={"label": "Wichtig"})
     assert created.status_code == 201, created.text
     tag = created.json()["tag"]
     assert tag["label"] == "Wichtig"
-    assert tag["color"] == "#ff0000"
+    # Tags haben keine Farbe mehr.
+    assert set(tag) == {"id", "label"}
 
     listing = client.get("/api/tags").json()["tags"]
     assert any(item["id"] == tag["id"] for item in listing)
 
-    # Ungültige Farbe fällt auf den Standard zurück.
-    other = client.post("/api/tags", json={"label": "Ohne Farbe", "color": "kaputt"}).json()["tag"]
-    assert other["color"] == "#5b9dff"
-
 
 def test_tag_label_is_sealed(client, settings) -> None:
-    client.post("/api/tags", json={"label": "GEHEIM-TAG", "color": "#00ff00"})
+    client.post("/api/tags", json={"label": "GEHEIM-TAG"})
     connection = sqlite3.connect(str(settings.db_path))
     try:
         rows = connection.execute("SELECT label FROM tags").fetchall()
@@ -37,12 +34,12 @@ def test_tag_label_is_sealed(client, settings) -> None:
 
 
 def test_chat_tags_filter_and_favorite(client) -> None:
-    tag = client.post("/api/tags", json={"label": "Projekt", "color": "#123456"}).json()["tag"]
+    tag = client.post("/api/tags", json={"label": "Projekt"}).json()["tag"]
     chat_id = _chat(client, "Mit Tag")
 
     set_result = client.put(
         f"/api/chats/{chat_id}/tags",
-        json={"tags": [{"label": "Projekt", "color": "#123456"}, {"label": "Ideen", "color": "#654321"}]},
+        json={"tags": [{"label": "Projekt"}, {"label": "Ideen"}]},
     )
     assert set_result.status_code == 200, set_result.text
     assert {t["label"] for t in set_result.json()["tags"]} == {"Projekt", "Ideen"}
@@ -89,7 +86,7 @@ def test_session_favorite_and_notes(client, wav_bytes, settings) -> None:
 
 
 def test_tags_key_maintenance_runs(client) -> None:
-    client.post("/api/tags", json={"label": "Check", "color": "#abcdef"})
+    client.post("/api/tags", json={"label": "Check"})
     ctx = client.app.state.context
     from app.key_maintenance import KeyMaintenance
 

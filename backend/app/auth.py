@@ -128,6 +128,7 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
         "last_login": user.get("last_login"),
         "totp_enabled": bool(user.get("totp_enabled")),
         "totp_confirmed_at": user.get("totp_confirmed_at") or "",
+        "context_latest_limit": int(user.get("context_latest_limit") or 5),
     }
 
 

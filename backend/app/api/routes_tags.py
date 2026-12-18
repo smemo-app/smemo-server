@@ -1,8 +1,7 @@
-"""Farbige Tags für Aufnahmen und Chats (Plan 02)."""
+"""Tags für Aufnahmen und Chats (Plan 02) – ohne Farbe, nur eigene Tags."""
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -13,18 +12,13 @@ from .deps import can_access_chat, can_access_session, context, current_user
 
 router = APIRouter(prefix="/api", tags=["tags"])
 
-_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-DEFAULT_COLOR = "#5b9dff"
-
 
 class TagCreate(BaseModel):
     label: str = Field(min_length=1, max_length=50)
-    color: str = Field(default="", max_length=9)
 
 
 class TagUpdate(BaseModel):
     label: str = Field(min_length=1, max_length=50)
-    color: str = Field(default="", max_length=9)
 
 
 class TagsSet(BaseModel):
@@ -38,13 +32,8 @@ def _owner_id(request: Request) -> str | None:
     return str(user.get("id") or "")
 
 
-def _clean_color(value: str) -> str:
-    text = (value or "").strip()
-    return text if _COLOR_RE.match(text) else DEFAULT_COLOR
-
-
 def _public(row: dict[str, Any]) -> dict[str, Any]:
-    return {"id": row.get("id"), "label": row.get("label"), "color": row.get("color")}
+    return {"id": row.get("id"), "label": row.get("label")}
 
 
 @router.get("/tags")
@@ -59,7 +48,6 @@ async def create_tag(request: Request, payload: TagCreate) -> dict:
         context(request).db,
         owner_id=_owner_id(request),
         label=payload.label.strip(),
-        color=_clean_color(payload.color),
     )
     return {"tag": _public(tag)}
 
@@ -71,7 +59,6 @@ async def update_tag(request: Request, tag_id: str, payload: TagUpdate) -> dict:
         tag_id,
         owner_id=_owner_id(request),
         label=payload.label.strip(),
-        color=_clean_color(payload.color),
     )
     tags = repo.list_tags(context(request).db, owner_id=_owner_id(request))
     for tag in tags:
@@ -111,7 +98,7 @@ def _normalized(payload: TagsSet) -> list[dict[str, str]]:
         if key in labels:
             continue
         labels.add(key)
-        seen.append({"label": label, "color": _clean_color(str(item.get("color") or ""))})
+        seen.append({"label": label})
     return seen
 
 

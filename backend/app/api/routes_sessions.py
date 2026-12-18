@@ -176,12 +176,19 @@ async def list_sessions(
     direction: str = Query("desc", max_length=4),
     tag: str = Query("", max_length=64),
     favorite: bool = Query(False),
+    folder: str = Query("", max_length=64),
 ) -> dict:
     ctx = context(request)
     current = current_user(request)
     # Jeder sieht nur eigene Aufnahmen – auch Admins. Altbetrieb (ohne Konten): alles.
     scope = None if current is None else str(current.get("id") or "")
     sort_key = sort if (sort in repo.SESSION_SORT_COLUMNS or sort == "title") else "created_at"
+    folder_id: str | None = None
+    root_only = False
+    if folder == "root":
+        root_only = True
+    elif folder:
+        folder_id = folder
     sessions = repo.list_sessions(
         ctx.db,
         user_id=scope,
@@ -193,6 +200,8 @@ async def list_sessions(
         direction=direction,
         tag_id=tag,
         favorite=favorite,
+        folder_id=folder_id,
+        root_only=root_only,
     )
     tags_map = repo.tags_for_entities(
         ctx.db,
