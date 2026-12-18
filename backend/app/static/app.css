@@ -676,6 +676,63 @@ button.nav-link:hover { color: var(--text); }
 tbody tr.dragging { opacity: 0.5; }
 #batch-move-target { max-width: 220px; }
 
+/* --- Datei-Baum (Ordner + Aufnahmen zusammen) ---------------------------- */
+.file-tree { display: flex; flex-direction: column; gap: 2px; }
+.tree-node { display: flex; flex-direction: column; gap: 2px; }
+.tree-children { display: flex; flex-direction: column; gap: 2px; }
+.tree-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.tree-row:hover { background: var(--panel-2); }
+.tree-row.selected {
+  background: rgba(91, 157, 255, 0.16);
+  border-color: rgba(91, 157, 255, 0.4);
+}
+.tree-row.drop-target {
+  border-color: var(--accent);
+  background: rgba(91, 157, 255, 0.12);
+}
+.tree-row.dragging { opacity: 0.5; }
+.tree-row.folder-row { cursor: pointer; }
+.tree-toggle {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  width: 18px;
+  padding: 0;
+  text-align: center;
+}
+.tree-icon { width: 18px; text-align: center; }
+.tree-label {
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 42ch;
+}
+a.tree-label:hover { text-decoration: underline; }
+.tree-count { font-size: 11px; }
+.tree-meta { font-size: 12px; white-space: nowrap; }
+.tree-actions { margin-left: auto; display: flex; gap: 4px; }
+.tree-actions .button { padding: 3px 8px; font-size: 12px; }
+
+/* Kleine Layout-Helfer (statt Inline-Styles, die die CSP blockiert). */
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
+.mb-8 { margin-bottom: 8px; }
+.my-8 { margin: 8px 0; }
+.between { justify-content: space-between; align-items: center; }
+.text-12 { font-size: 12px; }
+
 /* --- Chat-Kontext-Baum (Ordner + „Letzte N") ----------------------------- */
 .context-limit-row { display: flex; align-items: center; gap: 8px; }
 .context-limit-input { width: 68px; }

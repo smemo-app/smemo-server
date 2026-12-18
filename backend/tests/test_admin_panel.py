@@ -82,3 +82,51 @@ def test_dashboard_is_admin_only_in_multi_user(users_client: TestClient) -> None
     users_client.post("/api/auth/logout")
     users_client.post("/api/auth/login", json={"username": "anna", "password": USER_PASSWORD})
     assert users_client.get("/api/dashboard").status_code == 403
+
+
+def test_dashboard_survives_deleted_session_events(
+    users_client: TestClient, wav_bytes, wait_for
+) -> None:
+    """Gelöschte Aufnahmen dürfen das Dashboard nicht mehr sprengen.
+
+    Früher blieben die versiegelten ``events`` einer gelöschten Session als
+    Waisen zurück. Ohne Session ließ sich die Meldung keinem Besitzer-Schlüssel
+    mehr zuordnen, die Entschlüsselung schlug fehl und das Dashboard antwortete
+    mit 500. Regressionstest für genau diesen Fall.
+    """
+    users_client.post(
+        "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+    )
+    csrf = {"X-CSRF-Token": users_client.cookies.get("smemo_csrf") or ""}
+    created = users_client.post(
+        "/api/users",
+        json={"username": "anna", "password": USER_PASSWORD, "role": "user"},
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+
+    users_client.post("/api/auth/logout")
+    users_client.post(
+        "/api/auth/login", json={"username": "anna", "password": USER_PASSWORD}
+    )
+    csrf = {"X-CSRF-Token": users_client.cookies.get("smemo_csrf") or ""}
+    uploaded = users_client.post(
+        "/api/sessions",
+        files={"file": ("aufnahme.wav", wav_bytes(2.0), "audio/wav")},
+        data={"title": "Annas Aufnahme", "language": "de"},
+        headers=csrf,
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    session_id = uploaded.json()["session"]["id"]
+    wait_for(users_client, session_id)
+
+    deleted = users_client.delete(f"/api/sessions/{session_id}", headers=csrf)
+    assert deleted.status_code == 204, deleted.text
+
+    users_client.post("/api/auth/logout")
+    users_client.post(
+        "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+    )
+    dashboard = users_client.get("/api/dashboard")
+    assert dashboard.status_code == 200, dashboard.text
+    assert dashboard.json()["events"] == []

@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 import uuid
 from pathlib import Path
 from typing import Any
 
+from .crypto.errors import CryptoError
 from .db import Database
 from .db_crypto import sealed_columns
 from .utils import utcnow_iso
+
+logger = logging.getLogger(__name__)
 
 
 def _seal(
@@ -96,7 +100,18 @@ def _open_row(db: Database, table: str, row: dict[str, Any] | None) -> dict[str,
     owner = owner_for_row(db, table, row)
     for column in sealed_columns(table):
         if column in row:
-            row[column] = db.codec.open(table, column, row[column], owner_id=owner)
+            try:
+                row[column] = db.codec.open(table, column, row[column], owner_id=owner)
+            except CryptoError:
+                # Ein einzelner nicht entschlüsselbarer Wert (z. B. Waise nach
+                # gelöschter Session) darf keine ganze Liste/Übersicht sprengen.
+                logger.warning(
+                    "Versiegelter Wert konnte nicht entschlüsselt werden: %s.%s (owner=%s)",
+                    table,
+                    column,
+                    owner or "-",
+                )
+                row[column] = ""
     return row
 
 
@@ -294,6 +309,21 @@ def update_session(db: Database, session_id: str, **fields: Any) -> None:
 
 
 def delete_session(db: Database, session_id: str) -> None:
+    """Session samt abhängiger Zeilen löschen.
+
+    ``tracks``/``segments``/``speaker_clusters``/``analyses`` hängen per
+    ``ON DELETE CASCADE`` an der Session. ``events``, ``uploads``,
+    ``rag_index_state`` und die Session-Tags haben (noch) keinen Fremdschlüssel –
+    sie blieben sonst als Waisen zurück. Besonders ``events`` brach danach das
+    Dashboard: Die versiegelte Meldung ließ sich ohne die Session keinem
+    Schlüssel mehr zuordnen (Entschlüsselung schlug fehl).
+    """
+    for table in ("events", "uploads", "rag_index_state"):
+        db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+    db.execute(
+        "DELETE FROM entity_tags WHERE entity_kind = 'session' AND entity_id = ?",
+        (session_id,),
+    )
     db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
 
@@ -887,8 +917,18 @@ def list_events(db: Database, session_id: str, limit: int = 100) -> list[dict[st
 
 
 def recent_events(db: Database, limit: int = 15) -> list[dict[str, Any]]:
-    """Die jüngsten Ereignisse über alle Sessions (für das Dashboard)."""
-    rows = db.query("SELECT * FROM events ORDER BY id DESC LIMIT ?", (max(1, int(limit)),))
+    """Die jüngsten Ereignisse über alle Sessions (für das Dashboard).
+
+    Der Join auf ``sessions`` blendet Waisen-Ereignisse (Session gelöscht) aus:
+    Ohne Session lässt sich die versiegelte Meldung keinem Besitzer-Schlüssel
+    mehr zuordnen und würde die Entschlüsselung (und damit das Dashboard) mit
+    einem Fehler abbrechen.
+    """
+    rows = db.query(
+        "SELECT e.* FROM events e JOIN sessions s ON s.id = e.session_id"
+        " ORDER BY e.id DESC LIMIT ?",
+        (max(1, int(limit)),),
+    )
     return _open_rows(db, "events", rows)
 
 

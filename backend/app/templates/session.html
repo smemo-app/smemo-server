@@ -69,12 +69,12 @@
       </label>
     </div>
     <div class="tag-editor" id="tag-editor"></div>
-    <div class="tag-input-row" style="margin-top: 8px">
+    <div class="tag-input-row mt-8">
       <input type="text" id="tag-input" list="tag-suggestions" placeholder="{{ t('session.tag_add') }}" maxlength="50" autocomplete="off" />
       <datalist id="tag-suggestions"></datalist>
       <button type="button" class="button" id="tag-add">{{ t("common.add") }}</button>
     </div>
-    <label style="margin-top: 12px">{{ t("session.notes") }}
+    <label class="mt-12">{{ t("session.notes") }}
       <textarea id="session-notes" rows="3" placeholder="{{ t('session.notes_placeholder') }}"></textarea>
     </label>
   </section>

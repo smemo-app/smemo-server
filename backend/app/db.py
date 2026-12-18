@@ -399,7 +399,7 @@ CREATE TABLE IF NOT EXISTS uploads (
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     level      TEXT NOT NULL DEFAULT 'info',
     message    TEXT NOT NULL,
     created_at TEXT NOT NULL

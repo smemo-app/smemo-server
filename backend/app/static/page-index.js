@@ -1,4 +1,4 @@
-/* Übersicht: Upload + Session-Liste. */
+/* Übersicht: Upload + Datei-Baum (Ordner und Aufnahmen zusammen). */
 (function () {
   "use strict";
   const S = window.Smemo;
@@ -7,7 +7,6 @@
   const fileLabel = document.getElementById("file-label");
   const form = document.getElementById("upload-form");
   const uploadButton = document.getElementById("upload-button");
-  const tableWrap = document.getElementById("session-table");
   const activeTable = document.getElementById("active-sessions");
   const filterQ = document.getElementById("filter-q");
   const filterFrom = document.getElementById("filter-from");
@@ -21,13 +20,17 @@
   const batchMoveGroup = document.getElementById("batch-move-group");
   const batchMoveTarget = document.getElementById("batch-move-target");
   const batchMoveButton = document.getElementById("batch-move");
-  const folderTree = document.getElementById("folder-tree");
+  const fileTree = document.getElementById("file-tree");
+  const folderHint = document.getElementById("folder-selection-hint");
   const selected = new Set();
   let pollTimer = null;
   let searchTimer = null;
-  // Ordner-Verwaltung: flache Liste vom Server, Filter "", "root" oder Ordner-ID.
+  // Datei-Baum: Ordner + Aufnahmen zusammen. Ordner sind standardmäßig offen;
+  // ``collapsed`` merkt sich nur die zugeklappten (bleibt beim Neuladen erhalten).
   let folders = [];
-  let folderFilter = "";
+  let sessions = [];
+  let collapsed = new Set();
+  let selectedFolder = "";
   let dragSessionId = "";
 
   function setFile(file) {
@@ -153,25 +156,12 @@
     } catch (error) {
       S.toast(error.message, "error");
       uploadButton.disabled = false;
-      uploadButton.textContent = "Hochladen & transkribieren";
+      uploadButton.textContent = S.t("index.upload_button");
     }
   });
 
-  function statusCell(session) {
-    const cell = S.el("td", {},
-      S.el("span", { class: S.badgeClass(session.status), text: S.statusLabel(session.status) })
-    );
-    if (S.isActive(session.status)) {
-      const percent = Number(session.progress || 0);
-      const fill = S.el("div", { class: "mini-fill" });
-      fill.style.width = Math.max(3, Math.min(100, percent)) + "%";
-      cell.appendChild(S.el("div", { class: "mini-progress" }, fill));
-      cell.appendChild(S.el("div", {
-        class: "muted",
-        text: (session.stage_message || S.t("index.running_short")) + " · " + percent + " %",
-      }));
-    }
-    return cell;
+  function statusBadge(session) {
+    return S.el("span", { class: S.badgeClass(session.status), text: S.statusLabel(session.status) });
   }
 
   function starButton(session) {
@@ -181,7 +171,8 @@
       type: "button",
       title: active ? S.t("index.fav_remove") : S.t("index.fav_add"),
       text: active ? "★" : "☆",
-      onclick: async function () {
+      onclick: async function (event) {
+        event.stopPropagation();
         try {
           await S.jsonPost("/api/sessions/" + session.id, { favorite: !active }, "PATCH");
           load();
@@ -193,114 +184,15 @@
   function tagChips(tags) {
     const wrap = S.el("span", { class: "tag-chips" });
     (tags || []).forEach(function (tag) {
-      wrap.appendChild(S.el("span", {
-        class: "tag", title: tag.label, text: tag.label,
-      }));
+      wrap.appendChild(S.el("span", { class: "tag", title: tag.label, text: tag.label }));
     });
     return wrap;
   }
 
-  function renderSessions(sessions) {
-    tableWrap.replaceChildren();
-    if (filterCount) filterCount.textContent = sessions.length + " " + S.t("index.count_unit");
-    if (!sessions.length) {
-      tableWrap.appendChild(S.el("p", { class: "muted", text: S.t("index.no_match") }));
-      return;
-    }
-    const table = S.el("table");
-    const selectAll = S.el("input", {
-      type: "checkbox", title: S.t("index.select_all"),
-      onChange: function () {
-        if (selectAll.checked) sessions.forEach(function (s) { selected.add(s.id); });
-        else selected.clear();
-        renderSessions(sessions);
-        updateBatchCount();
-      },
-    });
-    const header = S.el("tr", {},
-      S.el("th", {}, selectAll),
-      S.el("th", { text: S.t("index.table_title") }),
-      S.el("th", { text: S.t("index.table_status") }),
-      S.el("th", { text: S.t("index.table_duration") }),
-      S.el("th", { text: S.t("index.table_segments") }),
-      S.el("th", { text: S.t("index.table_created") }),
-      S.el("th", { text: "" })
-    );
-    table.appendChild(S.el("thead", {}, header));
-    const body = S.el("tbody");
-    sessions.forEach(function (session) {
-      const link = S.el("a", { href: "/sessions/" + session.id, text: session.title || S.t("index.untitled") });
-      const actions = S.el("div", { class: "row" },
-        S.el("a", { class: "button ghost", href: "/sessions/" + session.id, text: S.t("common.open") }),
-        S.el("button", {
-          class: "button ghost",
-          type: "button",
-          text: S.t("common.rename"),
-          onclick: async function () {
-            const next = window.prompt(S.t("index.rename_prompt"), session.title || "");
-            if (next === null || !next.trim() || next.trim() === session.title) return;
-            try {
-              await S.jsonPost("/api/sessions/" + session.id, { title: next.trim() }, "PATCH");
-              S.toast(S.t("index.renamed"), "ok");
-              await reloadAll();
-            } catch (error) { S.toast(error.message, "error"); }
-          },
-        }),
-        S.el("button", {
-          class: "button danger",
-          type: "button",
-          text: S.t("common.delete"),
-          onclick: async function () {
-            if (!window.confirm(S.t("index.confirm_delete"))) return;
-            try {
-              await S.api("/api/sessions/" + session.id, { method: "DELETE" });
-              S.toast(S.t("index.deleted"), "ok");
-              load();
-            } catch (error) { S.toast(error.message, "error"); }
-          },
-        })
-      );
-      const row = S.el("tr", { draggable: "true" },
-        S.el("td", {}, S.el("input", {
-          type: "checkbox", checked: selected.has(session.id) ? "checked" : null,
-          onChange: function (event) {
-            if (event.target.checked) selected.add(session.id); else selected.delete(session.id);
-            updateBatchCount();
-          },
-        })),
-        S.el("td", {},
-          S.el("div", { class: "row" }, starButton(session), link),
-          session.error ? S.el("div", { class: "error-line", text: session.error }) : null,
-          tagChips(session.tags)
-        ),
-        statusCell(session),
-        S.el("td", { text: S.formatDuration(session.duration_ms) }),
-        S.el("td", { text: String(session.segment_count || 0) }),
-        S.el("td", { text: (session.created_at || "").replace("T", " ").slice(0, 16) }),
-        S.el("td", {}, actions)
-      );
-      row.addEventListener("dragstart", function (event) {
-        dragSessionId = session.id;
-        if (event.dataTransfer) {
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("text/plain", session.id);
-        }
-        row.classList.add("dragging");
-      });
-      row.addEventListener("dragend", function () {
-        dragSessionId = "";
-        row.classList.remove("dragging");
-      });
-      body.appendChild(row);
-    });
-    table.appendChild(body);
-    tableWrap.appendChild(table);
-  }
-
   // Laufende Aufnahmen (vom nativen Client) – auf der Übersicht sichtbar.
-  function renderActive(sessions) {
+  function renderActive(items) {
     const counter = document.getElementById("active-count");
-    const active = sessions.filter(function (session) { return session.status === "capturing"; });
+    const active = items.filter(function (session) { return session.status === "capturing"; });
     if (counter) counter.textContent = active.length ? active.length + " " + S.t("index.active_running") : "";
     if (!activeTable) return;
     activeTable.replaceChildren();
@@ -337,7 +229,7 @@
     activeTable.appendChild(table);
   }
 
-  // --- Ordner (Dateiverwaltung) --------------------------------------------
+  // --- Datei-Baum (Ordner + Aufnahmen) -------------------------------------
   function foldersByParent() {
     const map = new Map();
     folders.forEach(function (folder) {
@@ -353,83 +245,236 @@
     return map;
   }
 
-  function flattenFolders() {
-    const map = foldersByParent();
-    const out = [];
-    function walk(parentKey, depth) {
-      (map.get(parentKey) || []).forEach(function (folder) {
-        out.push({ folder: folder, depth: depth });
-        walk(folder.id, depth + 1);
-      });
-    }
-    walk("", 0);
-    return out;
+  function sessionsByFolder() {
+    const known = new Set(folders.map(function (folder) { return folder.id; }));
+    const map = new Map();
+    sessions.forEach(function (session) {
+      const key = session.folder_id && known.has(session.folder_id) ? session.folder_id : "";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(session);
+    });
+    return map;
   }
 
-  function folderEntry(label, value, depth) {
-    const item = S.el("button", {
-      type: "button",
-      class: "folder-item" + (folderFilter === value ? " selected" : ""),
-      style: "padding-left:" + (8 + depth * 14) + "px",
-      text: label,
+  // Alle Aufnahmen eines Ordners inklusive Unterordner.
+  function folderSessionIds(folderId, map, byFolder) {
+    let ids = (byFolder.get(folderId) || []).map(function (session) { return session.id; });
+    (map.get(folderId) || []).forEach(function (child) {
+      ids = ids.concat(folderSessionIds(child.id, map, byFolder));
     });
-    item.dataset.folder = value;
-    item.addEventListener("click", function () {
-      // Erneutes Klicken auf denselben Ordner hebt den Filter auf.
-      if (folderFilter === value && value !== "") folderFilter = "";
-      else folderFilter = value;
-      renderFolderTree();
-      load();
-    });
-    item.addEventListener("dragover", function (event) {
+    return ids;
+  }
+
+  function indent(node, depth) {
+    node.style.paddingLeft = (8 + depth * 16) + "px";
+    return node;
+  }
+
+  function isFilterActive() {
+    return Boolean(
+      (filterQ && filterQ.value.trim())
+      || (filterFrom && filterFrom.value)
+      || (filterTo && filterTo.value)
+      || (filterTag && filterTag.value)
+      || (filterFav && filterFav.checked)
+    );
+  }
+
+  function makeDropTarget(row, folderId) {
+    row.addEventListener("dragover", function (event) {
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-      item.classList.add("drop-target");
+      row.classList.add("drop-target");
     });
-    item.addEventListener("dragleave", function () {
-      item.classList.remove("drop-target");
-    });
-    item.addEventListener("drop", function (event) {
+    row.addEventListener("dragleave", function () { row.classList.remove("drop-target"); });
+    row.addEventListener("drop", function (event) {
       event.preventDefault();
-      item.classList.remove("drop-target");
+      row.classList.remove("drop-target");
       const dragged = event.dataTransfer ? event.dataTransfer.getData("text/plain") : dragSessionId;
-      moveToFolder(dragged, value);
+      moveToFolder(dragged, folderId);
     });
-    return item;
   }
 
-  function renderFolderTree() {
-    if (!folderTree) return;
-    folderTree.replaceChildren();
-    folderTree.appendChild(folderEntry(S.t("index.folder_all"), "", 0));
-    folderTree.appendChild(folderEntry(S.t("index.folder_root"), "root", 0));
-    const map = foldersByParent();
-    const roots = map.get("") || [];
-    if (!roots.length) {
-      folderTree.appendChild(S.el("p", { class: "muted", text: S.t("index.folder_empty") }));
+  function sessionNode(session, depth) {
+    const row = S.el("div", { class: "tree-row session-row", draggable: "true" });
+    indent(row, depth);
+    const check = S.el("input", {
+      type: "checkbox", title: S.t("index.select_all"),
+      checked: selected.has(session.id) ? "checked" : null,
+    });
+    check.addEventListener("change", function () {
+      if (check.checked) selected.add(session.id); else selected.delete(session.id);
+      updateBatchCount();
+    });
+    row.appendChild(check);
+    row.appendChild(starButton(session));
+    row.appendChild(S.el("a", {
+      class: "tree-label", href: "/sessions/" + session.id,
+      text: session.title || S.t("index.untitled"),
+    }));
+    row.appendChild(statusBadge(session));
+    if (S.isActive(session.status)) {
+      row.appendChild(S.el("span", { class: "muted tree-meta", text: Number(session.progress || 0) + " %" }));
     }
-    function append(folder, depth) {
-      folderTree.appendChild(folderEntry(folder.name || "", folder.id, depth));
-      (map.get(folder.id) || []).forEach(function (child) {
-        append(child, depth + 1);
+    row.appendChild(S.el("span", { class: "muted tree-meta", text: S.formatDuration(session.duration_ms) }));
+    row.appendChild(S.el("span", {
+      class: "muted tree-meta", text: (session.created_at || "").replace("T", " ").slice(0, 16),
+    }));
+    row.appendChild(S.el("span", { class: "tree-actions" },
+      S.el("button", {
+        class: "button ghost", type: "button", text: S.t("common.open"),
+        onclick: function () { window.location.href = "/sessions/" + session.id; },
+      }),
+      S.el("button", {
+        class: "button ghost", type: "button", text: S.t("common.rename"),
+        onclick: function () { renameSession(session); },
+      }),
+      S.el("button", {
+        class: "button danger", type: "button", text: S.t("common.delete"),
+        onclick: function () { deleteSession(session); },
+      })
+    ));
+    row.addEventListener("dragstart", function (event) {
+      dragSessionId = session.id;
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", session.id);
+      }
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragend", function () {
+      dragSessionId = "";
+      row.classList.remove("dragging");
+    });
+    return row;
+  }
+
+  function folderSelectAll(check, ids) {
+    const count = ids.filter(function (id) { return selected.has(id); }).length;
+    check.checked = ids.length > 0 && count === ids.length;
+    check.indeterminate = count > 0 && count < ids.length;
+    check.addEventListener("click", function (event) { event.stopPropagation(); });
+    check.addEventListener("change", function (event) {
+      event.stopPropagation();
+      ids.forEach(function (id) {
+        if (check.checked) selected.add(id); else selected.delete(id);
       });
+      renderTree();
+      updateBatchCount();
+    });
+    return check;
+  }
+
+  function folderNode(folder, depth, map, byFolder, force) {
+    const open = force || !collapsed.has(folder.id);
+    const wrap = S.el("div", { class: "tree-node" });
+    const row = S.el("div", {
+      class: "tree-row folder-row" + (selectedFolder === folder.id ? " selected" : ""),
+    });
+    indent(row, depth);
+    row.appendChild(S.el("button", {
+      type: "button", class: "tree-toggle",
+      title: open ? S.t("index.collapse", "Zuklappen") : S.t("index.expand", "Aufklappen"),
+      text: open ? "\u25be" : "\u25b8",
+      onclick: function (event) {
+        event.stopPropagation();
+        if (collapsed.has(folder.id)) collapsed.delete(folder.id); else collapsed.add(folder.id);
+        renderTree();
+      },
+    }));
+    const ids = folderSessionIds(folder.id, map, byFolder);
+    row.appendChild(folderSelectAll(S.el("input", { type: "checkbox", title: S.t("index.select_all") }), ids));
+    row.appendChild(S.el("span", { class: "tree-icon", text: "\ud83d\udcc1" }));
+    row.appendChild(S.el("span", { class: "tree-label", text: folder.name || "" }));
+    row.appendChild(S.el("span", {
+      class: "muted tree-count", text: ids.length ? String(ids.length) : "",
+    }));
+    row.addEventListener("click", function () {
+      selectedFolder = selectedFolder === folder.id ? "" : folder.id;
+      updateFolderHint();
+      renderTree();
+    });
+    makeDropTarget(row, folder.id);
+    wrap.appendChild(row);
+
+    if (open) {
+      const children = S.el("div", { class: "tree-children" });
+      (map.get(folder.id) || []).forEach(function (child) {
+        children.appendChild(folderNode(child, depth + 1, map, byFolder, force));
+      });
+      (byFolder.get(folder.id) || []).forEach(function (session) {
+        children.appendChild(sessionNode(session, depth + 1));
+      });
+      wrap.appendChild(children);
+    }
+    return wrap;
+  }
+
+  function rootNode(items, force) {
+    const open = force || !collapsed.has("");
+    const wrap = S.el("div", { class: "tree-node" });
+    const row = S.el("div", { class: "tree-row folder-row" });
+    indent(row, 0);
+    row.appendChild(S.el("button", {
+      type: "button", class: "tree-toggle",
+      title: open ? S.t("index.collapse", "Zuklappen") : S.t("index.expand", "Aufklappen"),
+      text: open ? "\u25be" : "\u25b8",
+      onclick: function (event) {
+        event.stopPropagation();
+        if (collapsed.has("")) collapsed.delete(""); else collapsed.add("");
+        renderTree();
+      },
+    }));
+    const ids = items.map(function (session) { return session.id; });
+    row.appendChild(folderSelectAll(S.el("input", { type: "checkbox", title: S.t("index.select_all") }), ids));
+    row.appendChild(S.el("span", { class: "tree-icon", text: "\ud83d\uddc2\ufe0f" }));
+    row.appendChild(S.el("span", { class: "tree-label", text: S.t("index.folder_unfiled", "Ohne Ordner") }));
+    row.appendChild(S.el("span", { class: "muted tree-count", text: ids.length ? String(ids.length) : "" }));
+    makeDropTarget(row, "");
+    wrap.appendChild(row);
+    if (open) {
+      const children = S.el("div", { class: "tree-children" });
+      items.forEach(function (session) { children.appendChild(sessionNode(session, 1)); });
+      wrap.appendChild(children);
+    }
+    return wrap;
+  }
+
+  function renderTree() {
+    if (!fileTree) return;
+    fileTree.replaceChildren();
+    const map = foldersByParent();
+    const byFolder = sessionsByFolder();
+    const force = isFilterActive();
+    const roots = map.get("") || [];
+    const rootSessions = byFolder.get("") || [];
+    if (filterCount) filterCount.textContent = sessions.length + " " + S.t("index.count_unit");
+    if (!roots.length && !rootSessions.length) {
+      fileTree.appendChild(S.el("p", { class: "muted", text: S.t("index.no_match") }));
+      return;
     }
     roots.forEach(function (folder) {
-      append(folder, 1);
+      fileTree.appendChild(folderNode(folder, 0, map, byFolder, force));
     });
+    fileTree.appendChild(rootNode(rootSessions, force));
   }
 
   function populateMoveTargets() {
     if (!batchMoveTarget) return;
     const previous = batchMoveTarget.value;
     batchMoveTarget.replaceChildren();
-    batchMoveTarget.appendChild(S.el("option", { value: "", text: S.t("index.folder_root") }));
-    flattenFolders().forEach(function (entry) {
-      batchMoveTarget.appendChild(S.el("option", {
-        value: entry.folder.id,
-        text: "\u00a0\u00a0".repeat(entry.depth) + (entry.folder.name || ""),
-      }));
-    });
+    batchMoveTarget.appendChild(S.el("option", { value: "", text: S.t("index.folder_unfiled", "Ohne Ordner") }));
+    const map = foldersByParent();
+    function walk(parentKey, depth) {
+      (map.get(parentKey) || []).forEach(function (folder) {
+        batchMoveTarget.appendChild(S.el("option", {
+          value: folder.id,
+          text: "\u00a0\u00a0".repeat(depth) + (folder.name || ""),
+        }));
+        walk(folder.id, depth + 1);
+      });
+    }
+    walk("", 0);
     if (previous) batchMoveTarget.value = previous;
   }
 
@@ -440,13 +485,61 @@
     } catch (error) {
       folders = [];
     }
-    renderFolderTree();
+    // Gelöschte/umbenannte Ordner aus der Auswahl entfernen.
+    if (selectedFolder && !folders.some(function (folder) { return folder.id === selectedFolder; })) {
+      selectedFolder = "";
+    }
     populateMoveTargets();
+    updateFolderHint();
   }
 
   async function reloadAll() {
     await loadFolders();
-    load();
+    await load();
+  }
+
+  async function load() {
+    if (pollTimer) { window.clearTimeout(pollTimer); pollTimer = null; }
+    try {
+      const data = await S.api("/api/sessions" + currentQuery());
+      sessions = data.sessions || [];
+      renderActive(sessions);
+      renderTree();
+      updateBatchCount();
+      const active = sessions.some(function (session) { return S.isActive(session.status); });
+      if (active) pollTimer = window.setTimeout(load, 1500);
+    } catch (error) {
+      fileTree.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
+      if (activeTable) {
+        activeTable.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
+      }
+    }
+  }
+
+  async function renameSession(session) {
+    const next = window.prompt(S.t("index.rename_prompt"), session.title || "");
+    if (next === null || !next.trim() || next.trim() === session.title) return;
+    try {
+      await S.jsonPost("/api/sessions/" + session.id, { title: next.trim() }, "PATCH");
+      S.toast(S.t("index.renamed"), "ok");
+      await reloadAll();
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
+  async function deleteSession(session) {
+    if (!window.confirm(S.t("index.confirm_delete"))) return;
+    try {
+      await S.api("/api/sessions/" + session.id, { method: "DELETE" });
+      S.toast(S.t("index.deleted"), "ok");
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
+  function updateFolderHint() {
+    if (!folderHint) return;
+    if (!selectedFolder) { folderHint.textContent = S.t("index.tree_hint", "Ordner auf-/zuklappen. Aufnahmen auswählen oder zum Verschieben auf einen Ordner ziehen."); return; }
+    const folder = folders.find(function (item) { return item.id === selectedFolder; });
+    folderHint.textContent = S.t("index.folder_selected", "Ordner ausgewählt: {name}").replace("{name}", folder ? folder.name : "");
   }
 
   async function moveToFolder(draggedId, folderValue) {
@@ -466,11 +559,15 @@
   }
 
   async function createFolder() {
-    const parentId = folderFilter && folderFilter !== "root" ? folderFilter : null;
+    const parentId = selectedFolder && selectedFolder !== "root" ? selectedFolder : null;
     const name = window.prompt(S.t("index.folder_new_prompt"), "");
     if (name === null || !name.trim()) return;
     try {
-      await S.jsonPost("/api/folders", { name: name.trim(), parent_id: parentId });
+      const data = await S.jsonPost("/api/folders", { name: name.trim(), parent_id: parentId });
+      if (data && data.folder) {
+        collapsed.delete(data.folder.id);
+        selectedFolder = data.folder.id;
+      }
       S.toast(S.t("index.folder_created"), "ok");
       await reloadAll();
     } catch (error) {
@@ -479,11 +576,11 @@
   }
 
   async function renameFolder() {
-    if (!folderFilter || folderFilter === "root") {
+    if (!selectedFolder) {
       S.toast(S.t("index.folder_select_hint"), "error");
       return;
     }
-    const folder = folders.find(function (item) { return item.id === folderFilter; });
+    const folder = folders.find(function (item) { return item.id === selectedFolder; });
     if (!folder) return;
     const name = window.prompt(S.t("index.folder_rename_prompt"), folder.name || "");
     if (name === null || !name.trim() || name.trim() === folder.name) return;
@@ -499,14 +596,14 @@
   }
 
   async function deleteFolder() {
-    if (!folderFilter || folderFilter === "root") {
+    if (!selectedFolder) {
       S.toast(S.t("index.folder_select_hint"), "error");
       return;
     }
     if (!window.confirm(S.t("index.folder_confirm_delete"))) return;
     try {
-      await S.api("/api/folders/" + encodeURIComponent(folderFilter), { method: "DELETE" });
-      folderFilter = "";
+      await S.api("/api/folders/" + encodeURIComponent(selectedFolder), { method: "DELETE" });
+      selectedFolder = "";
       S.toast(S.t("index.folder_deleted"), "ok");
       await reloadAll();
     } catch (error) {
@@ -527,26 +624,8 @@
       params.set("sort", parts[0] || "created_at");
       params.set("direction", parts[1] || "desc");
     }
-    if (folderFilter) params.set("folder", folderFilter);
     const text = params.toString();
     return text ? "?" + text : "";
-  }
-
-  async function load() {
-    if (pollTimer) { window.clearTimeout(pollTimer); pollTimer = null; }
-    try {
-      const data = await S.api("/api/sessions" + currentQuery());
-      const sessions = data.sessions || [];
-      renderActive(sessions);
-      renderSessions(sessions);
-      const active = sessions.some(function (session) { return S.isActive(session.status); });
-      if (active) pollTimer = window.setTimeout(load, 1500);
-    } catch (error) {
-      tableWrap.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
-      if (activeTable) {
-        activeTable.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
-      }
-    }
   }
 
   function reloadSoon() {
@@ -588,7 +667,8 @@
     });
   }
 
-  document.getElementById("refresh-button").addEventListener("click", reloadAll);
+  const refreshButton = document.getElementById("refresh-button");
+  if (refreshButton) refreshButton.addEventListener("click", reloadAll);
 
   const folderNewButton = document.getElementById("folder-new");
   const folderRenameButton = document.getElementById("folder-rename");
@@ -612,14 +692,9 @@
     } catch (error) { S.toast(error.message, "error"); }
   }
 
-  function csrfHeader() {
-    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
-    return match ? { "X-CSRF-Token": decodeURIComponent(match[1]) } : {};
-  }
-
   async function exportZip() {
     const ids = Array.from(selected);
-    if (!ids.length) { S.toast("Keine Aufnahmen ausgewählt.", "error"); return; }
+    if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
     try {
       const headers = Object.assign({ "Content-Type": "application/json" }, csrfHeader());
       const response = await fetch("/api/sessions/export", {
@@ -709,6 +784,11 @@
     return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   }
 
+  function csrfHeader() {
+    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
+    return match ? { "X-CSRF-Token": decodeURIComponent(match[1]) } : {};
+  }
+
   openBtn.addEventListener("click", function () {
     panel.classList.toggle("hidden");
     if (!window.isSecureContext) {
@@ -734,6 +814,12 @@
         }
       }).catch(function () { /* Permissions-API nicht unterstützt */ });
     }
+  });
+
+  if (sysBox) sysBox.addEventListener("change", function () {
+    hintEl.textContent = sysBox.checked
+      ? S.t("index.rec_sys_hint", "Systemsound: beim Teilen „Audio teilen“ anhaken (Chrome/Edge, Desktop).")
+      : "";
   });
 
   const permissionBtn = document.getElementById("rec-permission");
@@ -787,9 +873,25 @@
     if (audioCtx) { audioCtx.close(); audioCtx = null; }
   }
 
-  function csrfHeader() {
-    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
-    return match ? { "X-CSRF-Token": decodeURIComponent(match[1]) } : {};
+  // Systemsound: getDisplayMedia liefert (in Chromium) zusätzlich den Ton, wenn
+  // beim Teilen „Audio teilen" angehakt wird. Der Aufruf MUSS aus der
+  // Nutzer-Geste (Klick) heraus erfolgen – deshalb vor dem Mikrofon anfragen.
+  async function grabSystemAudio(audioCtx, destination) {
+    const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    const audioTracks = display.getAudioTracks();
+    if (!audioTracks.length) {
+      display.getTracks().forEach(function (track) { track.stop(); });
+      return null;
+    }
+    streams.push(display);
+    const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    source.connect(destination);
+    analysers.sys = analyser;
+    hintEl.textContent = S.t("index.rec_sys_active", "Systemsound aktiv.");
+    return display;
   }
 
   async function start() {
@@ -801,41 +903,32 @@
       const destination = audioCtx.createMediaStreamDestination();
       if (!micBox.checked && !sysBox.checked) { statusEl.textContent = S.t("index.choose_source"); return; }
 
+      // Zuerst den Systemsound anfragen (braucht die Klick-Geste), dann das Mikrofon.
+      if (sysBox.checked) {
+        try {
+          const display = await grabSystemAudio(audioCtx, destination);
+          if (!display) hintEl.textContent = S.t("index.sys_only");
+        } catch (error) {
+          hintEl.textContent = S.t("index.sys_denied");
+        }
+      }
       if (micBox.checked) {
         let mic;
         try {
           mic = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (error) {
           hintEl.textContent = S.t("index.mic_not_allowed");
-          statusEl.textContent = "";
-          return;
+          if (!Object.keys(analysers).length) { statusEl.textContent = ""; return; }
+          mic = null;
         }
-        streams.push(mic);
-        const source = audioCtx.createMediaStreamSource(mic);
-        const analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 512;
-        source.connect(analyser);
-        source.connect(destination);
-        analysers.mic = analyser;
-      }
-      if (sysBox.checked) {
-        try {
-          const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-          const audioTracks = display.getAudioTracks();
-          if (!audioTracks.length) {
-            hintEl.textContent = S.t("index.sys_only");
-            display.getTracks().forEach(function (track) { track.stop(); });
-          } else {
-            streams.push(display);
-            const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 512;
-            source.connect(analyser);
-            source.connect(destination);
-            analysers.sys = analyser;
-          }
-        } catch (error) {
-          hintEl.textContent = S.t("index.sys_denied");
+        if (mic) {
+          streams.push(mic);
+          const source = audioCtx.createMediaStreamSource(mic);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 512;
+          source.connect(analyser);
+          source.connect(destination);
+          analysers.mic = analyser;
         }
       }
       if (!Object.keys(analysers).length) { statusEl.textContent = S.t("index.no_source"); return; }

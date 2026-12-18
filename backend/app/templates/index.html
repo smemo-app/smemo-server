@@ -48,19 +48,19 @@
     <label class="inline-check"><input type="checkbox" id="rec-sys" /> {{ t("index.rec_sys") }}</label>
     <span class="muted" id="rec-hint"></span>
   </div>
-  <div class="row wrap" style="margin: 8px 0">
+  <div class="row wrap my-8">
     <button type="button" class="button primary" id="rec-start">{{ t("index.rec_start") }}</button>
     <button type="button" class="button danger hidden" id="rec-stop">{{ t("index.rec_stop") }}</button>
     <span class="badge" id="rec-timer">00:00</span>
   </div>
-  <div class="row wrap" style="margin-bottom: 8px">
+  <div class="row wrap mb-8">
     <button type="button" class="button ghost" id="rec-permission">{{ t("index.rec_permission") }}</button>
   </div>
   <div class="rec-meter-row"><span class="muted">{{ t("index.rec_mic") }}</span>
     <div class="rec-meter"><div class="rec-meter-fill" id="rec-level-mic"></div></div></div>
   <div class="rec-meter-row"><span class="muted">{{ t("index.rec_sys") }}</span>
     <div class="rec-meter"><div class="rec-meter-fill" id="rec-level-sys"></div></div></div>
-  <label style="margin-top: 8px">{{ t("index.rec_title_label") }}
+  <label class="mt-8">{{ t("index.rec_title_label") }}
     <input type="text" id="rec-title" maxlength="200" />
   </label>
   <p class="muted" id="rec-status"></p>
@@ -77,25 +77,17 @@
   </div>
 </section>
 
-<section class="panel" id="folder-panel">
+<section class="panel" id="files-panel">
   <div class="panel-head">
-    <h2>{{ t("index.folder_panel_title") }}</h2>
+    <h2>{{ t("index.recordings") }}</h2>
     <div class="row wrap">
       <button type="button" class="button ghost" id="folder-new">{{ t("index.folder_new") }}</button>
       <button type="button" class="button ghost" id="folder-rename">{{ t("common.rename") }}</button>
       <button type="button" class="button danger" id="folder-delete">{{ t("common.delete") }}</button>
+      <button type="button" class="button ghost" id="refresh-button">{{ t("common.refresh") }}</button>
     </div>
   </div>
-  <div class="folder-tree" id="folder-tree">
-    <p class="muted">{{ t("common.loading") }}</p>
-  </div>
-</section>
-
-<section class="panel">
-  <div class="panel-head">
-    <h2>{{ t("index.recordings") }}</h2>
-    <button type="button" class="button ghost" id="refresh-button">{{ t("common.refresh") }}</button>
-  </div>
+  <p class="muted" id="folder-selection-hint">{{ t("index.tree_hint") }}</p>
   <div class="row wrap session-filters" id="session-filters">
     <input type="search" id="filter-q" placeholder="{{ t('index.search_title') }}" autocomplete="off" />
     <label class="inline-check">{{ t("index.from") }}
@@ -134,7 +126,7 @@
       <button type="button" class="button ghost" id="batch-move">{{ t("index.folder_move") }}</button>
     </span>
   </div>
-  <div id="session-table" class="table-wrap">
+  <div class="file-tree folder-tree" id="file-tree">
     <p class="muted">{{ t("common.loading") }}</p>
   </div>
 </section>

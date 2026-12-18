@@ -22,6 +22,29 @@
     return DICT[key] !== undefined ? DICT[key] : (fallback !== undefined ? fallback : key);
   }
 
+  // Setzt Styles über die CSSOM (element.style) statt über ein style-Attribut.
+  // Ein per setAttribute gesetztes style-Attribut wird von der CSP
+  // ("style-src 'self'", ohne 'unsafe-inline') blockiert – dann blieben z. B.
+  // die Baum-Einrückung und Fortschrittsbalken unsichtbar.
+  function applyStyle(node, value) {
+    if (!value) return;
+    if (typeof value === "string") {
+      value.split(";").forEach(function (declaration) {
+        const index = declaration.indexOf(":");
+        if (index === -1) return;
+        const property = declaration.slice(0, index).trim();
+        const setting = declaration.slice(index + 1).trim();
+        if (property) node.style.setProperty(property, setting);
+      });
+    } else if (typeof value === "object") {
+      Object.keys(value).forEach(function (property) {
+        // camelCase (paddingLeft) direkt setzen, CSS-Namen via setProperty.
+        if (/[A-Z]/.test(property)) node.style[property] = String(value[property]);
+        else node.style.setProperty(property, String(value[property]));
+      });
+    }
+  }
+
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs || {})) {
@@ -30,6 +53,7 @@
       else if (key === "text") node.textContent = value;
       else if (key === "html") node.innerHTML = value;
       else if (key === "dataset") Object.assign(node.dataset, value);
+      else if (key === "style") applyStyle(node, value);
       else if (key.startsWith("on") && typeof value === "function") {
         node.addEventListener(key.slice(2).toLowerCase(), value);
       } else node.setAttribute(key, value);

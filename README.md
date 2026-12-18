@@ -909,18 +909,51 @@ In der Übersichtsliste gibt es zusätzlich einen Mini-Balken je Aufnahme.
 ### Ordner & Dateiverwaltung
 
 Aufnahmen lassen sich in **Ordner** (auch verschachtelt) einsortieren – Ordner sind
-reine Metadaten, die Audiodateien bleiben im Storage:
+reine Metadaten, die Audiodateien bleiben im Storage. Die Übersicht zeigt **Ordner
+und Aufnahmen in einem gemeinsamen Baum** (Ordner auf-/zuklappen, Aufnahmen direkt
+darin sichtbar und auswählbar):
 
 * **Ordner erstellen** (optional in einem bestehenden Ordner = verschachtelt),
   **umbenennen**, **löschen** (Unterordner und Aufnahmen wandern in den Elternordner).
-* **Dateien umbenennen**: Titel einer Aufnahme in der Liste ändern (PATCH).
+* **Auswählen**: Häkchen je Aufnahme oder je Ordner (inkl. Unterordner, mit
+  Teilauswahl-Zustand); die Mehrfachaktionen (Neu verarbeiten, Auswerten, Export,
+  Löschen, Verschieben) wirken auf die Auswahl.
+* **Dateien umbenennen**: Titel einer Aufnahme im Baum ändern (PATCH).
 * **Verschieben** per Mehrfachauswahl („Verschieben nach …“) **oder per Drag & Drop**
-  einer Aufnahme (bzw. der Auswahl) auf einen Ordner.
-* **Filter**: `GET /api/sessions?folder=<id>` (ein Ordner), `folder=root` (ohne Ordner),
-  ohne `folder` (alle).
+  einer Aufnahme (bzw. der Auswahl) auf einen Ordner oder auf „Ohne Ordner“.
+* **Filter**: Suche/Datum/Tag/Favorit/Sortierung filtern die Aufnahmen; bei aktiver
+  Suche klappt der Baum automatisch auf. Serverseitig: `GET /api/sessions?folder=<id>`
+  (ein Ordner), `folder=root` (ohne Ordner), ohne `folder` (alle).
 * API: `GET/POST /api/folders`, `PATCH/DELETE /api/folders/{id}`,
   `POST /api/sessions/move` (`{ids:[…], folder_id}`). Ordner und Aufnahmen sind pro
   Konto getrennt; Zyklen (Ordner in eigenen Unterordner) werden abgelehnt.
+* **Aufräumen beim Löschen**: Beim Löschen einer Aufnahme werden auch ihre
+  Ereignisse/Analysen/Tags mitgelöscht. Vorher blieben versiegelte Ereignis-Zeilen
+  als Waisen zurück, an denen die Entschlüsselung im Dashboard scheiterte (500).
+
+### Personen (Admin)
+
+`/people` verwaltet **globale Sprecher-Identitäten** über alle Aufnahmen hinweg
+(Admin-verwaltet, für Nutzer nicht sichtbar, ohne Audio/Embeddings – nur Name und
+Statistik):
+
+* Sprecher einer Aufnahme („Cluster“) lassen sich einer globalen Person zuordnen;
+  so erkennt man dieselbe Person über mehrere Aufnahmen wieder.
+* **Zusammenführen** mehrerer Einträge, wenn es dieselbe Person war (Aliasse), sowie
+  **umbenennen** und **löschen**.
+* Statistik je Person: Anzahl Aufnahmen und gesamte Sprechzeit
+  (`person_stats`).
+
+### Browser-Aufnahme (Systemsound)
+
+Die Aufnahme im Browser (`/`) kann Mikrofon und – wo der Browser es erlaubt –
+**Systemsound** aufnehmen. Systemsound liefert `getDisplayMedia` nur, wenn beim
+Teilen „Audio teilen“ angehakt wird; das funktioniert zuverlässig in
+**Chrome/Edge (Desktop)**, in anderen Browsern oft nicht. Voraussetzungen:
+**sicherer Kontext** (HTTPS oder `localhost`) und die Freigabe
+`display-capture=(self)` in der Permissions-Policy. Der Aufruf erfolgt direkt aus
+der Klick-Geste (vor der Mikrofon-Abfrage), damit die Geste nicht verbraucht wird.
+Für verlässliche System-Tonspuren empfiehlt sich der native Client (`smemo-client`).
 
 ### Tags & Chat-Kontext
 
