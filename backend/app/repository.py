@@ -1490,3 +1490,61 @@ def purge_login_events(db: Database, before_iso: str) -> int:
     )
     db.execute("DELETE FROM login_events WHERE at < ?", (before_iso,))
     return int(row.get("total") or 0)
+
+
+# --- Resumierbare Uploads (Plan 05) -----------------------------------------
+def create_upload(
+    db: Database,
+    *,
+    session_id: str,
+    owner_id: str | None,
+    extension: str,
+    filename: str,
+    size_bytes: int,
+    title: str,
+    language: str,
+    speakers: int,
+    auto_analyze: bool,
+    upload_id: str | None = None,
+) -> dict[str, Any]:
+    identifier = upload_id or new_id()
+    db.execute(
+        """
+        INSERT INTO uploads (id, owner_id, session_id, extension, filename, size_bytes,
+                             received, title, language, speakers, auto_analyze, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'open', ?)
+        """,
+        (
+            identifier,
+            owner_id,
+            session_id,
+            extension,
+            filename,
+            int(size_bytes),
+            title,
+            language,
+            int(speakers),
+            int(bool(auto_analyze)),
+            utcnow_iso(),
+        ),
+    )
+    return get_upload(db, identifier) or {}
+
+
+def get_upload(db: Database, upload_id: str) -> dict[str, Any] | None:
+    return db.query_one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
+
+
+def update_upload(db: Database, upload_id: str, **fields: Any) -> None:
+    allowed = {"received", "status", "size_bytes"}
+    updates = {key: value for key, value in fields.items() if key in allowed}
+    if not updates:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(
+        f"UPDATE uploads SET {assignments} WHERE id = ?", (*updates.values(), upload_id)
+    )
+
+
+def delete_upload(db: Database, upload_id: str) -> None:
+    db.execute("DELETE FROM uploads WHERE id = ?", (upload_id,))

@@ -214,6 +214,50 @@ async def list_sessions(
     return {"sessions": sessions, "admin": is_admin(current)}
 
 
+async def _ingest_uploaded(
+    ctx: Any, session_id: str, destination: Path, *, auto_analyze: bool = False
+) -> Any:
+    """Roh-Upload versiegeln, dekodieren (16 kHz mono) und für die Pipeline vorbereiten.
+
+    Geteilt von Datei-Upload und resumierbarem Upload (Plan 05). Der Aufrufer
+    startet anschließend ``ctx.runner.start(session_id)``.
+    """
+    settings = ctx.settings
+    # Stufe 2: Roh-Upload verschlüsselt ablegen.
+    ctx.storage.seal_in_place(destination)
+    track = repo.add_track(
+        ctx.db, session_id=session_id, role="upload", position=0, sample_rate=SAMPLE_RATE
+    )
+    wav = ctx.storage.wav_path(session_id, track["id"])
+    plain_source = await asyncio.to_thread(ctx.storage.plain_path, destination)
+    decoded = await asyncio.to_thread(decode_to_wav16k, plain_source, wav, settings)
+    ctx.storage.seal_in_place(wav)
+    if decoded.duration_ms <= 0:
+        raise DecodeError("Audio enthält keine Samples.")
+    repo.update_track(
+        ctx.db,
+        track["id"],
+        wav_path=ctx.storage.relative(wav),
+        duration_ms=decoded.duration_ms,
+    )
+    repo.update_session(
+        ctx.db,
+        session_id,
+        status="queued",
+        stage_message="In Warteschlange ...",
+        progress=1,
+        duration_ms=decoded.duration_ms,
+    )
+    repo.add_event(
+        ctx.db,
+        session_id,
+        f"Upload gespeichert ({decoded.decoder}, {decoded.duration_ms} ms).",
+    )
+    if auto_analyze and settings.auto_analyze_template:
+        repo.add_event(ctx.db, session_id, "Auto-Analyse nach Transkription aktiv.")
+    return decoded
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_session(
     request: Request,
@@ -242,38 +286,7 @@ async def create_session(
     destination = ctx.storage.upload_path(session_id, extension)
     try:
         await store_upload(file, destination, extension=extension, settings=settings)
-        # Stufe 2: Roh-Upload verschlüsselt ablegen.
-        ctx.storage.seal_in_place(destination)
-        track = repo.add_track(
-            ctx.db, session_id=session_id, role="upload", position=0, sample_rate=SAMPLE_RATE
-        )
-        wav = ctx.storage.wav_path(session_id, track["id"])
-        plain_source = await asyncio.to_thread(ctx.storage.plain_path, destination)
-        decoded = await asyncio.to_thread(decode_to_wav16k, plain_source, wav, settings)
-        ctx.storage.seal_in_place(wav)
-        if decoded.duration_ms <= 0:
-            raise DecodeError("Audio enthält keine Samples.")
-        repo.update_track(
-            ctx.db,
-            track["id"],
-            wav_path=ctx.storage.relative(wav),
-            duration_ms=decoded.duration_ms,
-        )
-        repo.update_session(
-            ctx.db,
-            session_id,
-            status="queued",
-            stage_message="In Warteschlange ...",
-            progress=1,
-            duration_ms=decoded.duration_ms,
-        )
-        repo.add_event(
-            ctx.db,
-            session_id,
-            f"Upload gespeichert ({decoded.decoder}, {decoded.duration_ms} ms).",
-        )
-        if auto_analyze and settings.auto_analyze_template:
-            repo.add_event(ctx.db, session_id, "Auto-Analyse nach Transkription aktiv.")
+        await _ingest_uploaded(ctx, session_id, destination, auto_analyze=auto_analyze)
     except HTTPException:
         repo.delete_session(ctx.db, session_id)
         ctx.storage.delete_session(session_id)

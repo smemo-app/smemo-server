@@ -30,6 +30,7 @@ from .api import (
     routes_system,
     routes_tags,
     routes_ui,
+    routes_uploads,
     routes_users,
 )
 from .api.deps import AppContext
@@ -424,6 +425,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_chat.router, dependencies=protected)
     app.include_router(routes_tags.router, dependencies=protected)
     app.include_router(routes_batch.router, dependencies=protected)
+    app.include_router(routes_uploads.router, dependencies=protected)
     app.include_router(routes_profiles.router, dependencies=protected)
     app.include_router(routes_users.router, dependencies=protected)
     app.include_router(routes_system.router, dependencies=protected)

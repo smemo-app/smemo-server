@@ -40,7 +40,30 @@
       </label>
     </div>
     <button type="submit" class="button primary" id="upload-button">Hochladen &amp; transkribieren</button>
+    <button type="button" class="button ghost" id="record-open">Im Browser aufnehmen</button>
   </form>
+</section>
+
+<section class="panel hidden" id="recorder-panel">
+  <h2>Browser-Aufnahme</h2>
+  <div class="row wrap">
+    <label class="inline-check"><input type="checkbox" id="rec-mic" checked /> Mikrofon</label>
+    <label class="inline-check"><input type="checkbox" id="rec-sys" /> Systemsound</label>
+    <span class="muted" id="rec-hint"></span>
+  </div>
+  <div class="row wrap" style="margin: 8px 0">
+    <button type="button" class="button primary" id="rec-start">Aufnahme starten</button>
+    <button type="button" class="button danger hidden" id="rec-stop">Stopp &amp; hochladen</button>
+    <span class="badge" id="rec-timer">00:00</span>
+  </div>
+  <div class="rec-meter-row"><span class="muted">Mikrofon</span>
+    <div class="rec-meter"><div class="rec-meter-fill" id="rec-level-mic"></div></div></div>
+  <div class="rec-meter-row"><span class="muted">Systemsound</span>
+    <div class="rec-meter"><div class="rec-meter-fill" id="rec-level-sys"></div></div></div>
+  <label style="margin-top: 8px">Titel (optional)
+    <input type="text" id="rec-title" maxlength="200" placeholder="z. B. Besprechung" />
+  </label>
+  <p class="muted" id="rec-status"></p>
 </section>
 
 <section class="panel" id="active-panel">

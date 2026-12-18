@@ -298,6 +298,23 @@ CREATE TABLE IF NOT EXISTS system_settings (
     updated_at TEXT NOT NULL
 );
 
+-- Resumierbare Uploads (Plan 05): Chunks werden serverseitig zusammengesetzt.
+CREATE TABLE IF NOT EXISTS uploads (
+    id           TEXT PRIMARY KEY,
+    owner_id     TEXT,
+    session_id   TEXT NOT NULL,
+    extension    TEXT NOT NULL DEFAULT '',
+    filename     TEXT NOT NULL DEFAULT '',
+    size_bytes   INTEGER NOT NULL DEFAULT 0,
+    received     INTEGER NOT NULL DEFAULT 0,
+    title        TEXT NOT NULL DEFAULT '',
+    language     TEXT NOT NULL DEFAULT '',
+    speakers     INTEGER NOT NULL DEFAULT 0,
+    auto_analyze INTEGER NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL DEFAULT 'open',
+    created_at   TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL,

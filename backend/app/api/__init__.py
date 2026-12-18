@@ -10,6 +10,7 @@ from . import (
     routes_system,
     routes_tags,
     routes_ui,
+    routes_uploads,
     routes_users,
 )
 
@@ -23,5 +24,6 @@ __all__ = [
     "routes_system",
     "routes_tags",
     "routes_ui",
+    "routes_uploads",
     "routes_users",
 ]

@@ -1,0 +1,153 @@
+"""Resumierbare Uploads (Plan 05): Chunks zusammensetzen, dann Pipeline starten."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from .. import repository as repo
+from ..security import CONTAINERS_BY_EXTENSION, sniff_audio_container, validate_upload_name
+from .deps import can_access_session, context, session_owner_id
+
+router = APIRouter(prefix="/api/uploads", tags=["uploads"])
+
+
+class UploadCreate(BaseModel):
+    filename: str = Field(min_length=1, max_length=200)
+    size: int = Field(default=0, ge=0)
+    title: str = Field(default="", max_length=200)
+    language: str = Field(default="", max_length=16)
+    speakers: int = Field(default=0, ge=0, le=20)
+    auto_analyze: bool = False
+
+
+def _part_path(request: Request, upload_id: str) -> Path:
+    return context(request).storage.tmp_dir / "uploads" / f"{upload_id}.part"
+
+
+def _require_upload(request: Request, upload_id: str) -> dict:
+    ctx = context(request)
+    upload = repo.get_upload(ctx.db, upload_id)
+    if upload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Upload nicht gefunden.")
+    session = repo.get_session(ctx.db, str(upload["session_id"]))
+    if session is None or not can_access_session(request, session):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Upload nicht gefunden.")
+    return upload
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_upload(request: Request, payload: UploadCreate) -> dict:
+    ctx = context(request)
+    extension, display_name = validate_upload_name(payload.filename, ctx.settings)
+    fallback_title = Path(display_name).stem[:120] or "Upload"
+    owner = session_owner_id(request)
+    session = repo.create_session(
+        ctx.db,
+        title=(payload.title or "").strip()[:200] or fallback_title,
+        status="uploaded",
+        source="upload",
+        language=payload.language,
+        original_filename=display_name,
+        speaker_count=payload.speakers,
+        user_id=owner,
+    )
+    upload = repo.create_upload(
+        ctx.db,
+        session_id=session["id"],
+        owner_id=owner,
+        extension=extension,
+        filename=display_name,
+        size_bytes=payload.size,
+        title=str(session.get("title") or ""),
+        language=payload.language,
+        speakers=payload.speakers,
+        auto_analyze=payload.auto_analyze,
+    )
+    part = _part_path(request, str(upload["id"]))
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_bytes(b"")
+    return {"upload_id": upload["id"], "session_id": session["id"], "received": 0}
+
+
+@router.get("/{upload_id}")
+async def upload_status(request: Request, upload_id: str) -> dict:
+    upload = _require_upload(request, upload_id)
+    return {
+        "upload_id": upload_id,
+        "received": int(upload.get("received") or 0),
+        "size": int(upload.get("size_bytes") or 0),
+        "status": upload.get("status"),
+    }
+
+
+@router.put("/{upload_id}/chunk")
+async def upload_chunk(request: Request, upload_id: str, offset: int = 0) -> dict:
+    upload = _require_upload(request, upload_id)
+    if upload.get("status") != "open":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Upload ist abgeschlossen.")
+    part = _part_path(request, upload_id)
+    if not part.is_file():
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b"")
+    current = part.stat().st_size
+    if offset != current:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail=f"Offset {offset} passt nicht (erwartet {current}).",
+        )
+    body = await request.body()
+    settings = context(request).settings
+    if current + len(body) > settings.max_upload_bytes:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Datei überschreitet das Limit von {settings.max_upload_mb} MB.",
+        )
+    with part.open("ab") as handle:
+        handle.write(body)
+    received = part.stat().st_size
+    repo.update_upload(context(request).db, upload_id, received=received)
+    return {"received": received}
+
+
+@router.post("/{upload_id}/finish")
+async def upload_finish(request: Request, upload_id: str) -> dict:
+    from .routes_sessions import _ingest_uploaded, session_detail
+
+    upload = _require_upload(request, upload_id)
+    ctx = context(request)
+    if upload.get("status") != "open":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Upload ist bereits abgeschlossen.")
+    part = _part_path(request, upload_id)
+    if not part.is_file() or part.stat().st_size == 0:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Keine Daten empfangen.")
+    extension = str(upload["extension"])
+    container = sniff_audio_container(part.read_bytes()[:64])
+    if container is None or container not in CONTAINERS_BY_EXTENSION.get(extension, frozenset()):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Dateiinhalt ist kein erkennbares Audio-Format.",
+        )
+    session_id = str(upload["session_id"])
+    destination = ctx.storage.upload_path(session_id, extension)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    part.replace(destination)
+    try:
+        await _ingest_uploaded(
+            ctx, session_id, destination, auto_analyze=bool(upload.get("auto_analyze"))
+        )
+    except HTTPException:
+        repo.delete_session(ctx.db, session_id)
+        ctx.storage.delete_session(session_id)
+        repo.delete_upload(ctx.db, upload_id)
+        raise
+    except Exception as exc:  # noqa: BLE001 - Decode-/Wertefehler als 400
+        repo.delete_session(ctx.db, session_id)
+        ctx.storage.delete_session(session_id)
+        repo.delete_upload(ctx.db, upload_id)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    repo.update_upload(ctx.db, upload_id, status="done")
+    ctx.runner.start(session_id)
+    return session_detail(request, session_id)

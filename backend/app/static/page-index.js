@@ -375,3 +375,185 @@
 
   initFilters();
 })();
+
+/* Browser-Aufnahme (Plan 05): Mikrofon + optional Systemsound, Pegel immer sichtbar. */
+(function () {
+  "use strict";
+  const S = window.Smemo;
+  const openBtn = document.getElementById("record-open");
+  const panel = document.getElementById("recorder-panel");
+  if (!openBtn || !panel) return;
+  const micBox = document.getElementById("rec-mic");
+  const sysBox = document.getElementById("rec-sys");
+  const startBtn = document.getElementById("rec-start");
+  const stopBtn = document.getElementById("rec-stop");
+  const timerEl = document.getElementById("rec-timer");
+  const titleEl = document.getElementById("rec-title");
+  const statusEl = document.getElementById("rec-status");
+  const hintEl = document.getElementById("rec-hint");
+  const levelMic = document.getElementById("rec-level-mic");
+  const levelSys = document.getElementById("rec-level-sys");
+
+  let recorder = null;
+  let chunks = [];
+  let audioCtx = null;
+  let analysers = {};
+  let rafId = null;
+  let timerId = null;
+  let startedAt = 0;
+  let streams = [];
+
+  function supported() {
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  }
+
+  openBtn.addEventListener("click", function () {
+    panel.classList.toggle("hidden");
+    if (!supported()) { hintEl.textContent = "Dieser Browser unterstützt keine Aufnahme."; startBtn.disabled = true; }
+    else if (!window.isSecureContext) { hintEl.textContent = "Aufnahme benötigt HTTPS oder localhost."; startBtn.disabled = true; }
+  });
+
+  function setMeter(element, value) {
+    if (element) element.style.width = Math.round(Math.max(0, Math.min(1, value)) * 100) + "%";
+  }
+
+  function meterLoop() {
+    rafId = window.requestAnimationFrame(meterLoop);
+    Object.keys(analysers).forEach(function (key) {
+      const analyser = analysers[key];
+      const buffer = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteTimeDomainData(buffer);
+      let peak = 0;
+      for (let i = 0; i < buffer.length; i += 1) {
+        const value = Math.abs(buffer[i] - 128) / 128;
+        if (value > peak) peak = value;
+      }
+      setMeter(key === "mic" ? levelMic : levelSys, peak);
+    });
+  }
+
+  function stopMeters() {
+    if (rafId) window.cancelAnimationFrame(rafId);
+    rafId = null;
+    setMeter(levelMic, 0);
+    setMeter(levelSys, 0);
+  }
+
+  function stopTracks() {
+    streams.forEach(function (stream) { stream.getTracks().forEach(function (track) { track.stop(); }); });
+    streams = [];
+    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+  }
+
+  function csrfHeader() {
+    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
+    return match ? { "X-CSRF-Token": decodeURIComponent(match[1]) } : {};
+  }
+
+  async function start() {
+    try {
+      statusEl.textContent = "";
+      streams = [];
+      analysers = {};
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const destination = audioCtx.createMediaStreamDestination();
+      if (!micBox.checked && !sysBox.checked) { statusEl.textContent = "Bitte eine Quelle wählen."; return; }
+
+      if (micBox.checked) {
+        const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        streams.push(mic);
+        const source = audioCtx.createMediaStreamSource(mic);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        source.connect(destination);
+        analysers.mic = analyser;
+      }
+      if (sysBox.checked) {
+        try {
+          const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          const audioTracks = display.getAudioTracks();
+          if (!audioTracks.length) {
+            hintEl.textContent = "Systemsound nicht verfügbar – es wird nur das Mikrofon aufgenommen.";
+            display.getTracks().forEach(function (track) { track.stop(); });
+          } else {
+            streams.push(display);
+            const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 512;
+            source.connect(analyser);
+            source.connect(destination);
+            analysers.sys = analyser;
+          }
+        } catch (error) {
+          hintEl.textContent = "Systemsound nicht möglich – es wird nur das Mikrofon aufgenommen.";
+        }
+      }
+      if (!Object.keys(analysers).length) { statusEl.textContent = "Keine Quelle verfügbar."; return; }
+
+      const mimeType = window.MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+      recorder = new window.MediaRecorder(destination.stream, mimeType ? { mimeType: mimeType } : undefined);
+      chunks = [];
+      recorder.ondataavailable = function (event) { if (event.data && event.data.size) chunks.push(event.data); };
+      recorder.start(1000);
+      startedAt = Date.now();
+      timerId = window.setInterval(function () { timerEl.textContent = S.formatTimestamp(Date.now() - startedAt); }, 500);
+      startBtn.classList.add("hidden");
+      stopBtn.classList.remove("hidden");
+      statusEl.textContent = "Aufnahme läuft …";
+      meterLoop();
+    } catch (error) {
+      statusEl.textContent = "Aufnahme fehlgeschlagen: " + (error.message || error);
+    }
+  }
+
+  async function uploadBlob(blob, filename, title) {
+    const created = await S.jsonPost("/api/uploads", { filename: filename, size: blob.size, title: title });
+    const uploadId = created.upload_id;
+    const CHUNK = 4 * 1024 * 1024;
+    let offset = 0;
+    while (offset < blob.size) {
+      const part = blob.slice(offset, offset + CHUNK);
+      const buffer = await part.arrayBuffer();
+      const response = await fetch("/api/uploads/" + uploadId + "/chunk?offset=" + offset, {
+        method: "PUT", credentials: "same-origin",
+        headers: Object.assign({ "Content-Type": "application/octet-stream" }, csrfHeader()),
+        body: buffer,
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(function () { return {}; });
+        throw new Error(detail.detail || "Upload-Fehler");
+      }
+      offset += part.size;
+      statusEl.textContent = "Lade hoch … " + Math.round((offset / blob.size) * 100) + " %";
+    }
+    return S.jsonPost("/api/uploads/" + uploadId + "/finish", {});
+  }
+
+  async function stopAndUpload() {
+    if (!recorder) return;
+    const stopped = new Promise(function (resolve) { recorder.onstop = resolve; });
+    recorder.stop();
+    await stopped;
+    window.clearInterval(timerId);
+    stopMeters();
+    stopTracks();
+    startBtn.classList.remove("hidden");
+    stopBtn.classList.add("hidden");
+    const blob = new Blob(chunks, { type: (recorder.mimeType || "audio/webm").split(";")[0] });
+    recorder = null;
+    const ext = blob.type.indexOf("mp4") !== -1 ? "m4a" : "webm";
+    statusEl.textContent = "Lade hoch (" + Math.round(blob.size / 1024) + " kB) …";
+    try {
+      await uploadBlob(blob, "aufnahme." + ext, titleEl.value.trim());
+      statusEl.textContent = "Hochgeladen – Verarbeitung gestartet.";
+      titleEl.value = "";
+      window.setTimeout(function () { window.location.reload(); }, 800);
+    } catch (error) {
+      statusEl.textContent = "Upload fehlgeschlagen: " + (error.message || error);
+    }
+  }
+
+  startBtn.addEventListener("click", start);
+  stopBtn.addEventListener("click", stopAndUpload);
+})();

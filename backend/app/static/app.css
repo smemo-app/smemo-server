@@ -587,6 +587,12 @@ button.nav-link:hover { color: var(--text); }
 .batch-bar { gap: 8px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
 .batch-bar .button { padding: 6px 12px; font-size: 13px; }
 
+/* --- Browser-Aufnahme (Plan 05) ------------------------------------------ */
+.rec-meter-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.rec-meter-row .muted { width: 90px; }
+.rec-meter { flex: 1; height: 10px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.rec-meter-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-2), var(--warn), var(--danger)); transition: width 0.08s linear; }
+
 @media (max-width: 720px) {
   .chat-layout { grid-template-columns: 1fr; }
   .chat-messages { max-height: none; }
