@@ -607,3 +607,19 @@ button.nav-link:hover { color: var(--text); }
   .chat-bubble { max-width: 100%; }
 }
 
+
+/* --- Ein-/Ausklappen (Abschnitte & Auswertungen) ------------------------- */
+.collapsible-header { display: flex; align-items: center; gap: 8px; }
+.collapse-toggle {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.collapse-toggle:hover { color: var(--text); background: var(--panel-2); }
+.collapsible.collapsed .collapsible-body { display: none; }

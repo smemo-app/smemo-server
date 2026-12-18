@@ -256,10 +256,31 @@ class OllamaClient:
             )
         return [[float(value) for value in vector] for vector in embeddings]
 
+    async def delete_model(self, name: str) -> None:
+        """Modell beim lokalen Ollama löschen (``/api/delete``)."""
+        allowed, reason = self._guard()
+        if not allowed:
+            raise LLMError(reason)
+        model = (name or "").strip()
+        if not model:
+            raise LLMError("Kein Modellname angegeben.")
+        try:
+            response = await self._client.request(
+                "DELETE", "/api/delete", json={"model": model}
+            )
+        except httpx.HTTPError as exc:
+            raise LLMError(
+                f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}"
+            ) from exc
+        if response.status_code >= 400:
+            raise LLMError(
+                f"Ollama-Fehler {response.status_code}: {response.text[:200].strip()}"
+            )
+
     async def pull_model(
         self, name: str, *, progress: Callable[[dict], None] | None = None
     ) -> None:
-        """Modell über ``/api/pull`` laden (Streaming; Fortschritt als Callback).
+        """Modell über ``/api/pull`` laden (aktualisiert auch vorhandene).
 
         Ollama meldet je Zeile ``{"status": ..., "completed": ..., "total": ...}``;
         das letzte Ereignis ist ``{"status": "success"}``. Fehler kommen als

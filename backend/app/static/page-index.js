@@ -484,8 +484,21 @@
 
   openBtn.addEventListener("click", function () {
     panel.classList.toggle("hidden");
-    if (!supported()) { hintEl.textContent = "Dieser Browser unterstützt keine Aufnahme."; startBtn.disabled = true; }
-    else if (!window.isSecureContext) { hintEl.textContent = "Aufnahme benötigt HTTPS oder localhost."; startBtn.disabled = true; }
+    if (!supported()) { hintEl.textContent = "Dieser Browser unterstützt keine Aufnahme."; startBtn.disabled = true; return; }
+    if (!window.isSecureContext) { hintEl.textContent = "Aufnahme benötigt HTTPS oder localhost."; startBtn.disabled = true; return; }
+    startBtn.disabled = false;
+    // Mikrofon-Berechtigung prüfen und ggf. zum Erlauben auffordern.
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: "microphone" }).then(function (result) {
+        if (result.state === "denied") {
+          hintEl.textContent = "Mikrofon-Zugriff ist blockiert – bitte im Browser (Schloss-Symbol) erlauben.";
+        } else if (result.state === "prompt") {
+          hintEl.textContent = "Beim Start fragt der Browser nach Mikrofon-Zugriff.";
+        } else {
+          hintEl.textContent = "";
+        }
+      }).catch(function () { /* Permissions-API nicht unterstützt */ });
+    }
   });
 
   function setMeter(element, value) {
@@ -535,7 +548,14 @@
       if (!micBox.checked && !sysBox.checked) { statusEl.textContent = "Bitte eine Quelle wählen."; return; }
 
       if (micBox.checked) {
-        const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        let mic;
+        try {
+          mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (error) {
+          hintEl.textContent = "Mikrofon-Zugriff nicht erlaubt. Bitte im Browser (Schloss-Symbol) erlauben und erneut starten.";
+          statusEl.textContent = "";
+          return;
+        }
         streams.push(mic);
         const source = audioCtx.createMediaStreamSource(mic);
         const analyser = audioCtx.createAnalyser();
@@ -549,7 +569,7 @@
           const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
           const audioTracks = display.getAudioTracks();
           if (!audioTracks.length) {
-            hintEl.textContent = "Systemsound nicht verfügbar – es wird nur das Mikrofon aufgenommen.";
+            hintEl.textContent = "Kein Systemsound ausgewählt – es wird nur das Mikrofon aufgenommen.";
             display.getTracks().forEach(function (track) { track.stop(); });
           } else {
             streams.push(display);
@@ -561,7 +581,7 @@
             analysers.sys = analyser;
           }
         } catch (error) {
-          hintEl.textContent = "Systemsound nicht möglich – es wird nur das Mikrofon aufgenommen.";
+          hintEl.textContent = "Systemsound-Zugriff verweigert – es wird nur das Mikrofon aufgenommen.";
         }
       }
       if (!Object.keys(analysers).length) { statusEl.textContent = "Keine Quelle verfügbar."; return; }

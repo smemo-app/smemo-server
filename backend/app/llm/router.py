@@ -140,6 +140,19 @@ class LLMRouter:
             raise LLMError("Dieser Provider unterstützt keinen Modell-Download.")
         await pull(model, progress=progress)
 
+    async def delete_model(self, model: str, *, provider: str | None = None) -> None:
+        """Modell beim lokalen Ollama-Provider löschen (nur Typ ``ollama``)."""
+        name = self.resolve_name(provider)
+        if self.types.get(name) != "ollama":
+            raise LLMError(
+                "Modell-Löschen ist nur für den lokalen Ollama-Provider möglich."
+            )
+        client = self.clients[name]
+        remove = getattr(client, "delete_model", None)
+        if not callable(remove):
+            raise LLMError("Dieser Provider unterstützt kein Löschen von Modellen.")
+        await remove(model)
+
     # -- Chat ----------------------------------------------------------------
     async def chat(
         self,

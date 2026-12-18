@@ -359,6 +359,39 @@
     initAuthUi();
     const button = document.getElementById("logout-button");
     if (button) button.addEventListener("click", logout);
+    // Abschnitte standardmäßig ein-/ausklappbar machen.
+    document.querySelectorAll("section.panel").forEach(function (section) {
+      const header = section.querySelector(".panel-head") || section.querySelector("h1, h2, h3");
+      makeCollapsible(section, header);
+    });
+  }
+
+  // Macht einen Container über einen Header ein-/ausklappbar (Pfeil oben rechts).
+  function makeCollapsible(container, header) {
+    if (!container || !header || container.dataset.collapsible === "1") return;
+    container.dataset.collapsible = "1";
+    const body = document.createElement("div");
+    body.className = "collapsible-body";
+    Array.prototype.slice.call(container.children).forEach(function (child) {
+      if (child !== header && !child.classList.contains("collapse-toggle")) body.appendChild(child);
+    });
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "collapse-toggle";
+    toggle.textContent = "\u25be";
+    toggle.title = "Ein-/Ausklappen";
+    toggle.setAttribute("aria-label", "Ein-/Ausklappen");
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.addEventListener("click", function (event) {
+      event.stopPropagation();
+      const collapsed = container.classList.toggle("collapsed");
+      toggle.textContent = collapsed ? "\u25b8" : "\u25be";
+      toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    });
+    header.classList.add("collapsible-header");
+    header.appendChild(toggle);
+    container.appendChild(body);
+    container.classList.add("collapsible");
   }
 
   if (document.readyState === "loading") {
@@ -379,5 +412,6 @@
     isActive: isActive,
     escapeHtml: escapeHtml,
     renderMarkdown: renderMarkdown,
+    makeCollapsible: makeCollapsible,
   };
 })();

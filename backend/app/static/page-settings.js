@@ -314,7 +314,17 @@
     models.forEach(function (model) {
       const installed = model.installed !== false;
       const action = installed
-        ? S.el("span", { class: "muted", text: "–" })
+        ? S.el("span", { class: "row", style: "gap:6px" },
+            S.el("button", {
+              class: "button ghost", type: "button", text: "Aktualisieren",
+              title: "Modell neu laden (z. B. :latest)",
+              onclick: function () { pullModel(model.id); },
+            }),
+            S.el("button", {
+              class: "button danger", type: "button", text: "Entfernen",
+              onclick: function () { deleteModel(model.id); },
+            })
+          )
         : S.el("button", {
             class: "button ghost",
             type: "button",
@@ -408,6 +418,26 @@
   });
 
   document.getElementById("info-refresh").addEventListener("click", loadInfo);
+
+  async function pullModel(name) {
+    try {
+      await S.jsonPost("/api/llm/models/pull", { model: name });
+      S.toast("Download/Aktualisierung gestartet: " + name, "ok");
+      modelProgress.classList.remove("hidden");
+      modelProgress.value = 0;
+      lastPullStatus = "running";
+      if (!pullTimer) pullTimer = window.setInterval(pollPull, 1500);
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
+  async function deleteModel(name) {
+    if (!window.confirm("Modell '" + name + "' wirklich entfernen?")) return;
+    try {
+      await S.jsonPost("/api/llm/models/delete", { model: name });
+      S.toast("Modell entfernt: " + name, "ok");
+      loadProviders();
+    } catch (error) { S.toast(error.message, "error"); }
+  }
 
   document.getElementById("profile-form").addEventListener("submit", async function (event) {
     event.preventDefault();

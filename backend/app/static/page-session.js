@@ -625,6 +625,7 @@
           + " · " + S.formatDuration(analysis.duration_ms),
       }));
       container.appendChild(card);
+      S.makeCollapsible(card, header);
     });
   }
 

@@ -161,8 +161,10 @@
 
   async function loadLogins() {
     try {
-      const data = await S.api("/api/auth/logins?limit=25");
-      renderLoginEvents(data.events || []);
+      const data = await S.api("/api/auth/logins?limit=100");
+      loginEvents = data.events || [];
+      loginPage = 0;
+      renderLoginPage();
     } catch (error) {
       loginHistory.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
     }
@@ -181,11 +183,25 @@
   }
 
   function renderLoginEvents(events) {
+    loginEvents = events || [];
+    loginPage = 0;
+    renderLoginPage();
+  }
+
+  const LOGINS_PER_PAGE = 5;
+  let loginEvents = [];
+  let loginPage = 0;
+
+  function renderLoginPage() {
     loginHistory.replaceChildren();
-    if (!events.length) {
+    if (!loginEvents.length) {
       loginHistory.appendChild(S.el("p", { class: "muted", text: "Noch keine Anmeldungen protokolliert." }));
       return;
     }
+    const pages = Math.max(1, Math.ceil(loginEvents.length / LOGINS_PER_PAGE));
+    loginPage = Math.min(Math.max(0, loginPage), pages - 1);
+    const slice = loginEvents.slice(loginPage * LOGINS_PER_PAGE, loginPage * LOGINS_PER_PAGE + LOGINS_PER_PAGE);
+
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
       S.el("th", { text: "Zeit" }),
@@ -197,7 +213,7 @@
       S.el("th", { text: "Hinweis" })
     )));
     const body = S.el("tbody");
-    events.forEach(function (event) {
+    slice.forEach(function (event) {
       body.appendChild(S.el("tr", {},
         S.el("td", { text: formatTime(event.at) }),
         S.el("td", {}, S.el("span", {
@@ -213,6 +229,21 @@
     });
     table.appendChild(body);
     loginHistory.appendChild(table);
+
+    const pager = S.el("div", { class: "row", style: "margin-top:8px;align-items:center;gap:8px" },
+      S.el("button", {
+        type: "button", class: "button ghost", text: "Zurück",
+        disabled: loginPage === 0 ? "disabled" : null,
+        onclick: function () { if (loginPage > 0) { loginPage -= 1; renderLoginPage(); } },
+      }),
+      S.el("span", { class: "muted", text: "Seite " + (loginPage + 1) + " von " + pages }),
+      S.el("button", {
+        type: "button", class: "button ghost", text: "Weiter",
+        disabled: loginPage >= pages - 1 ? "disabled" : null,
+        onclick: function () { if (loginPage < pages - 1) { loginPage += 1; renderLoginPage(); } },
+      })
+    );
+    loginHistory.appendChild(pager);
   }
 
   async function loadUsers() {

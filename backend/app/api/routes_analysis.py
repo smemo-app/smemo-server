@@ -359,3 +359,32 @@ async def llm_pull_status(
 ) -> dict:
     """Status des letzten/aktuellen Modell-Downloads (nur Admins)."""
     return {"job": dict(_pull_state(request))}
+
+
+class ModelDeleteRequest(BaseModel):
+    """Modell löschen: Name wie ``llama3.2:1b``."""
+
+    model: str = Field(min_length=1, max_length=128)
+    provider: str | None = Field(default=None, max_length=40)
+
+
+@router.post("/llm/models/delete")
+async def llm_delete_model(
+    request: Request,
+    payload: ModelDeleteRequest,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Lokales Ollama-Modell löschen (nur Admins)."""
+    ctx = context(request)
+    model = validate_model_name(payload.model)
+    provider = ctx.llm.resolve_name(payload.provider)
+    if ctx.llm.provider_type(provider) != "ollama":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Modell-Löschen ist nur für den lokalen Ollama-Provider möglich.",
+        )
+    try:
+        await ctx.llm.delete_model(model, provider=provider)
+    except LLMError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, "model": model}
