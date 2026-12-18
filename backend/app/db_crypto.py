@@ -34,7 +34,7 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "custom_prompts": ("title", "description", "body"),
     # Chats werden wie Audios/Auswertungen verschlüsselt (Titel, Inhalte, Anhänge).
     "chats": ("title", "notes"),
-    "chat_messages": ("content", "reasoning", "attachments"),
+    "chat_messages": ("content", "reasoning", "attachments", "sources"),
     "custom_chat_skills": ("title", "description", "instruction"),
     # Farbige Tags (Plan 02): Bezeichnung versiegelt, Farbe nicht sensibel.
     "tags": ("label",),

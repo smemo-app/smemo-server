@@ -189,6 +189,7 @@ class ChatService:
             chat_id=chat_id,
             role="assistant",
             content=answer,
+            sources=json.dumps(rag_sources, ensure_ascii=False),
             provider=provider_name,
             model=active_model,
         )
@@ -321,6 +322,7 @@ class ChatService:
             role="assistant",
             content="".join(content_parts),
             reasoning="".join(reasoning_parts),
+            sources=json.dumps(rag_sources, ensure_ascii=False),
             provider=provider_name,
             model=active_model,
         )

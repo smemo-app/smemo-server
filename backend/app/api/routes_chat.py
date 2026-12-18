@@ -109,7 +109,7 @@ def _chat_dict(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _parse_attachments(value: object) -> list[dict[str, Any]]:
+def _parse_records(value: object) -> list[dict[str, Any]]:
     if isinstance(value, list):
         return value
     text = str(value or "").strip()
@@ -122,8 +122,22 @@ def _parse_attachments(value: object) -> list[dict[str, Any]]:
     return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
 
-def _message_dict(chat_id: str, row: dict[str, Any]) -> dict[str, Any]:
-    attachments = _parse_attachments(row.get("attachments"))
+def _source_ids(request: Request, chat_id: str) -> set[str]:
+    # Der Chat wurde bereits autorisiert. Quellen können seit der Antwort
+    # gelöscht oder einem anderen Benutzer zugeordnet worden sein.
+    rows = context(request).db.query(
+        """SELECT s.id FROM sessions s JOIN chats c
+           ON COALESCE(s.user_id, '') = COALESCE(c.user_id, '')
+           WHERE c.id = ?""",
+        (chat_id,),
+    )
+    return {str(row["id"]) for row in rows}
+
+
+def _message_dict(
+    chat_id: str, row: dict[str, Any], source_ids: set[str] | None = None
+) -> dict[str, Any]:
+    attachments = _parse_records(row.get("attachments"))
     for item in attachments:
         item["url"] = f"/api/chats/{chat_id}/attachments/{item.get('id')}"
     return {
@@ -136,6 +150,10 @@ def _message_dict(chat_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "status": str(row.get("status") or "complete"),
         "error": str(row.get("error") or ""),
         "attachments": attachments,
+        "sources": [
+            item for item in _parse_records(row.get("sources"))
+            if source_ids and str(item.get("session_id")) in source_ids
+        ],
         "created_at": str(row.get("created_at") or ""),
     }
 
@@ -160,7 +178,7 @@ def _sse(payload: dict[str, Any]) -> str:
     return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
 
 
-def _serialize_event(chat_id: str, event: dict[str, Any]) -> dict[str, Any]:
+def _serialize_event(request: Request, chat_id: str, event: dict[str, Any]) -> dict[str, Any]:
     """Service-Ereignis in die Client-Repräsentation übersetzen."""
     kind = str(event.get("type") or "")
     if kind == "thinking":
@@ -168,11 +186,12 @@ def _serialize_event(chat_id: str, event: dict[str, Any]) -> dict[str, Any]:
     if kind == "content":
         return {"type": "content", "delta": str(event.get("delta") or "")}
     if kind == "done":
+        message = _message_dict(chat_id, event.get("message") or {}, _source_ids(request, chat_id))
         return {
             "type": "done",
             "chat": _chat_dict(event.get("chat") or {}),
-            "message": _message_dict(chat_id, event.get("message") or {}),
-            "sources": event.get("sources") or [],
+            "message": message,
+            "sources": message["sources"],
         }
     if kind == "error":
         message = event.get("message")
@@ -370,9 +389,10 @@ async def get_chat(request: Request, chat_id: str) -> dict:
         ctx.db, owner_id=chat.get("user_id"), entity_kind="chat", entity_id=chat_id
     )
     messages = repo.list_chat_messages(ctx.db, chat_id)
+    source_ids = _source_ids(request, chat_id)
     return {
         "chat": _chat_dict(chat),
-        "messages": [_message_dict(chat_id, row) for row in messages],
+        "messages": [_message_dict(chat_id, row, source_ids) for row in messages],
     }
 
 
@@ -427,7 +447,9 @@ async def send_message(request: Request, chat_id: str, payload: MessageCreate) -
     return {
         "chat": _chat_dict(result.get("chat") or {}),
         "user_message": _message_dict(chat_id, result.get("user_message") or {}),
-        "assistant_message": _message_dict(chat_id, result.get("assistant_message") or {}),
+        "assistant_message": _message_dict(
+            chat_id, result.get("assistant_message") or {}, _source_ids(request, chat_id)
+        ),
     }
 
 
@@ -448,7 +470,7 @@ async def stream_message(
                 model=payload.model or None,
                 attachment_ids=payload.attachments,
             ):
-                yield _sse(_serialize_event(chat_id, event))
+                yield _sse(_serialize_event(request, chat_id, event))
         except KeyError as exc:
             yield _sse({"type": "error", "error": str(exc), "message": None})
         except LLMError as exc:

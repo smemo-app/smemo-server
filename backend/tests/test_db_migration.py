@@ -74,3 +74,17 @@ def test_init_schema_is_idempotent(tmp_path: Path) -> None:
     db = Database(path)
     db.init_schema()
     assert db.query_one("SELECT COUNT(*) AS n FROM sessions")["n"] == 1
+
+
+def test_existing_chat_messages_get_empty_sources(tmp_path: Path) -> None:
+    db = Database(tmp_path / "smemo.db")
+    db.execute(
+        "CREATE TABLE chat_messages (id TEXT PRIMARY KEY, chat_id TEXT, "
+        "content TEXT, created_at TEXT)"
+    )
+    db.execute("INSERT INTO chat_messages VALUES ('m', 'c', 'Alt', '2025-01-01')")
+    db.init_schema()
+    db.init_schema()
+    assert db.query_one("SELECT content, sources FROM chat_messages") == {
+        "content": "Alt", "sources": "[]",
+    }

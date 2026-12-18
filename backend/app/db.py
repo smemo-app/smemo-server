@@ -240,6 +240,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     status      TEXT NOT NULL DEFAULT 'complete',
     error       TEXT NOT NULL DEFAULT '',
     attachments TEXT NOT NULL DEFAULT '[]',
+    sources     TEXT NOT NULL DEFAULT '[]',
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages(chat_id, created_at);
@@ -501,6 +502,11 @@ class Database:
         if message_columns and "reasoning" not in message_columns:
             self.execute(
                 "ALTER TABLE chat_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT ''"
+            )
+
+        if message_columns and "sources" not in message_columns:
+            self.execute(
+                "ALTER TABLE chat_messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'"
             )
 
         # Globale Personenzuordnung (Plan 06) an Sprecher-Clustern nachrüsten.

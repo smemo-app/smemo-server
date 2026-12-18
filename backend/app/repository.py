@@ -984,6 +984,7 @@ def add_chat_message(
     status: str = "complete",
     error: str = "",
     attachments: str = "[]",
+    sources: str = "[]",
     message_id: str | None = None,
 ) -> dict[str, Any]:
     identifier = message_id or new_id()
@@ -991,8 +992,8 @@ def add_chat_message(
     db.execute(
         """
         INSERT INTO chat_messages (id, chat_id, role, content, reasoning, provider, model,
-                                   status, error, attachments, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   status, error, attachments, sources, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -1005,6 +1006,7 @@ def add_chat_message(
             status,
             str(error or "")[:2000],
             _seal(db, "chat_messages", "attachments", attachments, owner_id=owner),
+            _seal(db, "chat_messages", "sources", sources, owner_id=owner),
             utcnow_iso(),
         ),
     )

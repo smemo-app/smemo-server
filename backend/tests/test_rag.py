@@ -67,10 +67,18 @@ def test_rag_index_and_chat_context(rag_client: TestClient, wav_bytes, wait_for,
     done = [event for event in events if event["type"] == "done"][0]
     assert done["sources"], "RAG-Kontext sollte Quellen liefern"
 
-    # Vektor liegt versiegelt in der DB.
+    history = rag_client.get(f"/api/chats/{chat_id}").json()["messages"]
+    assert history[0]["sources"] == []
+    assert history[-1]["sources"] == done["message"]["sources"] == done["sources"]
+
+    # Vektor und Quellenausschnitte liegen versiegelt in der DB.
     connection = sqlite3.connect(str(tmp_path / "data" / "smemo.sqlite3"))
     try:
         raw = connection.execute("SELECT vector FROM segment_embeddings").fetchone()[0]
+        sources_raw = connection.execute(
+            "SELECT sources FROM chat_messages WHERE role = 'assistant'"
+        ).fetchone()[0]
+        assert sources_raw.startswith("{") and session_id not in sources_raw
     finally:
         connection.close()
     assert str(raw).startswith("{")
@@ -241,3 +249,21 @@ def test_index_and_query_use_local_ollama_even_with_other_default(
     assert _ask(rag_client, [sid])[0]["session_id"] == sid
     assert len(calls) == 2
     assert not repo.indexed_session_ids(ctx.db, ctx.rag.model)
+
+
+def test_saved_sources_respect_current_ownership(client, wav_bytes, wait_for):
+    from app import repository as repo
+
+    db = client.app.state.context.db
+    ids = [_upload(client, wav_bytes, title) for title in ("Eins", "Zwei", "Drei")]
+    for sid in ids:
+        wait_for(client, sid)
+    chat_id = client.post("/api/chats", json={"context_session_ids": ids}).json()["chat"]["id"]
+    url = f"/api/chats/{chat_id}"
+    sent = client.post(url + "/messages", json={"content": "Frage?"}).json()
+    sources = sent["assistant_message"]["sources"]
+    assert [source["session_id"] for source in sources] == ids
+    assert client.get(url).json()["messages"][-1]["sources"] == sources
+    db.execute("UPDATE sessions SET user_id = 'other' WHERE id = ?", (ids[0],))
+    repo.delete_session(db, ids[1])
+    assert client.get(url).json()["messages"][-1]["sources"] == sources[2:]
