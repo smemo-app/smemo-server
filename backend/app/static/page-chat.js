@@ -311,9 +311,10 @@
       const data = await S.api("/api/rag/sources");
       const current = new Set(state.current.context_session_ids || []);
       els.contextPicker.replaceChildren();
-      if (!data.enabled) {
-        els.contextPicker.append(S.el("p", { class: "muted", text: "RAG ist deaktiviert (rag_enabled=false)." }));
-      } else if (!(data.sources || []).length) {
+      if (!data.retrieval) {
+        els.contextPicker.append(S.el("p", { class: "muted", text: "Volltext-Kontext aktiv (kein Embedding-Modell nötig)." }));
+      }
+      if (!(data.sources || []).length) {
         els.contextPicker.append(S.el("p", { class: "muted", text: "Keine Aufnahmen verfügbar." }));
       } else {
         data.sources.forEach(function (source) {

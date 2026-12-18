@@ -129,6 +129,51 @@ class RAGService:
             )
         return "\n\n".join(blocks), sources
 
+    def full_context(self, session_ids: list[str]) -> tuple[str, list[dict[str, Any]]]:
+        """Volltext-Kontext: die ganzen Transkripte der Aufnahmen (ohne Embeddings).
+
+        Funktioniert mit **jedem** Chat-Modell; die Gesamtlänge wird auf
+        ``rag_max_context_chars`` begrenzt.
+        """
+        blocks: list[str] = []
+        sources: list[dict[str, Any]] = []
+        used = 0
+        limit = max(1000, int(self.settings.rag_max_context_chars))
+        for session_id in session_ids:
+            session = repo.get_session(self.db, str(session_id))
+            if session is None:
+                continue
+            title = str(session.get("title") or "Aufnahme")
+            segments = repo.list_segments(self.db, str(session_id))
+            lines = [f"### {title}"]
+            for segment in segments:
+                speaker = str(segment.get("speaker_label") or "Sprecher")
+                lines.append(
+                    f"[{ms_to_timestamp(int(segment.get('start_ms') or 0))}] "
+                    f"{speaker}: {segment.get('text') or ''}"
+                )
+            block = "\n".join(lines)
+            if used + len(block) > limit:
+                block = block[: max(0, limit - used)]
+            if not block.strip():
+                continue
+            blocks.append(block)
+            used += len(block)
+            sources.append(
+                {
+                    "session_id": str(session_id),
+                    "title": title,
+                    "start_ms": 0,
+                    "speaker": "",
+                    "text": " ".join(str(segments[0].get("text") or "").split())[:300]
+                    if segments
+                    else "",
+                }
+            )
+            if used >= limit:
+                break
+        return "\n\n".join(blocks), sources
+
     @staticmethod
     def _segment_text(segment: dict[str, Any]) -> str:
         speaker = str(segment.get("speaker_label") or "").strip()

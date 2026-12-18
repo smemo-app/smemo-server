@@ -24,7 +24,11 @@ def _rag(request: Request):
 @router.get("/rag/status")
 async def rag_status(request: Request) -> dict:
     rag = _rag(request)
-    return {"enabled": rag.enabled, "model": rag.model}
+    return {
+        "retrieval": rag.enabled,
+        "mode": context(request).settings.rag_mode,
+        "model": rag.model,
+    }
 
 
 @router.get("/rag/sources")
@@ -36,7 +40,8 @@ async def rag_sources(request: Request) -> dict:
     sessions = repo.list_sessions(ctx.db, user_id=user_id, limit=500)
     indexed = repo.indexed_session_ids(ctx.db, _rag(request).model)
     return {
-        "enabled": _rag(request).enabled,
+        "retrieval": _rag(request).enabled,
+        "mode": ctx.settings.rag_mode,
         "sources": [
             {
                 "id": session["id"],

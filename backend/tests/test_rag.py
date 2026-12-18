@@ -44,7 +44,7 @@ def test_rag_index_and_chat_context(rag_client: TestClient, wav_bytes, wait_for,
     session_id = _upload(rag_client, wav_bytes, "Budget")
     wait_for(rag_client, session_id)
 
-    assert rag_client.get("/api/rag/status").json()["enabled"] is True
+    assert rag_client.get("/api/rag/status").json()["retrieval"] is True
 
     embed = rag_client.post(f"/api/sessions/{session_id}/embed")
     assert embed.status_code == 200, embed.text
@@ -76,9 +76,24 @@ def test_rag_index_and_chat_context(rag_client: TestClient, wav_bytes, wait_for,
     assert str(raw).startswith("{")
 
 
-def test_rag_disabled_by_default(client, wav_bytes, wait_for) -> None:
+def test_rag_full_text_context_without_embeddings(client, wav_bytes, wait_for) -> None:
+    """Ohne Embeddings: Kontext kommt als Volltext (funktioniert mit jedem Modell)."""
     session_id = _upload(client, wav_bytes, "Ohne RAG")
     wait_for(client, session_id)
-    assert client.get("/api/rag/status").json()["enabled"] is False
-    response = client.post(f"/api/sessions/{session_id}/embed")
-    assert response.status_code == 400
+    status = client.get("/api/rag/status").json()
+    assert status["retrieval"] is False
+    assert client.post(f"/api/sessions/{session_id}/embed").status_code == 400
+
+    chat_id = client.post(
+        "/api/chats", json={"title": "Frage", "context_session_ids": [session_id]}
+    ).json()["chat"]["id"]
+    with client.stream(
+        "POST", f"/api/chats/{chat_id}/messages/stream", json={"content": "Worum ging es?"}
+    ) as response:
+        events = [
+            json.loads(line[len("data: ") :])
+            for line in response.iter_lines()
+            if line.startswith("data: ")
+        ]
+    done = [event for event in events if event["type"] == "done"][0]
+    assert done["sources"], "Volltext-Kontext sollte Quellen liefern"

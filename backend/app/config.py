@@ -229,6 +229,12 @@ class Settings(BaseSettings):
     rag_max_context_chars: int = 12_000
     # Chunk-Größe beim Einbetten (Zeichen).
     rag_chunk_chars: int = 500
+    # Kontext-Modus für den Chat:
+    #  * ``auto``      – Retrieval (Embeddings), wenn aktiv/verfügbar, sonst Volltext
+    #  * ``retrieval`` – nur Embedding-Retrieval (braucht ein Embedding-Modell)
+    #  * ``full``      – immer den ganzen Transkript-Text der Aufnahmen mitgeben
+    # Volltext braucht KEIN Embedding-Modell und funktioniert mit jedem Chat-Modell.
+    rag_mode: str = "auto"
 
     # --- Netzwerk/TLS (LAN-Betrieb) -----------------------------------------
     # Öffentliche Adresse hinter TLS, z. B. ``https://smemo.lan:8443``.

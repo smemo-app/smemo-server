@@ -354,28 +354,44 @@ class ChatService:
     async def _rag_block(
         self, chat: dict[str, Any], question: str
     ) -> tuple[str, list[dict[str, Any]]]:
-        """Kontext aus ausgewählten Aufnahmen holen (nur wenn RAG aktiv)."""
-        if self.rag is None or not getattr(self.rag, "enabled", False):
+        """Kontext aus ausgewählten Aufnahmen – Retrieval und/oder Volltext.
+
+        ``auto`` (Standard): Embedding-Retrieval, wenn aktiv/verfügbar, sonst
+        Volltext. ``retrieval``: nur Embeddings. ``full``: immer Volltext. Der
+        Volltext-Pfad funktioniert mit jedem Chat-Modell (kein Embedding nötig).
+        """
+        if self.rag is None:
             return "", []
         context_ids = parse_skills(chat.get("context_session_ids"))
         if not context_ids:
             return "", []
-        try:
-            hits = await self.rag.retrieve(
-                question,
-                session_ids=context_ids,
-                owner_id=chat.get("user_id"),
-                provider=chat.get("provider") or None,
-            )
-        except LLMError as exc:
-            logger.warning("RAG-Abruf fehlgeschlagen: %s", exc)
-            return "", []
-        block, sources = self.rag.build_context(hits)
+        mode = str(getattr(self.settings, "rag_mode", "auto") or "auto").strip().lower()
+        use_retrieval = mode == "retrieval" or (mode == "auto" and self.rag.enabled)
+        if use_retrieval:
+            try:
+                hits = await self.rag.retrieve(
+                    question,
+                    session_ids=context_ids,
+                    owner_id=chat.get("user_id"),
+                    provider=chat.get("provider") or None,
+                )
+            except LLMError as exc:
+                logger.warning("RAG-Abruf fehlgeschlagen, nutze Volltext: %s", exc)
+                hits = []
+            if hits:
+                block, sources = self.rag.build_context(hits)
+                if block:
+                    return (
+                        "Kontext aus den ausgewählten Aufnahmen (nutze bevorzugt diese "
+                        "Stellen und nenne die Quellen):\n\n" + block,
+                        sources,
+                    )
+        block, sources = self.rag.full_context(context_ids)
         if not block:
             return "", []
         return (
-            "Kontext aus den ausgewählten Aufnahmen (nutze bevorzugt diese Stellen "
-            "und nenne die Quellen):\n\n" + block,
+            "Kontext aus den ausgewählten Aufnahmen (Transkript; nutze bevorzugt "
+            "diese Stellen und nenne die Quellen):\n\n" + block,
             sources,
         )
 
