@@ -1,0 +1,510 @@
+/* Chat: Chat-Liste, Verlauf, Modellwahl, Anhänge und Skills. CSP-konform. */
+(function () {
+  "use strict";
+
+  const S = window.Smemo;
+
+  const state = {
+    chats: [],
+    current: null,
+    providers: [],
+    capabilityLabels: {},
+    skills: [],
+    pending: [],
+    search: "",
+    searchTimer: null,
+    busy: false,
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  const els = {};
+
+  document.addEventListener("DOMContentLoaded", init);
+
+  function init() {
+    els.root = $("chat-root");
+    if (!els.root) return;
+    els.list = $("chat-list");
+    els.listEmpty = $("chat-list-empty");
+    els.search = $("chat-search");
+    els.newButton = $("chat-new");
+    els.placeholder = $("chat-placeholder");
+    els.view = $("chat-view");
+    els.title = $("chat-title");
+    els.meta = $("chat-meta");
+    els.deleteButton = $("chat-delete");
+    els.messages = $("chat-messages");
+    els.pending = $("chat-pending");
+    els.input = $("chat-input");
+    els.file = $("chat-file");
+    els.attach = $("chat-attach");
+    els.send = $("chat-send");
+    els.model = $("chat-model");
+    els.caps = $("chat-caps");
+    els.skills = $("chat-skills");
+    els.error = $("chat-error");
+
+    bindEvents();
+    loadModels()
+      .then(loadSkills)
+      .then(loadChats)
+      .catch(function (error) {
+        showError(error);
+      });
+  }
+
+  function bindEvents() {
+    els.newButton.addEventListener("click", createChat);
+    els.search.addEventListener("input", function () {
+      state.search = els.search.value.trim();
+      if (state.searchTimer) window.clearTimeout(state.searchTimer);
+      state.searchTimer = window.setTimeout(loadChats, 250);
+    });
+    els.deleteButton.addEventListener("click", deleteChat);
+    els.title.addEventListener("change", renameChat);
+    els.model.addEventListener("change", onModelChange);
+    els.attach.addEventListener("click", function () {
+      els.file.click();
+    });
+    els.file.addEventListener("change", function () {
+      const file = els.file.files && els.file.files[0];
+      els.file.value = "";
+      if (file) uploadAttachment(file);
+    });
+    els.send.addEventListener("click", send);
+    els.input.addEventListener("keydown", function (event) {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        send();
+      }
+    });
+    els.input.addEventListener("input", function () {
+      els.input.style.height = "auto";
+      els.input.style.height = Math.min(180, els.input.scrollHeight) + "px";
+    });
+  }
+
+  // --- Daten laden ----------------------------------------------------------
+  async function loadModels() {
+    const data = await S.api("/api/chat/models");
+    state.providers = data.providers || [];
+    state.capabilityLabels = data.capability_labels || {};
+    renderModelSelect();
+  }
+
+  async function loadSkills() {
+    const data = await S.api("/api/chat/skills");
+    state.skills = data.skills || [];
+    renderSkills();
+  }
+
+  async function loadChats() {
+    const query = state.search ? "?search=" + encodeURIComponent(state.search) : "";
+    const data = await S.api("/api/chats" + query);
+    state.chats = data.chats || [];
+    renderChatList();
+  }
+
+  // --- Chat-Liste -----------------------------------------------------------
+  function renderChatList() {
+    els.list.replaceChildren();
+    els.listEmpty.classList.toggle("hidden", state.chats.length > 0);
+    state.chats.forEach(function (chat) {
+      const item = S.el(
+        "li",
+        {
+          class: "chat-list-item" + (state.current && state.current.id === chat.id ? " active" : ""),
+          onClick: function () {
+            selectChat(chat.id);
+          },
+        },
+        S.el("span", { class: "chat-list-title", text: chat.title || "Neuer Chat" }),
+        S.el("span", { class: "chat-list-preview", text: chat.preview || "Noch keine Nachricht" }),
+        S.el("span", {
+          class: "chat-list-count muted",
+          text: chat.message_count ? chat.message_count + " Nachr." : "",
+        })
+      );
+      els.list.append(item);
+    });
+  }
+
+  async function createChat() {
+    try {
+      clearError();
+      const payload = {
+        title: "",
+        provider: state.current ? state.current.provider : "",
+        model: state.current ? state.current.model : "",
+      };
+      const data = await S.jsonPost("/api/chats", payload);
+      await loadChats();
+      await selectChat(data.chat.id);
+      els.input.focus();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function deleteChat() {
+    if (!state.current) return;
+    if (!window.confirm("Diesen Chat mit allen Nachrichten löschen?")) return;
+    try {
+      await S.api("/api/chats/" + encodeURIComponent(state.current.id), { method: "DELETE" });
+      state.current = null;
+      state.pending = [];
+      els.view.classList.add("hidden");
+      els.placeholder.classList.remove("hidden");
+      await loadChats();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function renameChat() {
+    if (!state.current) return;
+    const title = els.title.value.trim();
+    if (title === state.current.title) return;
+    try {
+      const data = await S.jsonPost(
+        "/api/chats/" + encodeURIComponent(state.current.id),
+        { title: title },
+        "PATCH"
+      );
+      state.current = data.chat;
+      await loadChats();
+      renderChatMeta();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function selectChat(chatId) {
+    try {
+      clearError();
+      state.pending = [];
+      renderPending();
+      const data = await S.api("/api/chats/" + encodeURIComponent(chatId));
+      state.current = data.chat;
+      state.messages = data.messages || [];
+      renderChat();
+      renderChatList();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  // --- Aktueller Chat -------------------------------------------------------
+  function renderChat() {
+    if (!state.current) return;
+    els.placeholder.classList.add("hidden");
+    els.view.classList.remove("hidden");
+    els.title.value = state.current.title || "";
+    renderChatMeta();
+    syncComposer();
+    renderMessages();
+  }
+
+  function renderChatMeta() {
+    if (!state.current) return;
+    const count = state.messages.length;
+    els.meta.textContent =
+      count + (count === 1 ? " Nachricht" : " Nachrichten") + " · verschlüsselt gespeichert";
+  }
+
+  function syncComposer() {
+    if (!state.current) return;
+    const provider = state.current.provider || "";
+    const model = state.current.model || "";
+    const key = provider + "\u0000" + model;
+    let matched = false;
+    Array.prototype.forEach.call(els.model.options, function (option) {
+      if (option.value === key) matched = true;
+    });
+    els.model.value = matched ? key : els.model.options.length ? els.model.options[0].value : "";
+    onModelChange();
+    renderSkillChecks();
+  }
+
+  function renderMessages() {
+    els.messages.replaceChildren();
+    if (!state.current) return;
+    if (!state.messages.length) {
+      els.messages.append(
+        S.el("p", { class: "muted chat-messages-empty", text: "Noch keine Nachrichten." })
+      );
+      return;
+    }
+    state.messages.forEach(function (message) {
+      els.messages.append(renderMessage(message));
+    });
+    els.messages.scrollTop = els.messages.scrollHeight;
+  }
+
+  function renderMessage(message) {
+    const isUser = message.role === "user";
+    const bubble = S.el("div", { class: "chat-bubble " + (isUser ? "user" : "assistant") });
+    const body = S.el("div", { class: "chat-bubble-body" });
+    if (isUser) {
+      body.classList.add("plain");
+      body.textContent = message.content || "";
+    } else if (message.status === "failed") {
+      body.classList.add("plain");
+      body.textContent = "⚠️ " + (message.error || "Antwort fehlgeschlagen.");
+    } else {
+      body.append(S.renderMarkdown(message.content || ""));
+    }
+    bubble.append(body);
+
+    const attachments = message.attachments || [];
+    if (attachments.length) {
+      const list = S.el("div", { class: "chat-bubble-attachments" });
+      attachments.forEach(function (attachment) {
+        list.append(renderAttachment(attachment));
+      });
+      bubble.append(list);
+    }
+    if (message.model && !isUser) {
+      bubble.append(S.el("span", { class: "chat-bubble-model muted", text: message.model }));
+    }
+    return bubble;
+  }
+
+  function renderAttachment(attachment) {
+    const url = attachment.url || "#";
+    if (attachment.kind === "image") {
+      return S.el(
+        "a",
+        { class: "chat-thumb", href: url, target: "_blank", rel: "noopener" },
+        S.el("img", { src: url, alt: attachment.filename || "Bild", loading: "lazy" })
+      );
+    }
+    return S.el("a", { class: "chat-file", href: url, target: "_blank", rel: "noopener", text: "📄 " + (attachment.filename || "Anhang") });
+  }
+
+  // --- Modell und Fähigkeiten ----------------------------------------------
+  function renderModelSelect() {
+    els.model.replaceChildren();
+    state.providers.forEach(function (provider) {
+      const group = S.el("optgroup", { label: provider.name + (provider.available ? "" : " (offline)") });
+      (provider.models || []).forEach(function (model) {
+        const capabilities = capabilityText(model.capabilities);
+        const suffix = model.installed === false ? " – nicht installiert" : "";
+        group.append(
+          S.el("option", {
+            value: provider.name + "\u0000" + model.id,
+            text: model.id + " · " + (model.strength || "?") + capabilities + suffix,
+          })
+        );
+      });
+      els.model.append(group);
+    });
+    syncComposer();
+  }
+
+  function capabilityText(capabilities) {
+    const keys = Array.isArray(capabilities) ? capabilities : [];
+    const labels = keys
+      .map(function (key) {
+        return state.capabilityLabels[key] || key;
+      })
+      .filter(function (key) {
+        return key !== "Text";
+      });
+    return labels.length ? " [" + labels.join(", ") + "]" : "";
+  }
+
+  function currentModel() {
+    const value = els.model.value || "";
+    const parts = value.split("\u0000");
+    const providerName = parts[0] || "";
+    const modelId = parts[1] || "";
+    const provider = state.providers.find(function (item) {
+      return item.name === providerName;
+    });
+    const model = provider
+      ? (provider.models || []).find(function (item) {
+          return item.id === modelId;
+        })
+      : null;
+    return { provider: providerName, model: modelId, info: model || null };
+  }
+
+  function onModelChange() {
+    const selected = currentModel();
+    const info = selected.info;
+    const capabilities = info && Array.isArray(info.capabilities) ? info.capabilities : ["text"];
+    const labels = capabilities
+      .map(function (key) {
+        return state.capabilityLabels[key] || key;
+      })
+      .join(", ");
+    els.caps.textContent = info ? "Fähigkeiten: " + labels : "";
+
+    const vision = capabilities.indexOf("vision") !== -1;
+    els.attach.disabled = !vision;
+    els.attach.title = vision
+      ? "Bild als Anhang hinzufügen"
+      : "Dieses Modell kann keine Bilder verarbeiten.";
+    els.file.setAttribute("accept", vision ? "image/*" : "");
+    if (!vision) {
+      state.pending = [];
+      renderPending();
+    }
+    if (state.current) {
+      state.current.provider = selected.provider;
+      state.current.model = selected.model;
+    }
+  }
+
+  // --- Skills ---------------------------------------------------------------
+  function renderSkills() {
+    els.skills.replaceChildren();
+    if (!state.skills.length) {
+      els.skills.append(S.el("span", { class: "muted", text: "keine" }));
+      return;
+    }
+    state.skills.forEach(function (skill) {
+      const checkbox = S.el("input", {
+        type: "checkbox",
+        value: skill.key,
+        title: skill.description || skill.title,
+        onChange: toggleSkill,
+      });
+      checkbox.dataset.key = skill.key;
+      const label = S.el("label", { class: "inline-check", title: skill.description || "" }, checkbox, skill.title);
+      els.skills.append(label);
+    });
+    renderSkillChecks();
+  }
+
+  function renderSkillChecks() {
+    const active = state.current && Array.isArray(state.current.skills) ? state.current.skills : [];
+    Array.prototype.forEach.call(els.skills.querySelectorAll("input[type=checkbox]"), function (checkbox) {
+      checkbox.checked = active.indexOf(checkbox.dataset.key) !== -1;
+    });
+  }
+
+  async function toggleSkill() {
+    if (!state.current) return;
+    const keys = Array.prototype.slice
+      .call(els.skills.querySelectorAll("input[type=checkbox]:checked"))
+      .map(function (checkbox) {
+        return checkbox.dataset.key;
+      });
+    try {
+      const data = await S.jsonPost(
+        "/api/chats/" + encodeURIComponent(state.current.id),
+        { skills: keys },
+        "PATCH"
+      );
+      state.current = data.chat;
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  // --- Anhänge --------------------------------------------------------------
+  async function uploadAttachment(file) {
+    if (!state.current) return;
+    const form = new FormData();
+    form.append("file", file, file.name);
+    try {
+      clearError();
+      const data = await S.api(
+        "/api/chats/" + encodeURIComponent(state.current.id) + "/attachments",
+        { method: "POST", body: form }
+      );
+      state.pending.push(data.attachment);
+      renderPending();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function renderPending() {
+    els.pending.replaceChildren();
+    if (!state.pending.length) {
+      els.pending.classList.add("hidden");
+      return;
+    }
+    els.pending.classList.remove("hidden");
+    state.pending.forEach(function (attachment, index) {
+      const chip = S.el(
+        "span",
+        { class: "chat-chip" },
+        attachment.kind === "image"
+          ? S.el("img", { class: "chat-chip-thumb", src: attachment.url, alt: attachment.filename })
+          : S.el("span", { text: "📄" }),
+        S.el("span", { class: "chat-chip-name", text: attachment.filename }),
+        S.el("button", {
+          type: "button",
+          class: "chat-chip-remove",
+          title: "Anhang entfernen",
+          text: "×",
+          onClick: function () {
+            state.pending.splice(index, 1);
+            renderPending();
+          },
+        })
+      );
+      els.pending.append(chip);
+    });
+  }
+
+  // --- Senden ---------------------------------------------------------------
+  async function send() {
+    if (!state.current || state.busy) return;
+    const content = els.input.value.trim();
+    if (!content && !state.pending.length) {
+      showError(new Error("Bitte eine Nachricht eingeben."));
+      return;
+    }
+    const selected = currentModel();
+    state.busy = true;
+    els.send.disabled = true;
+    els.send.textContent = "Sendet …";
+    clearError();
+    try {
+      const data = await S.jsonPost(
+        "/api/chats/" + encodeURIComponent(state.current.id) + "/messages",
+        {
+          content: content,
+          provider: selected.provider,
+          model: selected.model,
+          attachments: state.pending.map(function (item) {
+            return item.id;
+          }),
+        }
+      );
+      state.messages.push(data.user_message, data.assistant_message);
+      state.pending = [];
+      els.input.value = "";
+      els.input.style.height = "auto";
+      renderPending();
+      renderMessages();
+      renderChatMeta();
+      await loadChats();
+    } catch (error) {
+      showError(error);
+    } finally {
+      state.busy = false;
+      els.send.disabled = false;
+      els.send.textContent = "Senden";
+    }
+  }
+
+  // --- Fehler ---------------------------------------------------------------
+  function showError(error) {
+    els.error.textContent = error && error.message ? error.message : String(error);
+    els.error.classList.remove("hidden");
+  }
+
+  function clearError() {
+    els.error.textContent = "";
+    els.error.classList.add("hidden");
+  }
+})();

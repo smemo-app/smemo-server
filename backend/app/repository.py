@@ -34,12 +34,23 @@ def _seal_fields(
 #: Tabellen, deren Inhalt über ``session_id`` einem Benutzer gehört.
 SESSION_OWNED = ("segments", "speaker_clusters", "analyses", "events")
 
+#: Tabellen, deren Inhalt über ``chat_id`` einem Benutzer gehört.
+CHAT_OWNED = ("chat_messages", "chat_attachments")
+
 
 def session_owner(db: Database, session_id: str | None) -> str | None:
     """Besitzer einer Session (``None`` = Altbestand/System)."""
     if not session_id:
         return None
     row = db.query_one("SELECT user_id FROM sessions WHERE id = ?", (str(session_id),))
+    return str((row or {}).get("user_id") or "") or None
+
+
+def chat_owner(db: Database, chat_id: str | None) -> str | None:
+    """Besitzer eines Chats (``None`` = Altbestand/System)."""
+    if not chat_id:
+        return None
+    row = db.query_one("SELECT user_id FROM chats WHERE id = ?", (str(chat_id),))
     return str((row or {}).get("user_id") or "") or None
 
 
@@ -51,16 +62,20 @@ def owner_for_row(db: Database, table: str, row: dict[str, Any] | None) -> str |
         return str(row["user_id"])
     if table in SESSION_OWNED:
         return session_owner(db, str(row.get("session_id") or "") or None)
+    if table in CHAT_OWNED:
+        return chat_owner(db, str(row.get("chat_id") or "") or None)
     return None
 
 
 def owner_for_path(db: Database, relative: str) -> str | None:
-    """Besitzer einer Datei anhand des relativen Pfads (Session/Profil)."""
+    """Besitzer einer Datei anhand des relativen Pfads (Session/Profil/Chat)."""
     parts = Path(relative).parts
     if not parts:
         return None
     if parts[0] in {"raw", "work", "exports"} and len(parts) > 1:
         return session_owner(db, parts[1])
+    if parts[0] == "chats" and len(parts) > 1:
+        return chat_owner(db, parts[1])
     if parts[0] == "profiles" and len(parts) > 1:
         row = db.query_one(
             "SELECT user_id FROM voice_profiles WHERE id = ?", (Path(parts[1]).stem,)
@@ -786,6 +801,286 @@ def list_custom_prompts(db: Database) -> list[dict[str, Any]]:
 
 def delete_custom_prompt(db: Database, key: str) -> None:
     db.execute("DELETE FROM custom_prompts WHERE key = ?", (key,))
+
+
+# --- Chats ------------------------------------------------------------------
+CHAT_FIELDS = {"title", "provider", "model", "skills"}
+
+
+def create_chat(
+    db: Database,
+    *,
+    title: str = "",
+    provider: str = "",
+    model: str = "",
+    skills: str = "",
+    user_id: str | None = None,
+    chat_id: str | None = None,
+) -> dict[str, Any]:
+    identifier = chat_id or new_id()
+    now = utcnow_iso()
+    db.execute(
+        """
+        INSERT INTO chats (id, user_id, title, provider, model, skills, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            identifier,
+            user_id,
+            _seal(db, "chats", "title", title, owner_id=user_id),
+            provider,
+            model,
+            skills,
+            now,
+            now,
+        ),
+    )
+    return get_chat(db, identifier) or {}
+
+
+def get_chat(db: Database, chat_id: str) -> dict[str, Any] | None:
+    return _open_row(db, "chats", db.query_one("SELECT * FROM chats WHERE id = ?", (chat_id,)))
+
+
+def list_chats(
+    db: Database, *, user_id: str | None = None, limit: int = 200
+) -> list[dict[str, Any]]:
+    """Chats auflisten (neueste zuerst) inkl. Nachrichtenanzahl und Vorschau.
+
+    ``search`` läuft nicht in SQL, weil Titel versiegelt sind – der Router filtert
+    die bereits autorisierten Zeilen nach dem Entschlüsseln.
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+    if user_id is not None:
+        clauses.append("c.user_id = ?")
+        params.append(user_id)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    params.append(max(1, min(int(limit), 1000)))
+    rows = db.query(
+        f"""
+        SELECT c.*,
+               (SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = c.id) AS message_count
+        FROM chats c
+        {where}
+        ORDER BY c.updated_at DESC, c.id DESC
+        LIMIT ?
+        """,
+        tuple(params),
+    )
+    opened = _open_rows(db, "chats", rows)
+    for row in opened:
+        row["preview"] = _chat_preview(db, str(row["id"]))
+    return opened
+
+
+def _chat_preview(db: Database, chat_id: str) -> str:
+    """Kurz-Vorschau der letzten Nachricht (entschlüsselt, einzeilig)."""
+    row = db.query_one(
+        "SELECT content FROM chat_messages WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1",
+        (chat_id,),
+    )
+    if not row:
+        return ""
+    content = db.codec.open(
+        "chat_messages", "content", row["content"], owner_id=chat_owner(db, chat_id)
+    )
+    text = " ".join(str(content or "").split())
+    return text[:140]
+
+
+def update_chat(db: Database, chat_id: str, **fields: Any) -> None:
+    updates = {key: value for key, value in fields.items() if key in CHAT_FIELDS}
+    if not updates:
+        return
+    updates = _seal_fields(db, "chats", updates, owner_id=chat_owner(db, chat_id))
+    updates["updated_at"] = utcnow_iso()
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(f"UPDATE chats SET {assignments} WHERE id = ?", (*updates.values(), chat_id))
+
+
+def touch_chat(db: Database, chat_id: str) -> None:
+    db.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (utcnow_iso(), chat_id))
+
+
+def delete_chat(db: Database, chat_id: str) -> None:
+    db.execute("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,))
+    db.execute("DELETE FROM chat_attachments WHERE chat_id = ?", (chat_id,))
+    db.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+
+
+# --- Chat-Nachrichten -------------------------------------------------------
+def add_chat_message(
+    db: Database,
+    *,
+    chat_id: str,
+    role: str,
+    content: str = "",
+    provider: str = "",
+    model: str = "",
+    status: str = "complete",
+    error: str = "",
+    attachments: str = "[]",
+    message_id: str | None = None,
+) -> dict[str, Any]:
+    identifier = message_id or new_id()
+    owner = chat_owner(db, chat_id)
+    db.execute(
+        """
+        INSERT INTO chat_messages (id, chat_id, role, content, provider, model, status,
+                                   error, attachments, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            identifier,
+            chat_id,
+            role,
+            _seal(db, "chat_messages", "content", content, owner_id=owner),
+            provider,
+            model,
+            status,
+            str(error or "")[:2000],
+            _seal(db, "chat_messages", "attachments", attachments, owner_id=owner),
+            utcnow_iso(),
+        ),
+    )
+    return get_chat_message(db, identifier) or {}
+
+
+def get_chat_message(db: Database, message_id: str) -> dict[str, Any] | None:
+    return _open_row(
+        db,
+        "chat_messages",
+        db.query_one("SELECT * FROM chat_messages WHERE id = ?", (message_id,)),
+    )
+
+
+def list_chat_messages(
+    db: Database, chat_id: str, *, limit: int = 500
+) -> list[dict[str, Any]]:
+    rows = db.query(
+        "SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY rowid LIMIT ?",
+        (chat_id, max(1, min(int(limit), 2000))),
+    )
+    return _open_rows(db, "chat_messages", rows)
+
+
+def finish_chat_message(
+    db: Database,
+    message_id: str,
+    *,
+    status: str,
+    content: str = "",
+    error: str = "",
+) -> None:
+    row = db.query_one("SELECT chat_id FROM chat_messages WHERE id = ?", (message_id,))
+    owner = chat_owner(db, str((row or {}).get("chat_id") or "") or None)
+    db.execute(
+        "UPDATE chat_messages SET status = ?, content = ?, error = ? WHERE id = ?",
+        (
+            status,
+            _seal(db, "chat_messages", "content", content, owner_id=owner),
+            str(error or "")[:2000],
+            message_id,
+        ),
+    )
+
+
+# --- Chat-Anhänge -----------------------------------------------------------
+def add_chat_attachment(
+    db: Database,
+    *,
+    chat_id: str,
+    kind: str,
+    mime_type: str,
+    filename: str,
+    path: str,
+    size_bytes: int = 0,
+    attachment_id: str | None = None,
+) -> dict[str, Any]:
+    identifier = attachment_id or new_id()
+    db.execute(
+        """
+        INSERT INTO chat_attachments (id, chat_id, message_id, kind, mime_type, filename,
+                                      path, size_bytes, created_at)
+        VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            identifier,
+            chat_id,
+            kind,
+            mime_type,
+            filename,
+            path,
+            int(size_bytes),
+            utcnow_iso(),
+        ),
+    )
+    return get_chat_attachment(db, identifier) or {}
+
+
+def get_chat_attachment(db: Database, attachment_id: str) -> dict[str, Any] | None:
+    return db.query_one("SELECT * FROM chat_attachments WHERE id = ?", (attachment_id,))
+
+
+def list_chat_attachments(db: Database, chat_id: str) -> list[dict[str, Any]]:
+    return db.query(
+        "SELECT * FROM chat_attachments WHERE chat_id = ? ORDER BY created_at, id",
+        (chat_id,),
+    )
+
+
+def attach_files_to_message(
+    db: Database, *, chat_id: str, message_id: str, attachment_ids: list[str]
+) -> list[dict[str, Any]]:
+    """Anhänge einer Nachricht zuordnen; Rückgabe: die zugeordneten Datensätze."""
+    attached: list[dict[str, Any]] = []
+    for attachment_id in attachment_ids:
+        row = get_chat_attachment(db, attachment_id)
+        if row is None or str(row.get("chat_id")) != chat_id:
+            continue
+        db.execute(
+            "UPDATE chat_attachments SET message_id = ? WHERE id = ?",
+            (message_id, attachment_id),
+        )
+        row["message_id"] = message_id
+        attached.append(row)
+    return attached
+
+
+# --- Benutzerdefinierte Chat-Skills -----------------------------------------
+def create_custom_chat_skill(
+    db: Database, *, key: str, title: str, description: str, instruction: str
+) -> None:
+    db.execute(
+        """
+        INSERT INTO custom_chat_skills (key, title, description, instruction, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            title = excluded.title,
+            description = excluded.description,
+            instruction = excluded.instruction
+        """,
+        (
+            key,
+            _seal(db, "custom_chat_skills", "title", title),
+            _seal(db, "custom_chat_skills", "description", description),
+            _seal(db, "custom_chat_skills", "instruction", instruction),
+            utcnow_iso(),
+        ),
+    )
+
+
+def list_custom_chat_skills(db: Database) -> list[dict[str, Any]]:
+    return _open_rows(
+        db,
+        "custom_chat_skills",
+        db.query("SELECT * FROM custom_chat_skills ORDER BY key"),
+    )
+
+
+def delete_custom_chat_skill(db: Database, key: str) -> None:
+    db.execute("DELETE FROM custom_chat_skills WHERE key = ?", (key,))
 
 
 # --- Benutzer ---------------------------------------------------------------

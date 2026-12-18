@@ -3,6 +3,7 @@
 from . import (
     routes_analysis,
     routes_capture,
+    routes_chat,
     routes_profiles,
     routes_sessions,
     routes_system,
@@ -13,6 +14,7 @@ from . import (
 __all__ = [
     "routes_analysis",
     "routes_capture",
+    "routes_chat",
     "routes_profiles",
     "routes_sessions",
     "routes_system",

@@ -105,6 +105,15 @@ async def index(request: Request) -> HTMLResponse:
     return _render(request, "index.html", "index")
 
 
+@router.get("/chat", response_class=HTMLResponse)
+async def chat_page(request: Request) -> HTMLResponse:
+    """Chat: freie Unterhaltung mit dem Modell (verschlüsselt gespeichert)."""
+    redirect = _gate_redirect(request, "/chat")
+    if redirect is not None:
+        return redirect
+    return _render(request, "chat.html", "chat")
+
+
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request) -> HTMLResponse:
     """Einstellungen/Systemstatus – im Mehrbenutzer-Betrieb nur für Admins."""

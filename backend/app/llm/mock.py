@@ -15,6 +15,9 @@ class MockLLM:
     async def list_models(self) -> list[str]:
         return ["mock"]
 
+    async def capabilities(self, model: str | None = None) -> list[str]:
+        return ["text"]
+
     async def chat(
         self,
         messages: list[ChatMessage],

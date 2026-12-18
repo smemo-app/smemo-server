@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Chat – Smemo{% endblock %}
+{% block scripts %}<script src="/static/page-chat.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+<section class="panel chat-panel">
+  <div class="chat-layout" id="chat-root">
+    <aside class="chat-sidebar">
+      <div class="chat-sidebar-head">
+        <strong>Chats</strong>
+        <button type="button" class="button primary" id="chat-new">Neuer Chat</button>
+      </div>
+      <input type="search" id="chat-search" placeholder="Chats durchsuchen …" autocomplete="off" />
+      <ul class="chat-list" id="chat-list"></ul>
+      <p class="muted hidden" id="chat-list-empty">Noch keine Chats.</p>
+    </aside>
+
+    <div class="chat-main">
+      <div class="chat-placeholder" id="chat-placeholder">
+        <h2>Chat</h2>
+        <p class="muted">Wähle links einen Chat aus oder erstelle einen neuen.</p>
+      </div>
+
+      <div class="chat-view hidden" id="chat-view">
+        <header class="chat-header">
+          <input
+            type="text"
+            id="chat-title"
+            class="chat-title-input"
+            aria-label="Chat-Titel"
+            maxlength="200"
+          />
+          <button type="button" class="button danger" id="chat-delete">Löschen</button>
+        </header>
+        <p class="muted chat-meta" id="chat-meta"></p>
+
+        <div class="chat-messages" id="chat-messages"></div>
+
+        <div class="chat-composer">
+          <div class="chat-pending hidden" id="chat-pending"></div>
+          <div class="chat-composer-row">
+            <textarea
+              id="chat-input"
+              rows="2"
+              placeholder="Nachricht schreiben … (Strg+Enter senden)"
+              aria-label="Nachricht"
+            ></textarea>
+            <div class="chat-composer-tools">
+              <input type="file" id="chat-file" class="hidden" />
+              <button type="button" class="button ghost" id="chat-attach" title="Anhang hinzufügen">
+                📎 Anhang
+              </button>
+              <button type="button" class="button primary" id="chat-send">Senden</button>
+            </div>
+          </div>
+          <div class="chat-composer-options">
+            <label class="chat-option">
+              Modell
+              <select id="chat-model"></select>
+            </label>
+            <span class="chat-caps muted" id="chat-caps"></span>
+            <div class="chat-skills-wrap">
+              <span class="muted">Skills</span>
+              <span class="chat-skills" id="chat-skills"></span>
+            </div>
+          </div>
+          <p class="error-line hidden" id="chat-error"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

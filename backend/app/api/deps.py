@@ -15,7 +15,13 @@ from ..crypto.owners import KeyService
 from ..db import Database
 from ..engines import Engines
 from ..llm import LLMRouter
-from ..pipeline import AnalysisService, LiveTranscriber, PipelineRunner, PipelineWorker
+from ..pipeline import (
+    AnalysisService,
+    ChatService,
+    LiveTranscriber,
+    PipelineRunner,
+    PipelineWorker,
+)
 from ..storage import Storage
 
 
@@ -27,6 +33,7 @@ class AppContext:
     engines: Engines
     llm: LLMRouter
     analysis: AnalysisService
+    chat: ChatService
     runner: PipelineRunner
     live: LiveTranscriber
     worker: PipelineWorker
@@ -55,6 +62,14 @@ def can_access_session(request: Request, session: dict[str, Any]) -> bool:
     if user is None or is_admin(user):
         return True
     return str(session.get("user_id") or "") == str(user.get("id") or "")
+
+
+def can_access_chat(request: Request, chat: dict[str, Any]) -> bool:
+    """Mandantentrennung für Chats (Benutzer sehen nur eigene, Admin alles)."""
+    user = current_user(request)
+    if user is None or is_admin(user):
+        return True
+    return str(chat.get("user_id") or "") == str(user.get("id") or "")
 
 
 def session_owner_id(request: Request) -> str | None:

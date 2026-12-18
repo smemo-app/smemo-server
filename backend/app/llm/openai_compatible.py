@@ -12,7 +12,23 @@ import httpx
 
 from ..config import Settings
 from .base import ChatMessage, LLMError, LLMStatus
+from .catalog import model_capabilities
 from .guard import is_local_llm_url
+
+
+def _message_payload(message: ChatMessage) -> dict[str, object]:
+    """Nachricht im OpenAI-Format bauen (Bilder als ``content``-Array)."""
+    if not message.images:
+        return {"role": message.role, "content": message.content}
+    parts: list[dict[str, object]] = [{"type": "text", "text": message.content}]
+    for image in message.images:
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{image.mime};base64,{image.data_b64}"},
+            }
+        )
+    return {"role": message.role, "content": parts}
 
 
 class OpenAICompatibleClient:
@@ -96,6 +112,10 @@ class OpenAICompatibleClient:
             self.name, True, f"{len(models)} Modell(e) verfügbar.", models, self.default_model
         )
 
+    async def capabilities(self, model: str | None = None) -> list[str]:
+        """Fähigkeiten heuristisch aus dem Modellnamen ableiten (kein Probelauf)."""
+        return model_capabilities("openai", (model or self.default_model or "").strip())
+
     # -- Chat ----------------------------------------------------------------
     async def chat(
         self,
@@ -116,7 +136,7 @@ class OpenAICompatibleClient:
             )
         payload: dict[str, object] = {
             "model": selected,
-            "messages": [{"role": item.role, "content": item.content} for item in messages],
+            "messages": [_message_payload(item) for item in messages],
             "stream": False,
         }
         payload["temperature"] = (

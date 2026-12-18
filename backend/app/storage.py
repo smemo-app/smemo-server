@@ -123,6 +123,24 @@ class Storage:
     def tmp_dir(self) -> Path:
         return self._mkdir(self.root / "tmp")
 
+    def chats_dir(self, chat_id: str) -> Path:
+        return self._mkdir(self.root / "chats" / chat_id)
+
+    def chat_attachment_path(
+        self, chat_id: str, attachment_id: str, extension: str = "bin"
+    ) -> Path:
+        safe_ext = re.sub(r"[^a-z0-9]", "", extension.lower())[:8] or "bin"
+        return self.chats_dir(chat_id) / f"{attachment_id}.{safe_ext}"
+
+    def delete_chat(self, chat_id: str) -> None:
+        if not is_valid_session_id(chat_id):
+            return
+        target = self.root / "chats" / chat_id
+        if target.is_dir() and (target.resolve().parent == (self.root / "chats").resolve()):
+            shutil.rmtree(target, ignore_errors=True)
+        if self.vault is not None and hasattr(self.vault, "forget"):
+            self.vault.forget(f"chats/{chat_id}/")
+
     # -- Dateien -------------------------------------------------------------
     def pcm_path(self, session_id: str, track_id: str) -> Path:
         return self.raw_dir(session_id) / f"{track_id}.pcm"

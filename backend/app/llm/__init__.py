@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 from ..config import Settings
-from .base import ChatMessage, LLMClient, LLMError, LLMStatus
-from .catalog import STRENGTH_ORDER, annotate_models, suggested_models
+from .base import ChatImage, ChatMessage, LLMClient, LLMError, LLMStatus
+from .catalog import (
+    CAPABILITY_LABELS,
+    CAPABILITY_ORDER,
+    STRENGTH_ORDER,
+    annotate_models,
+    model_capabilities,
+    suggested_models,
+)
 from .guard import is_local_llm_url
 from .mock import MockLLM
 from .ollama import OllamaClient
@@ -20,6 +27,9 @@ def build_llm(settings: Settings) -> LLMClient:
 
 
 __all__ = [
+    "CAPABILITY_LABELS",
+    "CAPABILITY_ORDER",
+    "ChatImage",
     "ChatMessage",
     "LLMClient",
     "LLMError",
@@ -34,6 +44,6 @@ __all__ = [
     "build_llm",
     "build_llm_router",
     "is_local_llm_url",
+    "model_capabilities",
     "suggested_models",
 ]
-

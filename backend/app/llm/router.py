@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ..config import Settings
 from .base import ChatMessage, LLMClient, LLMError, LLMStatus
-from .catalog import annotate_models, suggested_models
+from .catalog import annotate_models, model_capabilities, suggested_models
 from .mock import MockLLM
 from .ollama import OllamaClient
 from .openai_compatible import OpenAICompatibleClient
@@ -104,6 +104,22 @@ class LLMRouter:
         if not models:
             return suggested_models(provider_type)
         return annotate_models(provider_type, models)
+
+    async def capabilities(
+        self, provider: str | None = None, model: str | None = None
+    ) -> list[str]:
+        """Fähigkeiten eines Modells (Ollama fragt ``/api/show``, sonst Heuristik)."""
+        name = self.resolve_name(provider)
+        client = self.clients[name]
+        probe = getattr(client, "capabilities", None)
+        if callable(probe):
+            try:
+                caps = await probe(model)
+            except Exception:  # noqa: BLE001 - Erkennung darf nie werfen
+                caps = None
+            if caps:
+                return [str(item) for item in caps]
+        return model_capabilities(self.types.get(name, "unknown"), model or "")
 
     async def pull_model(
         self,

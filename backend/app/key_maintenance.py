@@ -30,6 +30,10 @@ PRIMARY_KEYS = {
     "analyses": "id",
     "events": "id",
     "custom_prompts": "key",
+    "chats": "id",
+    "chat_messages": "id",
+    "chat_attachments": "id",
+    "custom_chat_skills": "key",
     "users": "id",
 }
 
@@ -41,11 +45,15 @@ OWNER_COLUMNS = {
     "analyses": "session_id",
     "events": "session_id",
     "custom_prompts": "",
+    "chats": "user_id",
+    "chat_messages": "chat_id",
+    "chat_attachments": "chat_id",
+    "custom_chat_skills": "",
     "users": "id",
 }
 
-FILE_DIRS = ("raw", "work", "exports", "profiles")
-SEAL_DIRS = ("raw", "work", "profiles")
+FILE_DIRS = ("raw", "work", "exports", "profiles", "chats")
+SEAL_DIRS = ("raw", "work", "profiles", "chats")
 SEAL_SUFFIXES = {
     ".wav",
     ".pcm",
@@ -61,6 +69,22 @@ SEAL_SUFFIXES = {
     ".mp4",
     ".aiff",
     ".npy",
+    # Chat-Anhänge (Bilder/Dokumente)
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".heic",
+    ".bmp",
+    ".svg",
+    ".pdf",
+    ".txt",
+    ".md",
+    ".csv",
+    ".json",
+    ".docx",
+    ".xlsx",
 }
 TEMP_SUFFIXES = (".sealing", ".opening", ".rewrap", ".tmp", ".plain")
 
@@ -143,13 +167,7 @@ class KeyMaintenance:
                         owner = str(row["owner_key"] or "") or SYSTEM_OWNER
                         yield table, column, row["rowid"], row["value"], owner
                         continue
-                    record = (
-                        {"user_id": row["owner_key"]}
-                        if owner_column in {"user_id", ""}
-                        else {"session_id": row["owner_key"]}
-                    )
-                    if not owner_column:
-                        record = {}
+                    record = {owner_column: row["owner_key"]} if owner_column else {}
                     owner = (
                         str(repo.owner_for_row(self.db, table, record) or "")
                         or SYSTEM_OWNER

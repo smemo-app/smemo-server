@@ -1,0 +1,314 @@
+"""Chat-Service: Verlauf aufbauen, Modell aufrufen, verschlüsselt speichern.
+
+Ein Chat ist eine freie Unterhaltung mit einem auswählbaren Modell – unabhängig
+von den Auswertungen einer Aufnahme. Verlauf (Titel, Inhalte) wird wie Audios und
+Auswertungen verschlüsselt in der DB abgelegt; Anhänge (Bilder/Dateien) liegen
+verschlüsselt im Storage.
+
+Skills sind zusätzliche, umschaltbare Anweisungen (siehe ``app/chat_skills``),
+die dem Modell als Systemkontext vorangestellt werden.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+from pathlib import PurePosixPath
+from typing import Any
+
+from .. import repository as repo
+from ..chat_skills import render_skill_instructions, resolve_skills
+from ..config import Settings
+from ..db import Database
+from ..llm import ChatImage, ChatMessage, LLMError, LLMRouter, is_local_llm_url
+from ..storage import Storage
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TITLE = "Neuer Chat"
+TITLE_MAX_CHARS = 60
+#: Obergrenze für den mitgeschickten Verlauf (Zeichen, älteste zuerst gekürzt).
+HISTORY_MAX_CHARS = 24_000
+#: Max. Bilder je Nachricht (Schutz vor zu großen Requests).
+MAX_IMAGES = 6
+IMAGE_KINDS = {"image"}
+
+SYSTEM_PROMPT = (
+    "Du bist ein hilfreicher, präziser Assistent. Antworte standardmäßig auf "
+    "Deutsch, wenn nicht ausdrücklich eine andere Sprache verlangt wird. "
+    "Erfinde keine Fakten: Wenn dir etwas nicht bekannt ist, sag es offen."
+)
+
+
+def parse_skills(value: object) -> list[str]:
+    """Skill-Keys aus der DB-Spalte (``a,b;c`` oder JSON-Liste) lesen."""
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    text = str(value or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, list):
+            return [str(item).strip() for item in data if str(item).strip()]
+    raw = text.replace(";", ",")
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def dump_skills(keys: list[str]) -> str:
+    """Skill-Keys normalisiert (komma-separiert, ohne Dubletten) speichern."""
+    seen: list[str] = []
+    for key in keys:
+        cleaned = str(key).strip()
+        if cleaned and cleaned not in seen:
+            seen.append(cleaned)
+    return ",".join(seen)
+
+
+class ChatService:
+    def __init__(
+        self, settings: Settings, db: Database, storage: Storage, llm: LLMRouter
+    ) -> None:
+        self.settings = settings
+        self.db = db
+        self.storage = storage
+        self.llm = llm
+
+    # -- Modelle/Fähigkeiten -------------------------------------------------
+    def _guard_provider(self, provider_name: str) -> None:
+        info = self.llm.info(provider_name)
+        if info.url:
+            allowed, reason = is_local_llm_url(
+                info.url, allow_remote=self.settings.allow_remote_llm
+            )
+            if not allowed:
+                raise LLMError(reason)
+
+    async def capabilities(self, provider: str | None, model: str | None) -> list[str]:
+        provider_name = self.llm.resolve_name(provider)
+        return await self.llm.capabilities(provider_name, model)
+
+    # -- Senden --------------------------------------------------------------
+    async def send(
+        self,
+        chat_id: str,
+        *,
+        content: str,
+        provider: str | None = None,
+        model: str | None = None,
+        attachment_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        chat = repo.get_chat(self.db, chat_id)
+        if chat is None:
+            raise KeyError("Chat nicht gefunden.")
+
+        text = (content or "").strip()
+        attachment_ids = [str(item) for item in (attachment_ids or []) if str(item).strip()]
+        if not text and not attachment_ids:
+            raise LLMError("Bitte eine Nachricht eingeben.")
+
+        provider_name = self.llm.resolve_name(provider or chat.get("provider") or None)
+        self._guard_provider(provider_name)
+        active_model = (model or chat.get("model") or "").strip() or self.llm.default_model(
+            provider_name
+        )
+
+        attachments = self._load_attachments(chat_id, attachment_ids)
+        images = [item for item in attachments if item.get("kind") == "image"]
+        if images:
+            caps = await self.llm.capabilities(provider_name, active_model)
+            if "vision" not in caps:
+                raise LLMError(
+                    f"Das Modell '{active_model}' kann keine Bilder verarbeiten. "
+                    "Bitte ein Modell mit Bildverständnis wählen."
+                )
+            if len(images) > MAX_IMAGES:
+                raise LLMError(f"Höchstens {MAX_IMAGES} Bilder je Nachricht.")
+
+        history = repo.list_chat_messages(self.db, chat_id)
+        system_prompt = self._system_prompt(chat)
+
+        user_message = repo.add_chat_message(
+            self.db,
+            chat_id=chat_id,
+            role="user",
+            content=text,
+            provider=provider_name,
+            model=active_model,
+            attachments=json.dumps(self._attachment_meta(attachments), ensure_ascii=False),
+        )
+        if attachments:
+            repo.attach_files_to_message(
+                self.db,
+                chat_id=chat_id,
+                message_id=str(user_message["id"]),
+                attachment_ids=[str(item["id"]) for item in attachments],
+            )
+
+        messages = self._build_messages(system_prompt, history, text, images)
+        try:
+            answer = await self.llm.chat(
+                messages, provider=provider_name, model=active_model
+            )
+        except LLMError as exc:
+            assistant = repo.add_chat_message(
+                self.db,
+                chat_id=chat_id,
+                role="assistant",
+                content="",
+                provider=provider_name,
+                model=active_model,
+                status="failed",
+                error=str(exc),
+            )
+            repo.touch_chat(self.db, chat_id)
+            logger.warning("Chat %s: Modellaufruf fehlgeschlagen: %s", chat_id, exc)
+            return {
+                "chat": repo.get_chat(self.db, chat_id),
+                "user_message": user_message,
+                "assistant_message": assistant,
+            }
+
+        assistant = repo.add_chat_message(
+            self.db,
+            chat_id=chat_id,
+            role="assistant",
+            content=answer,
+            provider=provider_name,
+            model=active_model,
+        )
+        self._maybe_title(chat, text, images)
+        # Modell/Provider am Chat fortschreiben (Auswahl bleibt erhalten).
+        repo.update_chat(
+            self.db, chat_id, provider=provider_name, model=active_model
+        )
+        repo.touch_chat(self.db, chat_id)
+        return {
+            "chat": repo.get_chat(self.db, chat_id),
+            "user_message": user_message,
+            "assistant_message": assistant,
+        }
+
+    # -- Helfer --------------------------------------------------------------
+    def _maybe_title(self, chat: dict[str, Any], text: str, images: list[dict[str, Any]]) -> None:
+        title = str(chat.get("title") or "").strip()
+        if title and title != DEFAULT_TITLE:
+            return
+        source = text or ("[Bild]" if images else "")
+        derived = " ".join(source.split())[:TITLE_MAX_CHARS].strip()
+        if derived:
+            repo.update_chat(self.db, str(chat["id"]), title=derived)
+
+    def _system_prompt(self, chat: dict[str, Any]) -> str:
+        skills = resolve_skills(self.db, parse_skills(chat.get("skills")))
+        block = render_skill_instructions(skills)
+        if not block:
+            return SYSTEM_PROMPT
+        return f"{SYSTEM_PROMPT}\n\n{block}"
+
+    def _load_attachments(
+        self, chat_id: str, attachment_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for attachment_id in attachment_ids:
+            row = repo.get_chat_attachment(self.db, attachment_id)
+            if row is None or str(row.get("chat_id")) != chat_id:
+                continue
+            result.append(row)
+        return result
+
+    @staticmethod
+    def _attachment_meta(attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": str(item.get("id")),
+                "kind": str(item.get("kind") or "file"),
+                "mime_type": str(item.get("mime_type") or ""),
+                "filename": str(item.get("filename") or ""),
+                "size_bytes": int(item.get("size_bytes") or 0),
+            }
+            for item in attachments
+        ]
+
+    def _build_messages(
+        self,
+        system_prompt: str,
+        history: list[dict[str, Any]],
+        text: str,
+        images: list[dict[str, Any]],
+    ) -> list[ChatMessage]:
+        messages: list[ChatMessage] = [ChatMessage(role="system", content=system_prompt)]
+        for item in self._trim_history(history):
+            role = str(item.get("role") or "user")
+            if role not in {"user", "assistant"}:
+                continue
+            content = str(item.get("content") or "")
+            if not content:
+                continue
+            messages.append(ChatMessage(role=role, content=content))
+        messages.append(
+            ChatMessage(
+                role="user",
+                content=text or "[Bild beigefügt]",
+                images=[self._image_payload(item) for item in images],
+            )
+        )
+        return messages
+
+    def _image_payload(self, attachment: dict[str, Any]) -> ChatImage:
+        path = str(attachment.get("path") or "")
+        data = self.storage.read_bytes(path) if path else b""
+        mime = str(attachment.get("mime_type") or "") or "image/png"
+        return ChatImage(data_b64=base64.b64encode(data).decode("ascii"), mime=mime)
+
+    def _trim_history(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Älteste Nachrichten weglassen, bis das Zeichenbudget passt."""
+        budget = max(2_000, int(self.settings.transcript_max_chars or HISTORY_MAX_CHARS))
+        budget = min(budget, HISTORY_MAX_CHARS)
+        kept: list[dict[str, Any]] = []
+        used = 0
+        for item in reversed(history):
+            content = str(item.get("content") or "")
+            if not content:
+                continue
+            if used + len(content) > budget and kept:
+                break
+            kept.append(item)
+            used += len(content)
+        kept.reverse()
+        return kept
+
+
+def attachment_extension(filename: str, mime_type: str) -> str:
+    """Sichere Dateiendung aus Name/MIME-Typ ableiten."""
+    suffix = PurePosixPath(filename or "").suffix.lstrip(".")
+    if suffix:
+        return suffix
+    if "/" in (mime_type or ""):
+        return mime_type.split("/", 1)[1].split(";", 1)[0]
+    return "bin"
+
+
+def kind_for_mime(mime_type: str) -> str:
+    """Anhang-Art aus dem MIME-Typ ableiten (``image``/``audio``/``file``)."""
+    mime = (mime_type or "").lower()
+    if mime.startswith("image/"):
+        return "image"
+    if mime.startswith("audio/"):
+        return "audio"
+    return "file"
+
+
+__all__ = [
+    "ChatService",
+    "DEFAULT_TITLE",
+    "attachment_extension",
+    "dump_skills",
+    "kind_for_mime",
+    "parse_skills",
+]

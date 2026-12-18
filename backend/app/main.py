@@ -23,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 from .api import (
     routes_analysis,
     routes_capture,
+    routes_chat,
     routes_profiles,
     routes_sessions,
     routes_system,
@@ -41,7 +42,13 @@ from .db_crypto import FieldCodec
 from .engines import build_engines
 from .llm import build_llm_router
 from .logs import configure_logging
-from .pipeline import AnalysisService, LiveTranscriber, PipelineRunner, PipelineWorker
+from .pipeline import (
+    AnalysisService,
+    ChatService,
+    LiveTranscriber,
+    PipelineRunner,
+    PipelineWorker,
+)
 from .ratelimit import RateLimiter
 from .security import gate_token_ok, require_token
 from .storage import Storage
@@ -284,6 +291,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if keyring.created:
         _warn_orphaned_files(storage)
     analysis = AnalysisService(settings, database, llm)
+    chat = ChatService(settings, database, storage, llm)
     auth = AuthService(settings, database, keyring, keys=keys)
     # Ein Arbeits-Thread für alle CPU-intensiven Schritte: ihm bleiben einige
     # Kerne für den HTTP-Server frei, damit die Web-UI erreichbar bleibt.
@@ -300,6 +308,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engines=engines,
         llm=llm,
         analysis=analysis,
+        chat=chat,
         runner=runner,
         live=live,
         worker=worker,
@@ -406,6 +415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_sessions.router, dependencies=protected)
     app.include_router(routes_capture.router, dependencies=protected)
     app.include_router(routes_analysis.router, dependencies=protected)
+    app.include_router(routes_chat.router, dependencies=protected)
     app.include_router(routes_profiles.router, dependencies=protected)
     app.include_router(routes_users.router, dependencies=protected)
     app.include_router(routes_system.router, dependencies=protected)

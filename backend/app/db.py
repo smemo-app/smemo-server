@@ -209,6 +209,56 @@ CREATE TABLE IF NOT EXISTS custom_prompts (
     created_at  TEXT NOT NULL
 );
 
+-- Chats: freie Unterhaltungen mit dem Modell (getrennt von Auswertungen).
+CREATE TABLE IF NOT EXISTS chats (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT,
+    title      TEXT NOT NULL DEFAULT '',
+    provider   TEXT NOT NULL DEFAULT '',
+    model      TEXT NOT NULL DEFAULT '',
+    skills     TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chats_user ON chats(user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id          TEXT PRIMARY KEY,
+    chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    role        TEXT NOT NULL,
+    content     TEXT NOT NULL DEFAULT '',
+    provider    TEXT NOT NULL DEFAULT '',
+    model       TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'complete',
+    error       TEXT NOT NULL DEFAULT '',
+    attachments TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages(chat_id, created_at);
+
+-- Anhänge (Bilder/Dateien) zu Chat-Nachrichten; Datei selbst liegt im Storage.
+CREATE TABLE IF NOT EXISTS chat_attachments (
+    id         TEXT PRIMARY KEY,
+    chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    message_id TEXT,
+    kind       TEXT NOT NULL DEFAULT 'file',
+    mime_type  TEXT NOT NULL DEFAULT '',
+    filename   TEXT NOT NULL DEFAULT '',
+    path       TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_attachments_chat ON chat_attachments(chat_id, created_at);
+
+-- Benutzerdefinierte Chat-Skills (parallel zu custom_prompts, aber separat).
+CREATE TABLE IF NOT EXISTS custom_chat_skills (
+    key         TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    instruction TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+
 
 
 CREATE TABLE IF NOT EXISTS events (

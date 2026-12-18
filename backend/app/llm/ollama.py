@@ -13,7 +13,16 @@ import httpx
 
 from ..config import Settings
 from .base import ChatMessage, LLMError, LLMStatus
+from .catalog import model_capabilities
 from .guard import is_local_llm_url
+
+
+def _message_payload(message: ChatMessage) -> dict[str, object]:
+    """Nachricht für ``/api/chat`` bauen (Bilder als Base64-Liste)."""
+    payload: dict[str, object] = {"role": message.role, "content": message.content}
+    if message.images:
+        payload["images"] = [image.data_b64 for image in message.images]
+    return payload
 
 
 class OllamaClient:
@@ -64,6 +73,29 @@ class OllamaClient:
             return LLMStatus(self.name, True, detail, models, active)
         return LLMStatus(self.name, True, f"{len(models)} lokale Modell(e) verfügbar.", models, active)
 
+    async def capabilities(self, model: str | None = None) -> list[str]:
+        """Fähigkeiten eines Modells über ``/api/show`` abfragen.
+
+        Neuere Ollama-Versionen melden ``capabilities`` (z. B. ``completion``,
+        ``tools``, ``vision``). Schlägt der Aufruf fehl, greift die Namensheuristik.
+        """
+        name = (model or self.settings.ollama_model or "").strip()
+        if not name:
+            return ["text"]
+        try:
+            response = await self._client.post("/api/show", json={"model": name})
+        except httpx.HTTPError:
+            return model_capabilities("ollama", name)
+        if response.status_code < 400:
+            try:
+                data = response.json()
+            except ValueError:
+                data = {}
+            reported = data.get("capabilities") if isinstance(data, dict) else None
+            if isinstance(reported, list) and reported:
+                return model_capabilities("ollama", name, reported=reported)
+        return model_capabilities("ollama", name)
+
     # -- Chat ----------------------------------------------------------------
     async def chat(
         self,
@@ -78,7 +110,7 @@ class OllamaClient:
             raise LLMError(reason)
         payload = {
             "model": model or self.settings.ollama_model,
-            "messages": [{"role": message.role, "content": message.content} for message in messages],
+            "messages": [_message_payload(message) for message in messages],
             "stream": False,
             "options": {
                 "temperature": (

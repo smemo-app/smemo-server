@@ -1,0 +1,142 @@
+"""Chats: CRUD, verschlüsselte Speicherung, Anhänge, Skills und Fähigkeiten."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from app.crypto.files import MAGIC_V2
+from app.llm.catalog import model_capabilities
+
+
+def _png_bytes() -> bytes:
+    # 1x1 transparentes PNG
+    import base64
+
+    return base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+
+
+def test_chat_crud_and_send(client) -> None:
+    created = client.post("/api/chats", json={"title": "Erster Chat", "skills": ["concise"]})
+    assert created.status_code == 201, created.text
+    chat = created.json()["chat"]
+    assert chat["title"] == "Erster Chat"
+    assert chat["skills"] == ["concise"]
+    chat_id = chat["id"]
+
+    sent = client.post(f"/api/chats/{chat_id}/messages", json={"content": "Hallo Welt"})
+    assert sent.status_code == 200, sent.text
+    payload = sent.json()
+    assert payload["user_message"]["role"] == "user"
+    assert payload["user_message"]["content"] == "Hallo Welt"
+    assert payload["assistant_message"]["role"] == "assistant"
+    assert payload["assistant_message"]["content"]
+
+    detail = client.get(f"/api/chats/{chat_id}").json()
+    assert len(detail["messages"]) == 2
+
+    listing = client.get("/api/chats").json()["chats"]
+    assert any(item["id"] == chat_id and item["message_count"] == 2 for item in listing)
+
+    assert client.delete(f"/api/chats/{chat_id}").status_code == 204
+    assert client.get(f"/api/chats/{chat_id}").status_code == 404
+
+
+def test_chat_auto_title_on_first_message(client) -> None:
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    assert client.get(f"/api/chats/{chat_id}").json()["chat"]["title"] == "Neuer Chat"
+    client.post(f"/api/chats/{chat_id}/messages", json={"content": "Wie wird das Wetter morgen?"})
+    assert (
+        client.get(f"/api/chats/{chat_id}").json()["chat"]["title"]
+        == "Wie wird das Wetter morgen?"
+    )
+
+
+def test_chat_content_is_sealed_in_db(client, settings) -> None:
+    chat_id = client.post("/api/chats", json={"title": "Streng geheim"}).json()["chat"]["id"]
+    client.post(f"/api/chats/{chat_id}/messages", json={"content": "VERTRAULICH-123"})
+
+    connection = sqlite3.connect(str(settings.db_path))
+    try:
+        title = connection.execute("SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()[0]
+        content = connection.execute(
+            "SELECT content FROM chat_messages WHERE chat_id = ?", (chat_id,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert "Streng geheim" not in title
+    assert "VERTRAULICH-123" not in content
+    assert title.startswith("{") and content.startswith("{")
+
+
+def test_attachment_roundtrip_is_sealed(client, settings) -> None:
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    data = _png_bytes()
+    upload = client.post(
+        f"/api/chats/{chat_id}/attachments",
+        files={"file": ("bild.png", data, "image/png")},
+    )
+    assert upload.status_code == 201, upload.text
+    attachment = upload.json()["attachment"]
+    assert attachment["kind"] == "image"
+    assert attachment["filename"] == "bild.png"
+
+    download = client.get(f"/api/chats/{chat_id}/attachments/{attachment['id']}")
+    assert download.status_code == 200
+    assert download.content == data
+
+    stored = Path(settings.data_root) / "chats" / chat_id / f"{attachment['id']}.png"
+    assert stored.is_file()
+    assert stored.read_bytes()[: len(MAGIC_V2)] == MAGIC_V2  # verschlüsselt abgelegt
+
+
+def test_image_gate_rejects_non_vision_model(client) -> None:
+    """Mock-Modell kann nur Text – Bild-Anhang muss abgelehnt werden."""
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    data = _png_bytes()
+    attachment_id = client.post(
+        f"/api/chats/{chat_id}/attachments",
+        files={"file": ("bild.png", data, "image/png")},
+    ).json()["attachment"]["id"]
+
+    response = client.post(
+        f"/api/chats/{chat_id}/messages",
+        json={"content": "Was ist das?", "attachments": [attachment_id]},
+    )
+    assert response.status_code == 400
+    assert "Bilder" in response.json()["detail"]
+
+
+def test_chat_skills_listing(client) -> None:
+    data = client.get("/api/chat/skills").json()
+    keys = {skill["key"] for skill in data["skills"]}
+    assert {"concise", "brainstorm", "review"} <= keys
+
+
+def test_chat_models_reports_capabilities(client) -> None:
+    data = client.get("/api/chat/models").json()
+    assert "providers" in data and "capability_labels" in data
+    models = [model for provider in data["providers"] for model in provider["models"]]
+    assert models
+    assert all("capabilities" in model for model in models)
+
+
+def test_chat_page_renders(client) -> None:
+    response = client.get("/chat")
+    assert response.status_code == 200
+    assert "chat-root" in response.text
+    assert "page-chat.js" in response.text
+    index = client.get("/")
+    assert 'href="/chat"' in index.text
+
+
+def test_catalog_capability_detection() -> None:
+    assert "vision" in model_capabilities("ollama", "llava:13b")
+    assert "vision" in model_capabilities("openai", "openai/gpt-4o")
+    assert model_capabilities("ollama", "llama3.2:3b") == ["text"]
+    assert model_capabilities("ollama", "irgendwas", reported=["completion", "vision"]) == [
+        "text",
+        "vision",
+    ]
