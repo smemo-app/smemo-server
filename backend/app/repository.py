@@ -1697,31 +1697,32 @@ def person_stats(db: Database) -> dict[str, dict[str, int]]:
 
 
 # --- RAG-Embeddings (Plan 03) -----------------------------------------------
-def add_segment_embedding(
-    db: Database,
-    *,
-    segment_id: int,
-    session_id: str,
-    owner_id: str | None,
-    model: str,
-    vector_b64: str,
-    dim: int,
+def replace_session_embeddings(
+    db: Database, *, session_id: str, model: str, owner_id: str | None,
+    vectors: list[tuple[int, str, int]],
 ) -> None:
-    db.execute(
-        "INSERT OR REPLACE INTO segment_embeddings"
-        " (id, segment_id, session_id, owner_id, model, dim, vector, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            new_id(),
-            int(segment_id),
-            session_id,
-            str(owner_id or ""),
-            model,
-            int(dim),
-            _seal(db, "segment_embeddings", "vector", vector_b64, owner_id=owner_id),
-            utcnow_iso(),
-        ),
-    )
+    """Vektoren und Bereitschaft gemeinsam veröffentlichen (ein SQLite-Commit)."""
+    now = utcnow_iso()
+    rows = [
+        (new_id(), segment_id, session_id, owner_id or "", model, dim,
+         _seal(db, "segment_embeddings", "vector", vector, owner_id=owner_id), now)
+        for segment_id, vector, dim in vectors
+    ]
+    with db.connection() as conn:
+        conn.execute(
+            "DELETE FROM segment_embeddings WHERE session_id = ? AND model = ?",
+            (session_id, model),
+        )
+        conn.executemany(
+            "INSERT INTO segment_embeddings"
+            " (id, segment_id, session_id, owner_id, model, dim, vector, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows,
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO rag_index_state"
+            " (session_id, model, owner_id, status, updated_at) VALUES (?, ?, ?, 'ready', ?)",
+            (session_id, model, owner_id, now),
+        )
 
 
 def list_segment_embeddings(
@@ -1735,8 +1736,10 @@ def list_segment_embeddings(
     if session_ids:
         placeholders = ",".join("?" for _ in session_ids)
         rows = db.query(
-            "SELECT * FROM segment_embeddings WHERE owner_id = ? AND model = ?"
-            f" AND session_id IN ({placeholders})",
+            "SELECT e.* FROM segment_embeddings e JOIN segments t"
+            " ON t.id = e.segment_id AND t.session_id = e.session_id AND t.is_partial = 0"
+            " WHERE e.owner_id = ? AND e.model = ?"
+            f" AND e.session_id IN ({placeholders})",
             (owner, model, *[str(item) for item in session_ids]),
         )
     else:
@@ -1757,17 +1760,6 @@ def delete_session_embeddings(db: Database, session_id: str, model: str | None =
         db.execute("DELETE FROM segment_embeddings WHERE session_id = ?", (session_id,))
 
 
-def set_index_state(
-    db: Database, *, session_id: str, model: str, owner_id: str | None, status: str = "ready"
-) -> None:
-    db.execute(
-        "INSERT INTO rag_index_state (session_id, model, owner_id, status, updated_at)"
-        " VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, model) DO UPDATE SET"
-        " status = excluded.status, updated_at = excluded.updated_at",
-        (session_id, model, owner_id, status, utcnow_iso()),
-    )
-
-
 def get_index_state(db: Database, session_id: str, model: str) -> dict[str, Any] | None:
     return db.query_one(
         "SELECT * FROM rag_index_state WHERE session_id = ? AND model = ?",
@@ -1775,6 +1767,19 @@ def get_index_state(db: Database, session_id: str, model: str) -> dict[str, Any]
     )
 
 
-def indexed_session_ids(db: Database, model: str) -> set[str]:
-    rows = db.query("SELECT session_id FROM rag_index_state WHERE model = ?", (model,))
+def indexed_session_ids(db: Database, model: str, session_id: str | None = None) -> set[str]:
+    # Auch alte "ready"-Einträge können nach Neuverarbeitung noch auf
+    # gelöschte Segment-IDs zeigen oder nur einen Teil der Segmente abdecken.
+    scope = " AND r.session_id = ?" if session_id is not None else ""
+    rows = db.query(
+        """SELECT r.session_id FROM rag_index_state r
+           JOIN sessions s ON s.id = r.session_id
+           JOIN segments t ON t.session_id = r.session_id AND t.is_partial = 0
+           LEFT JOIN segment_embeddings e ON e.segment_id = t.id AND e.model = r.model
+               AND e.session_id = r.session_id AND e.owner_id = COALESCE(s.user_id, '')
+           WHERE r.model = ? AND r.status = 'ready'
+               AND COALESCE(r.owner_id, '') = COALESCE(s.user_id, '')"""
+        + scope + " GROUP BY r.session_id HAVING COUNT(*) = COUNT(e.id)",
+        (model, session_id) if session_id is not None else (model,),
+    )
     return {str(row["session_id"]) for row in rows}

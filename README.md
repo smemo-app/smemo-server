@@ -4,6 +4,9 @@ Smemo ist eine **vollständig lokal laufende** Anwendung für Audioaufnahme, Upl
 Transkription, Sprechererkennung und KI-Auswertung über ein lokales Ollama-Modell.
 Es gibt keine Cloud-Calls, keine Telemetrie und keine externen APIs zur Laufzeit.
 
+Die lokale semantische Suche für den Chat ist unter [RAG über Transkripte](docs/RAG.md)
+beschrieben, einschließlich Docker-Konfiguration und automatischer Indexierung.
+
 ```
 Browser/Client ──HTTP(localhost)──> smemo-api (FastAPI, Docker) ──HTTP──> smemo-ollama (Docker)
                                         │

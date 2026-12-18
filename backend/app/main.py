@@ -310,7 +310,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         keep_free_cores=settings.pipeline_cpu_cores_reserved,
         low_priority=settings.pipeline_low_priority,
     )
-    runner = PipelineRunner(settings, storage, database, engines, analysis, worker=worker)
+    runner = PipelineRunner(settings, storage, database, engines, analysis, worker=worker, rag=rag)
     live = LiveTranscriber(settings, storage, database, engines, worker=worker)
     context = AppContext(
         settings=settings,

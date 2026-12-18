@@ -364,6 +364,7 @@ class ChatService:
         """
         if self.rag is None:
             return "", []
+        owner = chat.get("user_id")
         context_ids = parse_skills(chat.get("context_session_ids"))
         if not context_ids:
             return "", []
@@ -374,11 +375,10 @@ class ChatService:
                 hits = await self.rag.retrieve(
                     question,
                     session_ids=context_ids,
-                    owner_id=chat.get("user_id"),
-                    provider=chat.get("provider") or None,
+                    owner_id=owner,
                 )
-            except LLMError as exc:
-                logger.warning("RAG-Abruf fehlgeschlagen, nutze Volltext: %s", exc)
+            except Exception as exc:  # noqa: BLE001 - optionaler Index
+                logger.warning("RAG-Abruf fehlgeschlagen, nutze Volltext (%s)", type(exc).__name__)
                 hits = []
             if hits:
                 block, sources = self.rag.build_context(hits)
@@ -388,7 +388,7 @@ class ChatService:
                         "Stellen und nenne die Quellen):\n\n" + block,
                         sources,
                     )
-        block, sources = self.rag.full_context(context_ids)
+        block, sources = self.rag.full_context(context_ids, owner_id=owner)
         if not block:
             return "", []
         return (

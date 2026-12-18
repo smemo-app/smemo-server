@@ -30,6 +30,7 @@ from ..languages import build_report, describe_report, normalize_language
 from ..storage import Storage
 from ..utils import utcnow_iso
 from .analysis import AnalysisService
+from .rag import RAGService
 from .speaker_groups import (
     ClusterDraft,
     SpeakerGroup,
@@ -72,12 +73,14 @@ class PipelineRunner:
         analysis: AnalysisService,
         *,
         worker: PipelineWorker | None = None,
+        rag: RAGService | None = None,
     ) -> None:
         self.settings = settings
         self.storage = storage
         self.db = db
         self.engines = engines
         self.analysis = analysis
+        self.rag = rag
         # CPU-intensive Schritte laufen in einem eigenen, gedrosselten Thread,
         # damit Event-Loop und Web-UI während der Verarbeitung bedienbar bleiben.
         self._owns_worker = worker is None
@@ -102,9 +105,11 @@ class PipelineRunner:
             self.worker.shutdown()
 
     async def run(self, session_id: str) -> None:
+        completed = False
         async with self._lock:
             try:
                 await self._run(session_id)
+                completed = True
             except PipelineError as exc:
                 logger.warning("Pipeline %s fehlgeschlagen: %s", session_id, exc)
                 repo.update_session(
@@ -132,6 +137,13 @@ class PipelineRunner:
                 )
                 repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
 
+        # Der optionale Index blockiert weder die nächste Transkription noch
+        # darf ein Ollama-Fehler den Abschlussstatus zurücksetzen.
+        if completed and self.rag and self.rag.enabled:
+            try:
+                await self.rag.index_session(session_id, only_if_needed=True)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("RAG-Indexierung fehlgeschlagen (%s)", type(exc).__name__)
 
     # -- Schritte ------------------------------------------------------------
     async def _run(self, session_id: str) -> None:

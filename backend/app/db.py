@@ -327,6 +327,26 @@ CREATE TABLE IF NOT EXISTS rag_index_state (
     PRIMARY KEY (session_id, model)
 );
 
+-- Segment-IDs ändern bei Neuverarbeitung; auch Umbenennungen ändern den
+-- eingebetteten Text. Keine Invalidierung durch temporäre Live-Segmente.
+CREATE TRIGGER IF NOT EXISTS rag_segment_changed
+AFTER UPDATE OF text, speaker_label, is_partial ON segments
+WHEN OLD.is_partial = 0 OR NEW.is_partial = 0
+BEGIN
+    DELETE FROM rag_index_state WHERE session_id = OLD.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS rag_segment_inserted
+AFTER INSERT ON segments WHEN NEW.is_partial = 0
+BEGIN
+    DELETE FROM rag_index_state WHERE session_id = NEW.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS rag_segment_removed
+AFTER DELETE ON segments WHEN OLD.is_partial = 0
+BEGIN
+    DELETE FROM rag_index_state WHERE session_id = OLD.session_id;
+    DELETE FROM segment_embeddings WHERE segment_id = OLD.id;
+END;
+
 -- Globale Personen (Plan 06): admin-verwaltet, für Nutzer nicht einsehbar.
 CREATE TABLE IF NOT EXISTS people (
     id         TEXT PRIMARY KEY,

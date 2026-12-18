@@ -97,3 +97,147 @@ def test_rag_full_text_context_without_embeddings(client, wav_bytes, wait_for) -
         ]
     done = [event for event in events if event["type"] == "done"][0]
     assert done["sources"], "Volltext-Kontext sollte Quellen liefern"
+
+
+def _ask(client, session_ids):
+    chat_id = client.post(
+        "/api/chats", json={"context_session_ids": session_ids}
+    ).json()["chat"]["id"]
+    response = client.post(
+        f"/api/chats/{chat_id}/messages/stream", json={"content": "Frage?"}
+    )
+    events = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+    return next(event["sources"] for event in events if event["type"] == "done")
+
+
+def test_auto_index_reuses_and_repairs(rag_client, wav_bytes, wait_for, monkeypatch):
+    from app import repository as repo
+
+    ctx = rag_client.app.state.context
+    mock = ctx.llm.get()
+    embed = mock.embed
+    batches = []
+
+    async def count(texts, *, model):
+        assert model == ctx.rag.model
+        if texts != ["Frage?"]:
+            batches.append(texts)
+        return await embed(texts, model=model)
+
+    monkeypatch.setattr(mock, "embed", count)
+    sid = _upload(rag_client, wav_bytes, "Automatisch")
+    wait_for(rag_client, sid)
+    assert sid in repo.indexed_session_ids(ctx.db, ctx.rag.model)
+    assert len(batches) == 1
+    assert _ask(rag_client, [sid])[0]["speaker"]
+    assert len(batches) == 1
+
+    # Ein veraltetes ready-Flag allein darf nicht genügen.
+    repo.delete_session_embeddings(ctx.db, sid)
+    assert not repo.indexed_session_ids(ctx.db, ctx.rag.model)
+    assert _ask(rag_client, [sid])[0]["speaker"]
+    assert len(batches) == 2
+
+    repo.delete_segments(ctx.db, sid)
+    repo.insert_segments(ctx.db, sid, [
+        {"track_id": "test", "start_ms": 321, "end_ms": 789, "text": "Aktuell"}
+    ])
+    assert not repo.get_index_state(ctx.db, sid, ctx.rag.model)
+    source = _ask(rag_client, [sid])[0]
+    assert source["start_ms"] == 321 and source["text"] == "Aktuell"
+    assert len(batches) == 3
+
+
+def test_embedding_failure_keeps_transcript_and_full_context(
+    rag_client, wav_bytes, wait_for, monkeypatch
+):
+    from app import repository as repo
+
+    ctx = rag_client.app.state.context
+
+    async def incomplete(texts, *, model):
+        return []
+
+    monkeypatch.setattr(ctx.llm.get(), "embed", incomplete)
+    sid = _upload(rag_client, wav_bytes, "Ohne Modell")
+    assert wait_for(rag_client, sid)["session"]["status"] == "completed"
+    assert _ask(rag_client, [sid])[0]["session_id"] == sid
+    assert not repo.get_index_state(ctx.db, sid, ctx.rag.model)
+
+
+@pytest.mark.parametrize("mode", ["auto", "full"])
+def test_foreign_context_never_indexed_or_used(rag_client, wav_bytes, wait_for, mode):
+    from app import repository as repo
+
+    ctx = rag_client.app.state.context
+    ctx.settings.rag_mode = mode
+    sid = _upload(rag_client, wav_bytes, "Fremd")
+    wait_for(rag_client, sid)
+    ctx.db.execute("UPDATE sessions SET user_id = 'other' WHERE id = ?", (sid,))
+    repo.delete_session_embeddings(ctx.db, sid)
+    assert not _ask(rag_client, [sid])
+    assert ctx.db.query("SELECT id FROM segment_embeddings") == []
+
+
+def test_speaker_change_during_embedding_prevents_stale_index(
+    rag_client, wav_bytes, wait_for, monkeypatch
+):
+    from app import repository as repo
+
+    ctx = rag_client.app.state.context
+    sid = _upload(rag_client, wav_bytes, "Korrektur")
+    wait_for(rag_client, sid)
+    segment_id = repo.list_segments(ctx.db, sid)[0]["id"]
+
+    def rename(name):
+        assert repo.update_segment_speaker(
+            ctx.db, session_id=sid, segment_id=segment_id, speaker_key="a", speaker_label=name
+        )
+
+    rename("Anna")
+    assert not repo.get_index_state(ctx.db, sid, ctx.rag.model)
+    mock = ctx.llm.get()
+    embed = mock.embed
+
+    async def change(texts, *, model):
+        rename("Berta")
+        return await embed(texts, model=model)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mock, "embed", change)
+        assert _ask(rag_client, [sid])[0]["session_id"] == sid
+        assert not repo.get_index_state(ctx.db, sid, ctx.rag.model)
+    assert any(source["speaker"] == "Berta" for source in _ask(rag_client, [sid]))
+
+
+def test_index_and_query_use_local_ollama_even_with_other_default(
+    rag_client, wav_bytes, wait_for, monkeypatch
+):
+    from app import repository as repo
+    from app.llm.mock import MockLLM
+
+    ctx = rag_client.app.state.context
+    calls = []
+
+    class LocalOllama(MockLLM):
+        base_url = "http://ollama:11434"
+
+        async def embed(self, texts, *, model):
+            calls.append(texts)
+            return await super().embed(texts, model=model)
+
+    monkeypatch.setitem(ctx.llm.clients, "local", LocalOllama())
+    monkeypatch.setitem(ctx.llm.types, "local", "ollama")
+    monkeypatch.setitem(ctx.llm.types, "mock", "openai")
+    sid = _upload(rag_client, wav_bytes, "Lokal")
+    wait_for(rag_client, sid)
+    assert _ask(rag_client, [sid])[0]["speaker"]
+    assert len(calls) == 2 and calls[-1] == ["Frage?"]
+
+    # Selbst eine explizite Remote-Freigabe für den Chat gilt nicht fürs Einbetten.
+    ctx.settings.allow_remote_llm = True
+    monkeypatch.setattr(LocalOllama, "base_url", "https://remote.example.org")
+    repo.delete_session_embeddings(ctx.db, sid)
+    assert _ask(rag_client, [sid])[0]["session_id"] == sid
+    assert len(calls) == 2
+    assert not repo.indexed_session_ids(ctx.db, ctx.rag.model)

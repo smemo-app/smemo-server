@@ -6,6 +6,7 @@ die Suche ist brute-force über die eigenen (und ausgewählten) Segmente.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from typing import Any
 
@@ -14,7 +15,7 @@ import numpy as np
 from .. import repository as repo
 from ..config import Settings
 from ..db import Database
-from ..llm import LLMRouter
+from ..llm import LLMError, LLMRouter, is_local_llm_url
 from ..utils import ms_to_timestamp
 
 
@@ -38,6 +39,7 @@ class RAGService:
         self.settings = settings
         self.db = db
         self.llm = llm
+        self._index_lock = asyncio.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -47,31 +49,64 @@ class RAGService:
     def model(self) -> str:
         return (self.settings.rag_embedding_model or "").strip()
 
-    async def index_session(
-        self, session_id: str, *, provider: str | None = None, model: str | None = None
-    ) -> dict[str, Any]:
-        segments = repo.list_segments(self.db, session_id)
-        used = (model or self.model).strip()
-        if not segments:
-            return {"indexed": 0, "model": used}
-        owner = repo.session_owner(self.db, session_id)
-        texts = [self._segment_text(segment) for segment in segments]
-        vectors = await self.llm.embed(texts, provider=provider, model=model)
-        repo.delete_session_embeddings(self.db, session_id, used)
-        for segment, vector in zip(segments, vectors, strict=False):
-            repo.add_segment_embedding(
-                self.db,
-                segment_id=int(segment["id"]),
-                session_id=session_id,
-                owner_id=owner,
-                model=used,
-                vector_b64=encode_vector(vector),
-                dim=len(vector),
+    def _owned_sessions(self, session_ids: list[str], owner_id: str | None) -> list[str]:
+        # IDs im Chat sind Benutzereingaben. Vor jedem Zugriff prüfen, auch
+        # beim Volltext-Fallback und nach einem asynchronen Modellaufruf.
+        return [
+            sid for sid in dict.fromkeys(session_ids)
+            if self.db.query_one(
+                "SELECT 1 FROM sessions WHERE id = ? AND COALESCE(user_id, '') = ?",
+                (sid, owner_id or ""),
             )
-        repo.set_index_state(
-            self.db, session_id=session_id, model=used, owner_id=owner
-        )
-        return {"indexed": len(segments), "model": used}
+        ]
+
+    async def _embed(self, texts: list[str], model: str) -> list[list[float]]:
+        # Das Chatmodell kann wechseln. Der Index bleibt beim lokalen Ollama.
+        provider = "mock" if self.llm.provider_type() == "mock" else "local"
+        if provider == "local" and (
+            self.llm.provider_type(provider) != "ollama"
+            or not is_local_llm_url(self.llm.info(provider).url)[0]
+        ):
+            raise LLMError("RAG benötigt ein lokales Ollama.")
+        return await self.llm.embed(texts, provider=provider, model=model)
+
+    async def index_session(
+        self, session_id: str, *, only_if_needed: bool = False
+    ) -> dict[str, Any]:
+        # Pipeline und Chat können dieselbe Aufnahme zeitgleich anfordern.
+        owner = repo.session_owner(self.db, session_id)
+        async with self._index_lock:
+            model = self.model
+            skipped = {"indexed": 0, "model": model}
+            if only_if_needed and repo.indexed_session_ids(self.db, model, session_id):
+                return skipped
+            session = repo.get_session(self.db, session_id)
+            if not session or (only_if_needed and session["status"] != "completed"):
+                return skipped
+            if (session.get("user_id") or None) != owner:
+                raise LLMError("Eigentümer der Aufnahme geändert.")
+            segments = repo.list_segments(self.db, session_id)
+            if not segments:
+                return skipped
+            vectors = []
+            for offset in range(0, len(segments), 64):
+                batch = segments[offset:offset + 64]
+                values = await self._embed([self._segment_text(s) for s in batch], model)
+                if len(values) != len(batch) or any(not vector for vector in values):
+                    raise LLMError("Unvollständige Embeddings von Ollama.")
+                vectors.extend(
+                    (int(segment["id"]), encode_vector(vector), len(vector))
+                    for segment, vector in zip(batch, values, strict=True)
+                )
+            if (
+                not self._owned_sessions([session_id], owner)
+                or repo.list_segments(self.db, session_id) != segments
+            ):
+                raise LLMError("Transkript während der Indexierung geändert.")
+            repo.replace_session_embeddings(
+                self.db, session_id=session_id, model=model, owner_id=owner, vectors=vectors,
+            )
+            return {"indexed": len(vectors), "model": model}
 
     async def retrieve(
         self,
@@ -79,17 +114,25 @@ class RAGService:
         *,
         session_ids: list[str],
         owner_id: str | None,
-        provider: str | None = None,
-        model: str | None = None,
         top_k: int | None = None,
     ) -> list[dict[str, Any]]:
-        used = (model or self.model).strip()
-        query = await self.llm.embed([question], provider=provider, model=model)
+        session_ids = self._owned_sessions(session_ids, owner_id)
+        if not self.enabled or not session_ids:
+            return []
+        used = self.model
+        for sid in session_ids:
+            if not repo.indexed_session_ids(self.db, used, sid):
+                if not self._owned_sessions([sid], owner_id):
+                    return []
+                await self.index_session(sid, only_if_needed=True)
+        query = await self._embed([question], used)
+        if any(not repo.indexed_session_ids(self.db, used, sid) for sid in session_ids):
+            return []
         if not query:
             return []
         query_vec = _normalize(np.asarray(query[0], dtype=np.float32))
         rows = repo.list_segment_embeddings(
-            self.db, owner_id=owner_id, model=used, session_ids=session_ids or None
+            self.db, owner_id=owner_id, model=used, session_ids=session_ids
         )
         scored: list[tuple[float, dict[str, Any]]] = []
         for row in rows:
@@ -129,7 +172,9 @@ class RAGService:
             )
         return "\n\n".join(blocks), sources
 
-    def full_context(self, session_ids: list[str]) -> tuple[str, list[dict[str, Any]]]:
+    def full_context(
+        self, session_ids: list[str], *, owner_id: str | None
+    ) -> tuple[str, list[dict[str, Any]]]:
         """Volltext-Kontext: die ganzen Transkripte der Aufnahmen (ohne Embeddings).
 
         Funktioniert mit **jedem** Chat-Modell; die Gesamtlänge wird auf
@@ -139,7 +184,7 @@ class RAGService:
         sources: list[dict[str, Any]] = []
         used = 0
         limit = max(1000, int(self.settings.rag_max_context_chars))
-        for session_id in session_ids:
+        for session_id in self._owned_sessions(session_ids, owner_id):
             session = repo.get_session(self.db, str(session_id))
             if session is None:
                 continue
