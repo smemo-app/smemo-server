@@ -51,6 +51,7 @@ from .pipeline import (
     PipelineWorker,
 )
 from .ratelimit import RateLimiter
+from .runtime_settings import RuntimeSettings
 from .security import gate_token_ok, require_token
 from .storage import Storage
 from .utils import utcnow
@@ -262,6 +263,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     database = Database(settings.db_path)
     database.init_schema()
+    # Laufzeit-Einstellungen (Plan 10): u. a. rotierter Share-Token (nur Digest).
+    runtime = RuntimeSettings(database)
     # Envelope-Verschlüsselung: Master-Key (versioniert) + separater Admin-KEK.
     keyring = Keyring(settings.keyring_path)
     admin_keyring = Keyring(settings.admin_key_path, info_prefix="smemo/admin-kek")
@@ -358,6 +361,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.context = context
+    app.state.runtime = runtime
     # Rate-Limit für Gate/Login: Fehlversuche je Client-IP und Zeitfenster.
     app.state.auth_limiter = RateLimiter(
         attempts=max(1, settings.auth_rate_limit_attempts),

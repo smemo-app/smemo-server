@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Steuerung – Smemo{% endblock %}
+{% block scripts %}<script src="/static/page-control.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>Steuerung</h1>
+  <p class="muted">Betriebsaktionen für Administratoren.</p>
+</section>
+
+<section class="panel">
+  <h2>TLS-Zertifikat</h2>
+  <p class="muted" id="tls-status">Lade …</p>
+  <div class="row">
+    <button type="button" class="button primary" id="tls-renew">Zertifikat erneuern</button>
+    <span class="muted" id="tls-hint"></span>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Share-Token (Zugang)</h2>
+  <p class="muted" id="token-status">Lade …</p>
+  <p class="muted">
+    Das ist der gemeinsame Zugangs-Token vor der Anmeldung. Er dient als
+    Missbrauchs-/DDoS-Hürde: Nach der Rotation müssen alle Nutzer den neuen Token
+    erneut eingeben.
+  </p>
+  <div class="row">
+    <button type="button" class="button danger" id="token-rotate">Neuen Token erzeugen</button>
+  </div>
+  <div id="token-result" class="hidden" style="margin-top: 12px">
+    <p class="muted">Neuer Token – <strong>nur jetzt sichtbar</strong>, bitte kopieren:</p>
+    <pre class="codeblock" id="token-value"></pre>
+    <p class="error-line">Achtung: Alle Nutzer müssen diesen Token auf der Zugangsseite neu eingeben.</p>
+  </div>
+</section>
+{% endblock %}

@@ -771,6 +771,12 @@ def list_events(db: Database, session_id: str, limit: int = 100) -> list[dict[st
     return _open_rows(db, "events", rows)
 
 
+def recent_events(db: Database, limit: int = 15) -> list[dict[str, Any]]:
+    """Die jüngsten Ereignisse über alle Sessions (für das Dashboard)."""
+    rows = db.query("SELECT * FROM events ORDER BY id DESC LIMIT ?", (max(1, int(limit)),))
+    return _open_rows(db, "events", rows)
+
+
 # --- Benutzerdefinierte Prompt-Templates ------------------------------------
 def create_custom_prompt(
     db: Database,

@@ -332,6 +332,8 @@
         document.getElementById("settings-link"),
         document.getElementById("settings-footer-link"),
         document.getElementById("logs-link"),
+        document.getElementById("dashboard-link"),
+        document.getElementById("control-link"),
       ].forEach(function (element) {
         if (element) element.classList.toggle("hidden", !isAdmin);
       });

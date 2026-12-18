@@ -7,8 +7,11 @@ Alles andere hängt an der Token-Dependency aus ``main.py``.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import secrets
+import subprocess
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -757,3 +760,217 @@ async def audit_verify(
 ) -> dict:
     """Hash-Kette und HMACs des Audit-Logs prüfen."""
     return context(request).audit.verify()
+
+
+# --- Dashboard (Plan 08) ----------------------------------------------------
+def _dir_size_bytes(root: Path, *, cache: dict, ttl: float = 30.0) -> int:
+    import time
+
+    now = time.monotonic()
+    cached = cache.get("value")
+    if cached is not None and now - float(cache.get("at") or 0) < ttl:
+        return int(cached)
+    total = 0
+    try:
+        for path in Path(root).rglob("*"):
+            try:
+                if path.is_file():
+                    total += path.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        total = 0
+    cache["value"] = total
+    cache["at"] = now
+    return total
+
+
+@router.get("/dashboard")
+async def dashboard(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Betriebsüberblick (Admin): Mengen, Speicher, Modelle, Fehler."""
+    ctx = context(request)
+    db = ctx.db
+    settings = ctx.settings
+
+    totals = db.query_one(
+        "SELECT COUNT(*) AS total, COALESCE(SUM(duration_ms), 0) AS duration FROM sessions"
+    ) or {}
+    by_status = {
+        str(row["status"]): int(row["count"])
+        for row in db.query("SELECT status, COUNT(*) AS count FROM sessions GROUP BY status")
+    }
+    today = utcnow_iso()[:10]
+    today_row = db.query_one(
+        "SELECT COUNT(*) AS total FROM sessions WHERE created_at >= ?",
+        (f"{today}T00:00:00",),
+    ) or {}
+    analyses = db.query_one("SELECT COUNT(*) AS total FROM analyses") or {}
+    chats = db.query_one("SELECT COUNT(*) AS total FROM chats") or {}
+
+    cache = getattr(request.app.state, "dashboard_size_cache", None)
+    if cache is None:
+        cache = {}
+        request.app.state.dashboard_size_cache = cache
+    storage: dict[str, int] = {}
+    for area in ("raw", "work", "exports", "profiles", "chats", "tmp"):
+        storage[area] = _dir_size_bytes(
+            settings.data_root / area, cache=cache.setdefault(area, {})
+        )
+    try:
+        storage["database"] = settings.db_path.stat().st_size
+    except OSError:
+        storage["database"] = 0
+
+    health = await ctx.llm.health_all()
+    models = [
+        {
+            "name": name,
+            "available": bool(status.available),
+            "detail": status.detail,
+            "active_model": status.active_model,
+        }
+        for name, status in health.items()
+    ]
+    pull = getattr(request.app.state, "model_pull", {}) or {}
+    return {
+        "sessions": {
+            "total": int(totals.get("total") or 0),
+            "duration_ms": int(totals.get("duration") or 0),
+            "today": int(today_row.get("total") or 0),
+            "by_status": by_status,
+        },
+        "analyses": int(analyses.get("total") or 0),
+        "chats": int(chats.get("total") or 0),
+        "active_captures": int(by_status.get("capturing", 0)),
+        "worker": ctx.worker.describe(),
+        "storage_bytes": storage,
+        "models": models,
+        "model_pull": {
+            "status": pull.get("status"),
+            "model": pull.get("model"),
+            "detail": pull.get("detail"),
+        },
+        "events": repo.recent_events(db, limit=15),
+        "multi_user": settings.multi_user,
+    }
+
+
+# --- Control Panel (Plan 10) ------------------------------------------------
+class ShareTokenRotate(BaseModel):
+    pass
+
+
+@router.get("/system/share-token")
+async def share_token_status(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    runtime = getattr(request.app.state, "runtime", None)
+    settings = context(request).settings
+    return {
+        "rotated": bool(runtime and runtime.has_rotated_token()),
+        "set_at": runtime.share_token_set_at() if runtime else "",
+        "env_set": bool(settings.api_token.strip()),
+        "rotation_allowed": settings.allow_token_rotation,
+    }
+
+
+@router.post("/system/share-token/rotate")
+async def share_token_rotate(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    settings = context(request).settings
+    runtime = getattr(request.app.state, "runtime", None)
+    if not settings.allow_token_rotation:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Token-Rotation ist deaktiviert."
+        )
+    if runtime is None:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Laufzeit-Einstellungen fehlen.",
+        )
+    token = secrets.token_urlsafe(32)
+    runtime.set_share_token(token)
+    logger.warning(
+        "Share-Token rotiert durch %s",
+        (current_user(request) or {}).get("username") or "admin",
+    )
+    return {"token": token, "set_at": runtime.share_token_set_at()}
+
+
+def _renew_certificate(settings) -> dict:
+    from urllib.parse import urlparse
+
+    from ..certificates import CertificateRequest, issue_server_certificate
+
+    host = "smemo.lan"
+    if settings.public_origin_url:
+        host = urlparse(settings.public_origin_url).hostname or host
+    ips: list[str] = []
+    for item in settings.allowed_host_list:
+        try:
+            ipaddress.ip_address(item)
+            ips.append(item)
+        except ValueError:
+            continue
+    bundle = issue_server_certificate(
+        settings.certs_dir,
+        CertificateRequest(hostname=host, ip_addresses=tuple(ips)),
+        force=True,
+    )
+    reloaded = False
+    detail = ""
+    if settings.tls_reload_command:
+        try:
+            proc = subprocess.run(
+                settings.tls_reload_command, shell=True, capture_output=True,
+                text=True, timeout=60,
+            )
+            reloaded = proc.returncode == 0
+            detail = ((proc.stdout or "") + (proc.stderr or "")).strip()[:300]
+        except Exception as exc:  # noqa: BLE001 - Reload ist best effort
+            detail = f"Reload fehlgeschlagen: {exc}"
+    return {
+        "renewed": True,
+        "hostname": bundle.hostname,
+        "not_after": bundle.not_after.date().isoformat() if bundle.not_after else "",
+        "reloaded": reloaded,
+        "detail": detail,
+    }
+
+
+@router.get("/system/tls")
+async def tls_status(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    settings = context(request).settings
+    server_cert = settings.certs_dir / "server.crt"
+    not_after = ""
+    try:
+        from cryptography import x509
+
+        if server_cert.is_file():
+            cert = x509.load_pem_x509_certificate(server_cert.read_bytes())
+            not_after = cert.not_valid_after_utc.date().isoformat()
+    except Exception:  # noqa: BLE001 - Status ist optional
+        not_after = ""
+    return {
+        "certs_dir": str(settings.certs_dir),
+        "server_cert": str(server_cert),
+        "not_after": not_after,
+        "renew_allowed": settings.allow_tls_renew,
+    }
+
+
+@router.post("/system/tls/renew")
+async def tls_renew(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    settings = context(request).settings
+    if not settings.allow_tls_renew:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Zertifikatserneuerung ist deaktiviert."
+        )
+    return await asyncio.to_thread(_renew_certificate, settings)

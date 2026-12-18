@@ -190,21 +190,45 @@ def gate_digest(token: str) -> str:
     return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
 
 
+def _runtime_token_digest(request: Request) -> str:
+    state = getattr(getattr(request, "app", None), "state", None)
+    runtime = getattr(state, "runtime", None) if state is not None else None
+    getter = getattr(runtime, "share_token_digest", None)
+    return str(getter() or "") if callable(getter) else ""
+
+
+def _valid_gate_digests(request: Request, settings: Settings) -> set[str]:
+    """Akzeptierte Gate-Digests: rotierter Token hat Vorrang vor dem Umgebungs-Token."""
+    digest = _runtime_token_digest(request)
+    if digest:
+        return {digest}
+    if settings.api_token.strip():
+        return {gate_digest(settings.api_token)}
+    return set()
+
+
+def _digest_matches(value: str, valid: set[str]) -> bool:
+    candidate = str(value or "")
+    return any(secrets.compare_digest(candidate, expected) for expected in valid)
+
+
 def gate_token_ok(request: Request, settings: Settings) -> bool:
     """True, wenn der Zugangs-Token vorgelegt wurde (Cookie oder Header/Bearer)."""
     if not settings.token_required:
         # Kein Token konfiguriert -> kein Gate (Altbetrieb/Test).
         return True
-    expected = gate_digest(settings.api_token)
+    valid = _valid_gate_digests(request, settings)
+    if not valid:
+        return False
     cookie = request.cookies.get(GATE_COOKIE, "").strip()
-    if cookie and secrets.compare_digest(cookie, expected):
+    if cookie and _digest_matches(cookie, valid):
         return True
     provided = request.headers.get(TOKEN_HEADER, "").strip()
     if not provided:
         authorization = request.headers.get("Authorization", "").strip()
         if authorization.lower().startswith("bearer "):
             provided = authorization[7:].strip()
-    return bool(provided) and secrets.compare_digest(provided, settings.api_token)
+    return bool(provided) and _digest_matches(gate_digest(provided), valid)
 
 
 def shared_token_ok(request: Request, settings: Settings) -> bool:
@@ -215,11 +239,14 @@ def shared_token_ok(request: Request, settings: Settings) -> bool:
     """
     if not settings.token_required:
         return False
+    valid = _valid_gate_digests(request, settings)
+    if not valid:
+        return False
     provided = extract_token(request)
-    if provided and secrets.compare_digest(provided, settings.api_token):
+    if provided and _digest_matches(gate_digest(provided), valid):
         return True
     cookie = request.cookies.get(TOKEN_COOKIE, "").strip()
-    if cookie and secrets.compare_digest(cookie, gate_digest(settings.api_token)):
+    if cookie and _digest_matches(cookie, valid):
         return True
     return False
 

@@ -179,6 +179,32 @@ async def logs_page(request: Request) -> HTMLResponse:
     return _render(request, "logs.html", "logs")
 
 
+def _admin_only_page(request: Request, path: str, template: str, page: str) -> HTMLResponse:
+    redirect = _gate_redirect(request, path)
+    if redirect is not None:
+        return redirect
+    ctx = context(request)
+    if ctx.settings.multi_user:
+        user = _ui_user(request) or current_user(request)
+        if user is None:
+            return RedirectResponse(url=f"/login?next={path}", status_code=303)
+        if not is_admin(user):
+            return RedirectResponse(url="/", status_code=303)
+    return _render(request, template, page)
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+async def dashboard_page(request: Request) -> HTMLResponse:
+    """Betriebs-Dashboard – im Mehrbenutzer-Betrieb nur für Admins."""
+    return _admin_only_page(request, "/dashboard", "dashboard.html", "dashboard")
+
+
+@router.get("/control", response_class=HTMLResponse)
+async def control_page(request: Request) -> HTMLResponse:
+    """Steuerung: Zertifikat erneuern & Share-Token rotieren (nur Admins)."""
+    return _admin_only_page(request, "/control", "control.html", "control")
+
+
 @router.get("/sessions/{session_id}", response_class=HTMLResponse)
 async def session_page(request: Request, session_id: str) -> HTMLResponse:
     redirect = _gate_redirect(request, f"/sessions/{session_id}")

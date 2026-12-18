@@ -207,6 +207,17 @@ class Settings(BaseSettings):
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 300
 
+    # --- Control Panel (Plan 10) --------------------------------------------
+    # Zertifikat über die Web-Steuerung erneuern erlauben.
+    allow_tls_renew: bool = True
+    # Gemeinsamen Share-/Zugangs-Token (Gate) über die Web-Steuerung rotieren.
+    allow_token_rotation: bool = True
+    # Ablage der TLS-Zertifikate (Caddy liest daraus).
+    certs_dir: Path = Path("certs")
+    # Optionaler Befehl, der nach der Zertifikatserneuerung den Proxy neu lädt
+    # (z. B. "docker compose restart caddy"). Leer = nur Hinweis zurückgeben.
+    tls_reload_command: str = ""
+
     # --- Netzwerk/TLS (LAN-Betrieb) -----------------------------------------
     # Öffentliche Adresse hinter TLS, z. B. ``https://smemo.lan:8443``.
     # Leer = reiner Loopback-Betrieb (http://127.0.0.1:8080).
