@@ -21,6 +21,7 @@ from ..pipeline import (
     LiveTranscriber,
     PipelineRunner,
     PipelineWorker,
+    RAGService,
 )
 from ..storage import Storage
 
@@ -34,6 +35,7 @@ class AppContext:
     llm: LLMRouter
     analysis: AnalysisService
     chat: ChatService
+    rag: RAGService
     runner: PipelineRunner
     live: LiveTranscriber
     worker: PipelineWorker

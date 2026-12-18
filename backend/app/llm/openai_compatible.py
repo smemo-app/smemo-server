@@ -119,6 +119,31 @@ class OpenAICompatibleClient:
         """Fähigkeiten heuristisch aus dem Modellnamen ableiten (kein Probelauf)."""
         return model_capabilities("openai", (model or self.default_model or "").strip())
 
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        allowed, reason = self._guard()
+        if not allowed:
+            raise LLMError(reason)
+        selected = (model or self.default_model).strip()
+        if not selected:
+            raise LLMError(f"Kein Embedding-Modell für Provider '{self.name}' konfiguriert.")
+        try:
+            response = await self._client.post(
+                "/embeddings",
+                json={"model": selected, "input": list(texts)},
+                headers=self._headers(),
+            )
+        except httpx.HTTPError as exc:
+            raise LLMError(
+                f"Provider '{self.name}' nicht erreichbar: {exc.__class__.__name__}"
+            ) from exc
+        if response.status_code >= 400:
+            raise LLMError(
+                f"Provider '{self.name}' Embedding-Fehler {response.status_code}: "
+                f"{response.text[:200]}"
+            )
+        data = response.json()
+        return [list(map(float, item["embedding"])) for item in data.get("data") or []]
+
     async def chat_stream(
         self,
         messages: list[ChatMessage],

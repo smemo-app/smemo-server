@@ -171,6 +171,7 @@ def _serialize_event(chat_id: str, event: dict[str, Any]) -> dict[str, Any]:
             "type": "done",
             "chat": _chat_dict(event.get("chat") or {}),
             "message": _message_dict(chat_id, event.get("message") or {}),
+            "sources": event.get("sources") or [],
         }
     if kind == "error":
         message = event.get("message")

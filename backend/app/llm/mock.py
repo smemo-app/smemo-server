@@ -60,5 +60,17 @@ class MockLLM:
         for start in range(0, len(reply), 40):
             yield ChatChunk(content=reply[start : start + 40])
 
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        """Deterministische Pseudo-Embeddings (Tests ohne Ollama)."""
+        import hashlib
+
+        vectors: list[list[float]] = []
+        for text in texts:
+            digest = hashlib.sha256(str(text).encode("utf-8")).digest()
+            raw = [((byte / 255.0) - 0.5) for byte in digest[:16]]
+            norm = sum(value * value for value in raw) ** 0.5 or 1.0
+            vectors.append([value / norm for value in raw])
+        return vectors
+
     async def aclose(self) -> None:
         return None

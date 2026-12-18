@@ -970,3 +970,21 @@
     } catch (error) { /* Organisation ist optional */ }
   })();
 })();
+
+/* „Im Chat fragen" (Plan 03): neuer Chat mit dieser Aufnahme als Kontext. */
+(function () {
+  "use strict";
+  const S = window.Smemo;
+  const root = document.getElementById("session-root");
+  const button = document.getElementById("chat-ask");
+  if (!root || !button) return;
+  const sessionId = root.dataset.sessionId;
+  button.addEventListener("click", async function () {
+    try {
+      const data = await S.jsonPost("/api/chats", { context_session_ids: [sessionId] });
+      window.location.href = "/chat?chat=" + encodeURIComponent(data.chat.id);
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  });
+})();

@@ -36,6 +36,7 @@ PRIMARY_KEYS = {
     "custom_chat_skills": "key",
     "tags": "id",
     "people": "id",
+    "segment_embeddings": "id",
     "users": "id",
 }
 
@@ -53,6 +54,7 @@ OWNER_COLUMNS = {
     "custom_chat_skills": "",
     "tags": "owner_id",
     "people": "",
+    "segment_embeddings": "owner_id",
     "users": "id",
 }
 

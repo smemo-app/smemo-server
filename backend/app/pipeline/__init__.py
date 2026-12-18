@@ -3,6 +3,7 @@
 from .analysis import AnalysisService
 from .chat import ChatService
 from .live import LiveTranscriber
+from .rag import RAGService
 from .runner import PipelineError, PipelineRunner
 from .worker import PipelineWorker
 
@@ -13,4 +14,5 @@ __all__ = [
     "PipelineError",
     "PipelineRunner",
     "PipelineWorker",
+    "RAGService",
 ]

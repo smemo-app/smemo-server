@@ -222,6 +222,40 @@ class OllamaClient:
                 f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}"
             ) from exc
 
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        """Embeddings über ``/api/embed`` erzeugen (RAG/Retrieval)."""
+        allowed, reason = self._guard()
+        if not allowed:
+            raise LLMError(reason)
+        name = (
+            (model or self.settings.rag_embedding_model or "").strip()
+            or self.settings.ollama_model
+        )
+        if not name:
+            raise LLMError("Kein Embedding-Modell konfiguriert (rag_embedding_model).")
+        try:
+            response = await self._client.post(
+                "/api/embed", json={"model": name, "input": list(texts)}
+            )
+        except httpx.HTTPError as exc:
+            raise LLMError(
+                f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}"
+            ) from exc
+        if response.status_code >= 400:
+            raise LLMError(
+                f"Ollama-Embedding-Fehler {response.status_code}: {response.text[:200]}"
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise LLMError("Ungültige Embedding-Antwort von Ollama.") from exc
+        embeddings = data.get("embeddings") or []
+        if not embeddings:
+            raise LLMError(
+                f"Ollama lieferte keine Embeddings (Modell '{name}' vorhanden?)"
+            )
+        return [[float(value) for value in vector] for vector in embeddings]
+
     async def pull_model(
         self, name: str, *, progress: Callable[[dict], None] | None = None
     ) -> None:

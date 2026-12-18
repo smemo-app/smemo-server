@@ -27,6 +27,7 @@ from .api import (
     routes_chat,
     routes_people,
     routes_profiles,
+    routes_rag,
     routes_sessions,
     routes_system,
     routes_tags,
@@ -52,6 +53,7 @@ from .pipeline import (
     LiveTranscriber,
     PipelineRunner,
     PipelineWorker,
+    RAGService,
 )
 from .ratelimit import RateLimiter
 from .runtime_settings import RuntimeSettings
@@ -298,7 +300,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if keyring.created:
         _warn_orphaned_files(storage)
     analysis = AnalysisService(settings, database, llm)
-    chat = ChatService(settings, database, storage, llm)
+    rag = RAGService(settings, database, llm)
+    chat = ChatService(settings, database, storage, llm, rag=rag)
     auth = AuthService(settings, database, keyring, keys=keys)
     # Ein Arbeits-Thread für alle CPU-intensiven Schritte: ihm bleiben einige
     # Kerne für den HTTP-Server frei, damit die Web-UI erreichbar bleibt.
@@ -316,6 +319,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         llm=llm,
         analysis=analysis,
         chat=chat,
+        rag=rag,
         runner=runner,
         live=live,
         worker=worker,
@@ -429,6 +433,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_uploads.router, dependencies=protected)
     app.include_router(routes_people.router, dependencies=protected)
     app.include_router(routes_people.session_router, dependencies=protected)
+    app.include_router(routes_rag.router, dependencies=protected)
     app.include_router(routes_profiles.router, dependencies=protected)
     app.include_router(routes_users.router, dependencies=protected)
     app.include_router(routes_system.router, dependencies=protected)

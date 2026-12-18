@@ -1653,3 +1653,87 @@ def person_stats(db: Database) -> dict[str, dict[str, int]]:
         }
         for row in rows
     }
+
+
+# --- RAG-Embeddings (Plan 03) -----------------------------------------------
+def add_segment_embedding(
+    db: Database,
+    *,
+    segment_id: int,
+    session_id: str,
+    owner_id: str | None,
+    model: str,
+    vector_b64: str,
+    dim: int,
+) -> None:
+    db.execute(
+        "INSERT OR REPLACE INTO segment_embeddings"
+        " (id, segment_id, session_id, owner_id, model, dim, vector, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            new_id(),
+            int(segment_id),
+            session_id,
+            str(owner_id or ""),
+            model,
+            int(dim),
+            _seal(db, "segment_embeddings", "vector", vector_b64, owner_id=owner_id),
+            utcnow_iso(),
+        ),
+    )
+
+
+def list_segment_embeddings(
+    db: Database,
+    *,
+    owner_id: str | None,
+    model: str,
+    session_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    owner = str(owner_id or "")
+    if session_ids:
+        placeholders = ",".join("?" for _ in session_ids)
+        rows = db.query(
+            "SELECT * FROM segment_embeddings WHERE owner_id = ? AND model = ?"
+            f" AND session_id IN ({placeholders})",
+            (owner, model, *[str(item) for item in session_ids]),
+        )
+    else:
+        rows = db.query(
+            "SELECT * FROM segment_embeddings WHERE owner_id = ? AND model = ?",
+            (owner, model),
+        )
+    return _open_rows(db, "segment_embeddings", rows)
+
+
+def delete_session_embeddings(db: Database, session_id: str, model: str | None = None) -> None:
+    if model:
+        db.execute(
+            "DELETE FROM segment_embeddings WHERE session_id = ? AND model = ?",
+            (session_id, model),
+        )
+    else:
+        db.execute("DELETE FROM segment_embeddings WHERE session_id = ?", (session_id,))
+
+
+def set_index_state(
+    db: Database, *, session_id: str, model: str, owner_id: str | None, status: str = "ready"
+) -> None:
+    db.execute(
+        "INSERT INTO rag_index_state (session_id, model, owner_id, status, updated_at)"
+        " VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, model) DO UPDATE SET"
+        " status = excluded.status, updated_at = excluded.updated_at",
+        (session_id, model, owner_id, status, utcnow_iso()),
+    )
+
+
+def get_index_state(db: Database, session_id: str, model: str) -> dict[str, Any] | None:
+    return db.query_one(
+        "SELECT * FROM rag_index_state WHERE session_id = ? AND model = ?",
+        (session_id, model),
+    )
+
+
+def indexed_session_ids(db: Database, model: str) -> set[str]:
+    rows = db.query("SELECT session_id FROM rag_index_state WHERE model = ?", (model,))
+    return {str(row["session_id"]) for row in rows}

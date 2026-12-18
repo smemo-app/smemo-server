@@ -175,6 +175,19 @@ class LLMRouter:
             num_ctx=num_ctx,
         )
 
+    async def embed(
+        self,
+        texts: list[str],
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> list[list[float]]:
+        client = self.get(provider)
+        method = getattr(client, "embed", None)
+        if not callable(method):
+            raise LLMError("Dieser Provider unterstützt keine Embeddings.")
+        return await method(texts, model=(model or "").strip() or None)
+
     async def aclose(self) -> None:
         for client in self.clients.values():
             try:

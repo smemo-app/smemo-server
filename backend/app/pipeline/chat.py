@@ -73,12 +73,18 @@ def dump_skills(keys: list[str]) -> str:
 
 class ChatService:
     def __init__(
-        self, settings: Settings, db: Database, storage: Storage, llm: LLMRouter
+        self,
+        settings: Settings,
+        db: Database,
+        storage: Storage,
+        llm: LLMRouter,
+        rag: Any = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.storage = storage
         self.llm = llm
+        self.rag = rag
 
     # -- Modelle/Fähigkeiten -------------------------------------------------
     def _guard_provider(self, provider_name: str) -> None:
@@ -133,6 +139,9 @@ class ChatService:
 
         history = repo.list_chat_messages(self.db, chat_id)
         system_prompt = self._system_prompt(chat)
+        rag_block, rag_sources = await self._rag_block(chat, text)
+        if rag_block:
+            system_prompt = f"{system_prompt}\n\n{rag_block}"
 
         user_message = repo.add_chat_message(
             self.db,
@@ -193,6 +202,7 @@ class ChatService:
             "chat": repo.get_chat(self.db, chat_id),
             "user_message": user_message,
             "assistant_message": assistant,
+            "sources": rag_sources,
         }
 
     # -- Streaming -----------------------------------------------------------
@@ -240,6 +250,9 @@ class ChatService:
 
         history = repo.list_chat_messages(self.db, chat_id)
         system_prompt = self._system_prompt(chat)
+        rag_block, rag_sources = await self._rag_block(chat, text)
+        if rag_block:
+            system_prompt = f"{system_prompt}\n\n{rag_block}"
         user_message = repo.add_chat_message(
             self.db,
             chat_id=chat_id,
@@ -318,6 +331,7 @@ class ChatService:
             "type": "done",
             "chat": repo.get_chat(self.db, chat_id),
             "message": assistant,
+            "sources": rag_sources,
         }
 
     # -- Helfer --------------------------------------------------------------
@@ -336,6 +350,34 @@ class ChatService:
         if not block:
             return SYSTEM_PROMPT
         return f"{SYSTEM_PROMPT}\n\n{block}"
+
+    async def _rag_block(
+        self, chat: dict[str, Any], question: str
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Kontext aus ausgewählten Aufnahmen holen (nur wenn RAG aktiv)."""
+        if self.rag is None or not getattr(self.rag, "enabled", False):
+            return "", []
+        context_ids = parse_skills(chat.get("context_session_ids"))
+        if not context_ids:
+            return "", []
+        try:
+            hits = await self.rag.retrieve(
+                question,
+                session_ids=context_ids,
+                owner_id=chat.get("user_id"),
+                provider=chat.get("provider") or None,
+            )
+        except LLMError as exc:
+            logger.warning("RAG-Abruf fehlgeschlagen: %s", exc)
+            return "", []
+        block, sources = self.rag.build_context(hits)
+        if not block:
+            return "", []
+        return (
+            "Kontext aus den ausgewählten Aufnahmen (nutze bevorzugt diese Stellen "
+            "und nenne die Quellen):\n\n" + block,
+            sources,
+        )
 
     def _load_attachments(
         self, chat_id: str, attachment_ids: list[str]

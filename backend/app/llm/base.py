@@ -81,6 +81,9 @@ class LLMClient(Protocol):
     ) -> AsyncIterator[ChatChunk]:
         """Liefert die Antwort stückweise (inkl. Reasoning, falls vorhanden)."""
 
+    async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
+        """Erzeugt Embeddings (für RAG/Retrieval)."""
+
     async def aclose(self) -> None: ...
 
 

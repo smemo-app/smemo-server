@@ -299,6 +299,31 @@ CREATE TABLE IF NOT EXISTS system_settings (
     updated_at TEXT NOT NULL
 );
 
+-- RAG (Plan 03): Embeddings je Transkript-Segment + Index-Status.
+CREATE TABLE IF NOT EXISTS segment_embeddings (
+    id         TEXT PRIMARY KEY,
+    segment_id INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    owner_id   TEXT,
+    model      TEXT NOT NULL,
+    dim        INTEGER NOT NULL DEFAULT 0,
+    vector     TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_seg_emb_unique
+    ON segment_embeddings(segment_id, model);
+CREATE INDEX IF NOT EXISTS idx_seg_emb_lookup
+    ON segment_embeddings(owner_id, session_id, model);
+
+CREATE TABLE IF NOT EXISTS rag_index_state (
+    session_id TEXT NOT NULL,
+    model      TEXT NOT NULL,
+    owner_id   TEXT,
+    status     TEXT NOT NULL DEFAULT 'ready',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, model)
+);
+
 -- Globale Personen (Plan 06): admin-verwaltet, für Nutzer nicht einsehbar.
 CREATE TABLE IF NOT EXISTS people (
     id         TEXT PRIMARY KEY,

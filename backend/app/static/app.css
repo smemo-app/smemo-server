@@ -593,6 +593,14 @@ button.nav-link:hover { color: var(--text); }
 .rec-meter { flex: 1; height: 10px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
 .rec-meter-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-2), var(--warn), var(--danger)); transition: width 0.08s linear; }
 
+/* --- RAG-Kontext (Plan 03) ----------------------------------------------- */
+.chat-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.chat-context .button { padding: 5px 10px; font-size: 12px; }
+.chat-context-picker {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  padding: 10px; max-height: 240px; overflow: auto; display: flex; flex-direction: column; gap: 4px;
+}
+
 @media (max-width: 720px) {
   .chat-layout { grid-template-columns: 1fr; }
   .chat-messages { max-height: none; }

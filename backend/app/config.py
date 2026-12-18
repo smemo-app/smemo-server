@@ -218,6 +218,18 @@ class Settings(BaseSettings):
     # (z. B. "docker compose restart caddy"). Leer = nur Hinweis zurückgeben.
     tls_reload_command: str = ""
 
+    # --- RAG-Chat über Transkripte (Plan 03) --------------------------------
+    # Aktiviert die Kontextnutzung im Chat (Retrieval über Transkripte).
+    rag_enabled: bool = False
+    # Embedding-Modell (Ollama), z. B. nomic-embed-text.
+    rag_embedding_model: str = "nomic-embed-text"
+    # Anzahl der einbezogenen Transkript-Stellen.
+    rag_top_k: int = 10
+    # Obergrenze für den eingebetteten Kontext (Zeichen).
+    rag_max_context_chars: int = 12_000
+    # Chunk-Größe beim Einbetten (Zeichen).
+    rag_chunk_chars: int = 500
+
     # --- Netzwerk/TLS (LAN-Betrieb) -----------------------------------------
     # Öffentliche Adresse hinter TLS, z. B. ``https://smemo.lan:8443``.
     # Leer = reiner Loopback-Betrieb (http://127.0.0.1:8080).

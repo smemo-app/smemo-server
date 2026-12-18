@@ -48,11 +48,20 @@
     els.caps = $("chat-caps");
     els.skills = $("chat-skills");
     els.error = $("chat-error");
+    els.context = $("chat-context");
+    els.contextPicker = $("chat-context-picker");
 
     bindEvents();
     loadModels()
       .then(loadSkills)
       .then(loadChats)
+      .then(function () {
+        const wanted = new URLSearchParams(window.location.search).get("chat");
+        if (wanted && state.chats.some(function (chat) { return chat.id === wanted; })) {
+          return selectChat(wanted);
+        }
+        return undefined;
+      })
       .catch(function (error) {
         showError(error);
       });
@@ -240,6 +249,7 @@
     els.view.classList.remove("hidden");
     els.title.value = state.current.title || "";
     renderChatMeta();
+    renderContext();
     syncComposer();
     renderMessages();
   }
@@ -249,6 +259,93 @@
     const count = state.messages.length;
     els.meta.textContent =
       count + (count === 1 ? " Nachricht" : " Nachrichten") + " · verschlüsselt gespeichert";
+  }
+
+  // --- Kontext aus Aufnahmen (Plan 03) -------------------------------------
+  function renderContext() {
+    if (!els.context) return;
+    els.context.replaceChildren();
+    if (!state.current) return;
+    const ids = state.current.context_session_ids || [];
+    els.context.append(
+      S.el("button", {
+        type: "button", class: "button ghost", text: "Kontext wählen",
+        onClick: toggleContextPicker,
+      })
+    );
+    if (ids.length) {
+      els.context.append(
+        S.el("span", { class: "muted", text: ids.length + " Aufnahme(n) als Kontext" })
+      );
+      els.context.append(
+        S.el("button", {
+          type: "button", class: "button danger", text: "Kontext löschen",
+          onClick: clearContext,
+        })
+      );
+    }
+  }
+
+  async function clearContext() {
+    if (!state.current) return;
+    if (!window.confirm("Kontext dieses Chats entfernen? (Nachrichten bleiben erhalten)")) return;
+    try {
+      const data = await S.jsonPost(
+        "/api/chats/" + encodeURIComponent(state.current.id),
+        { context_session_ids: [] },
+        "PATCH"
+      );
+      state.current = data.chat;
+      if (els.contextPicker) els.contextPicker.classList.add("hidden");
+      renderContext();
+    } catch (error) { showError(error); }
+  }
+
+  async function toggleContextPicker() {
+    if (!els.contextPicker) return;
+    if (!els.contextPicker.classList.contains("hidden")) {
+      els.contextPicker.classList.add("hidden");
+      return;
+    }
+    try {
+      const data = await S.api("/api/rag/sources");
+      const current = new Set(state.current.context_session_ids || []);
+      els.contextPicker.replaceChildren();
+      if (!data.enabled) {
+        els.contextPicker.append(S.el("p", { class: "muted", text: "RAG ist deaktiviert (rag_enabled=false)." }));
+      } else if (!(data.sources || []).length) {
+        els.contextPicker.append(S.el("p", { class: "muted", text: "Keine Aufnahmen verfügbar." }));
+      } else {
+        data.sources.forEach(function (source) {
+          const check = S.el("input", { type: "checkbox", checked: current.has(source.id) ? "checked" : null });
+          check.dataset.id = source.id;
+          els.contextPicker.append(
+            S.el("label", { class: "inline-check" }, check,
+              (source.title || source.id) + (source.indexed ? "" : " (nicht indexiert)"))
+          );
+        });
+        els.contextPicker.append(
+          S.el("button", { type: "button", class: "button primary", text: "Übernehmen", onClick: applyContext })
+        );
+      }
+      els.contextPicker.classList.remove("hidden");
+    } catch (error) { showError(error); }
+  }
+
+  async function applyContext() {
+    const ids = Array.prototype.slice
+      .call(els.contextPicker.querySelectorAll("input[type=checkbox]:checked"))
+      .map(function (checkbox) { return checkbox.dataset.id; });
+    try {
+      const data = await S.jsonPost(
+        "/api/chats/" + encodeURIComponent(state.current.id),
+        { context_session_ids: ids },
+        "PATCH"
+      );
+      state.current = data.chat;
+      els.contextPicker.classList.add("hidden");
+      renderContext();
+    } catch (error) { showError(error); }
   }
 
   function syncComposer() {
@@ -309,6 +406,19 @@
       const list = S.el("div", { class: "chat-bubble-attachments" });
       attachments.forEach(function (attachment) {
         list.append(renderAttachment(attachment));
+      });
+      bubble.append(list);
+    }
+    if (message.sources && message.sources.length) {
+      const list = S.el("div", { class: "chat-bubble-attachments" });
+      message.sources.forEach(function (source) {
+        list.append(S.el("a", {
+          class: "tag",
+          style: "background:#2a3140;color:#e6e9ef",
+          href: "/sessions/" + source.session_id + "#t=" + (source.start_ms || 0),
+          title: source.text || "",
+          text: (source.title || "Aufnahme") + " · " + S.formatTimestamp(source.start_ms || 0),
+        }));
       });
       bubble.append(list);
     }
@@ -632,6 +742,7 @@
           } else if (event.type === "content") {
             placeholder.content += event.delta;
           } else if (event.type === "done") {
+            if (event.sources && event.message) event.message.sources = event.sources;
             replaceMessage(placeholder, event.message);
             state.current = event.chat || state.current;
           } else if (event.type === "error") {

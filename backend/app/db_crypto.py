@@ -40,6 +40,8 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "tags": ("label",),
     # Globale Personen (Plan 06): Name/Notiz versiegelt, kein Audio.
     "people": ("name", "notes"),
+    # RAG (Plan 03): Embedding-Vektor versiegelt (verrät Inhalte indirekt).
+    "segment_embeddings": ("vector",),
     # 2FA-Secret wird mit dem User-KEK versiegelt (kein Klartext in der DB).
     "users": ("totp_secret",),
 }
