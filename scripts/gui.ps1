@@ -30,12 +30,8 @@ if (Test-Path -LiteralPath $envPath) {
 }
 $port = "8080"
 if ($settings["SMEMO_PORT"]) { $port = $settings["SMEMO_PORT"] }
-$token = ""
-if ($settings["SMEMO_API_TOKEN"]) { $token = $settings["SMEMO_API_TOKEN"] }
 if (-not $Api) { $Api = "http://127.0.0.1:" + $port }
 $Api = $Api.TrimEnd("/")
-$headers = @{}
-if ($token.Length -gt 0) { $headers["X-API-Token"] = $token }
 
 # --- 1) Backend bereit? -------------------------------------------------------
 if (-not $NoBackend) {
@@ -43,7 +39,7 @@ if (-not $NoBackend) {
     $healthy = $false
     for ($i = 0; $i -lt 3; $i++) {
         try {
-            $health = Invoke-RestMethod -Uri ($Api + "/api/health") -TimeoutSec 3 -Headers $headers
+            $health = Invoke-RestMethod -Uri ($Api + "/api/health") -TimeoutSec 3
             if ($health.status -eq "ok") { $healthy = $true; break }
         } catch {
             Start-Sleep -Seconds 1
@@ -95,7 +91,6 @@ if ([Environment]::OSVersion.Version.Build -ge 19041) {
 # --- 3) Fenster starten -------------------------------------------------------
 $env:SMEMO_ROOT = $Root
 $env:SMEMO_API = $Api
-if ($token.Length -gt 0) { $env:SMEMO_TOKEN = $token }
 Head "Aufnahme-Fenster oeffnen"
 Say "Das Fenster bietet Start, Pause, Stopp und Pegel. Schliessen beendet die App."
 & $clientPython -m smemo_client gui

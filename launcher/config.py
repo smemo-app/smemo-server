@@ -1,16 +1,14 @@
-"""``.env``-Verwaltung: lesen, anlegen, Token erzeugen, Basis-URL bilden."""
+"""``.env``-Verwaltung: lesen, anlegen und Basis-URL bilden."""
 
 from __future__ import annotations
 
 import os
 import re
-import secrets
 from pathlib import Path
 
 from .paths import project_root
 
 _LINE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
-_TOKEN_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 
 def env_path() -> Path:
@@ -131,14 +129,10 @@ def update_env(
     return target
 
 
-def generate_token(length: int = 48) -> str:
-    return "".join(secrets.choice(_TOKEN_ALPHABET) for _ in range(max(16, length)))
-
-
 def ensure_env(
     path: Path | None = None, example: Path | None = None
 ) -> tuple[dict[str, str], list[str]]:
-    """``.env`` anlegen (aus ``.env.example``) und Token ergänzen.
+    """``.env`` anlegen (aus ``.env.example``), falls sie fehlt.
 
     Rückgabe: ``(settings, meldungen)`` – Meldungen sind Klartext für das Protokoll.
     """
@@ -152,28 +146,11 @@ def ensure_env(
         else:
             target.write_text("", encoding="utf-8")
             messages.append(".env neu angelegt (.env.example fehlt)")
-
     settings = read_env(target)
-    token = (settings.get("SMEMO_API_TOKEN") or "").strip()
-    if not token:
-        token = generate_token()
-        settings["SMEMO_API_TOKEN"] = token
-        _upsert_token(target, token)
-        messages.append("Zufälliger API-Token erzeugt und in .env gespeichert")
     return settings, messages
-
-
-def _upsert_token(path: Path, token: str) -> None:
-    """Token-Zeile setzen oder ersetzen, ohne andere Zeilen zu verlieren."""
-    update_env({"SMEMO_API_TOKEN": token}, path, backup=False)
 
 
 def base_url(settings: dict[str, str] | None = None) -> str:
     values = settings if settings is not None else read_env()
     port = (values.get("SMEMO_PORT") or "").strip() or "8080"
     return f"http://127.0.0.1:{port}"
-
-
-def api_token(settings: dict[str, str] | None = None) -> str:
-    values = settings if settings is not None else read_env()
-    return (values.get("SMEMO_API_TOKEN") or "").strip()

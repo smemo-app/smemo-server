@@ -33,18 +33,15 @@ Telemetrie und keine externen API-Aufrufe zur Laufzeit.
 
 ## 2. Authentifizierung
 
-**Pre-Secret (Pflicht).** `SMEMO_API_TOKEN` ist ein Vorschalt-Geheimnis: **ohne
-diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
-`main.py`). Nur für Tests/Entwicklung lässt sich das bewusst mit
-`SMEMO_ALLOW_INSECURE=true` umgehen – der Start protokolliert dann eine Warnung.
-`SMEMO_GATE_MODE` steuert das Verhalten ohne gültiges Pre-Secret:
-`explain` (Standard: `303` auf `/gate`, `403`/`401` mit Begründung) oder
-`drop` (leeres `404` für jede Anfrage; nur `/gate`, `/static/*` und
-`/api/auth/gate|status` bleiben erreichbar).
+Es gibt **keinen gemeinsamen Zugangs-/API-Token** mehr – Zugriff gibt es
+ausschließlich über ein Benutzerkonto (Benutzername + Passwort, optional 2FA).
+Seiten leiten ohne gültige Sitzung auf `/login?next=…` um (Mehrbenutzer-Betrieb),
+API-Routen antworten mit `401`. Ohne Benutzerkonten (`SMEMO_MULTI_USER=false`,
+nur lokale Entwicklung/Tests) ist der Zugang offen.
 
-**Zwei Betriebsarten** (`SMEMO_MULTI_USER`):
+**Betriebsart** (`SMEMO_MULTI_USER`, Standard `true`):
 
-* **Benutzerkonten (Standard):** Anmeldung mit Benutzername + Passwort.
+* **Benutzerkonten:** Anmeldung mit Benutzername + Passwort.
   * Passwörter als **Argon2id**-Hash (`m=64 MiB, t=3, p=2`, PHC-String) – nie
     verschlüsselt, nie im Klartext, nie im Log.
   * Anmelde-Sitzung = zufälliges Token; in der DB liegt nur sein **SHA-256-Hash**
@@ -52,8 +49,9 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
     oder `Authorization: Bearer` (App/CLI).
   * **CSRF**: Für Cookie-Anmeldungen verlangen schreibende Anfragen zusätzlich den
     Header `X-CSRF-Token` (Double-Submit, Wert im lesbaren `smemo_csrf`-Cookie).
-  * Sperre nach 5 Fehlversuchen (10 min), konstante Antwortzeit bei unbekanntem
-    Benutzernamen, Audit-/Login-Zeitstempel in der DB.
+  * **Kontosperre** nach `SMEMO_LOGIN_MAX_FAILED_ATTEMPTS` Fehlversuchen (Standard 5)
+    für `SMEMO_LOGIN_LOCK_MINUTES` Minuten (Standard 10); konstante Antwortzeit bei
+    unbekanntem Benutzernamen, Audit-/Login-Zeitstempel in der DB.
   * **Rollen**: `admin` (verwaltet Benutzer: anlegen, Passwort/2FA zurücksetzen,
     deaktivieren, löschen) und `user`. **Beide sehen ausschließlich eigene
     Sessions/Chats/Profile/Dateien**, serverseitig erzwungen – Admins haben
@@ -64,19 +62,19 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
     (der Pfad, nie das Passwort, steht im Log; die Datei verschwindet beim ersten
     Passwortwechsel). Nur mit `SMEMO_ALLOW_DEFAULT_ADMIN=true` gilt bewusst der
     Standard-Login **`admin` / `admin`** (lokale Entwicklung).
-* **Shared-Token (`SMEMO_MULTI_USER=false`):** wie bisher ein Token für alles
-  (Altbetrieb/Tests). Im Benutzermodus ist der Token als **Break-Glass-Zugang**
-  (Admin) **standardmäßig aus**; nur mit `SMEMO_BREAK_GLASS=true` gilt er
-  weiterhin als Admin (für Token-basierte Clients/App – lokal bewusst setzen).
-  Im Cookie `smemo_token` liegt nur der **SHA-256-Digest**, nie der Token selbst.
-  * Folge für Token-Clients: Der Aufnahme-Client meldet sich ohne Break-Glass mit
-    Benutzerkonto an; die mobile App kennt (noch) keine Anmeldung und benötigt
-    daher `SMEMO_BREAK_GLASS=true` oder eine künftige Konto-Unterstützung.
-* **Rate-Limit**: `/api/auth/gate` und `/api/auth/login` zählen Fehlversuche je
-  Client-IP (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
-  `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS`, Standard 300 s) und antworten danach
-  mit `429` + `Retry-After`. Gesperrte/deaktivierte Konten melden bewusst
-  dieselbe Fehlermeldung wie falsche Zugangsdaten (keine Enumeration).
+* **Ohne Benutzerkonten (`SMEMO_MULTI_USER=false`):** offener Zugang – nur für
+  lokale Entwicklung/Tests gedacht, nie im LAN/Produktivbetrieb.
+* **Rate-Limits (Brute-Force-/DDoS-Schutz):**
+  * `POST /api/auth/login` zählt Fehlversuche je Client-IP
+    (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
+    `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS`, Standard 300 s) und antwortet danach
+    mit `429` + `Retry-After`.
+  * Zusätzlich begrenzt ein **globales** Limit alle Anfragen je Client-IP
+    (`SMEMO_REQUEST_RATE_LIMIT_ATTEMPTS`, Standard 300 pro
+    `SMEMO_REQUEST_RATE_LIMIT_WINDOW_SECONDS`, Standard 60 s); `/static/*` und
+    `/api/health` sind ausgenommen. Danach `429` + `Retry-After`.
+  * Gesperrte/deaktivierte Konten melden bewusst dieselbe Fehlermeldung wie
+    falsche Zugangsdaten (keine Enumeration).
 * **2FA (TOTP, optional):** Jeder Benutzer kann unter **Konto → Sicherheit** ein
   TOTP-Secret erzeugen (QR-Code + Text) und nach einem gültigen Code aktivieren
   (`POST /api/auth/totp/setup|enable`). Das Secret wird **versiegelt** in
@@ -99,24 +97,12 @@ diesen Wert startet der Server nicht** (Fail-closed, `validate_settings()` in
   **Benutzerverwaltung** (`/users`, `POST /api/users`) an. Die frühere
   Registrierung (`/register`, `POST /api/auth/register`) wurde entfernt.
 
-**2a-2. Zugangs-Token (Gate) im Mehrbenutzer-Betrieb**
-
-* `SMEMO_API_TOKEN` ist der **Zugangs-Token**: `/`, `/login`, `/users`,
-  `/sessions/*`, `/settings` leiten ohne gültigen Token auf `/gate?next=…` um.
-* `POST /api/auth/gate` prüft den Token und setzt `smemo_gate` (HttpOnly,
-  SameSite=strict) mit dem **SHA-256-Digest** – der Token selbst liegt nie im Cookie.
-* `POST /api/auth/login` antwortet ohne Gate mit `403` („Zugangs-Token erforderlich“).
-* **Generische Login-Fehler:** Nach korrektem Gate-Token meldet
-  `POST /api/auth/login` Fehlschläge einheitlich („Benutzername/Passwort oder
-  2FA-Code falsch“) – ohne Konto-Existenz, Sperrstatus oder 2FA-Konfiguration zu
-  verraten. Der konkrete Grund steht nur im Anmeldeverlauf/Log. Ausnahme ist der
-  Hinweis „2FA-Code erforderlich.“, damit die UI das Code-Feld einblendet.
-  Unerwartete Serverfehler liefern ebenfalls eine generische Meldung (Details
-  nur im Server-Log).
-* Das Gate-Cookie allein gewährt **keinen** Datenzugriff: alle `/api/*`-Routen
-  verlangen weiterhin eine Benutzer-Sitzung (oder den Token-Header als Break-Glass
-  für CLI/Recorder) → ohne Login `401`.
-* Ohne konfigurierten Token (`token_required=false`) bleibt der Zugang wie bisher offen.
+**Login-Fehler.** `POST /api/auth/login` meldet Fehlschläge einheitlich
+(„Benutzername/Passwort oder 2FA-Code falsch“) – ohne Konto-Existenz, Sperrstatus
+oder 2FA-Konfiguration zu verraten. Der konkrete Grund steht nur im
+Anmeldeverlauf/Log. Ausnahme ist der Hinweis „2FA-Code erforderlich.“, damit die
+UI das Code-Feld einblendet. Unerwartete Serverfehler liefern ebenfalls eine
+generische Meldung (Details nur im Server-Log).
 
 Details: `backend/app/auth.py`, `backend/app/api/routes_users.py`, `security.py`.
 
@@ -254,7 +240,8 @@ Mandantentrennung bleibt davon unberührt.
   `frame-ancestors 'none'` (kein Clickjacking), `base-uri 'none'`, `form-action 'self'`.
 * Zusätzliche Header: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
-  `Permissions-Policy` (Kamera/Mikro/Geo aus).
+  `Permissions-Policy` (Kamera/Geolokation aus; Mikrofon nur für die eigene Seite,
+  damit die Browser-Aufnahme funktioniert: `camera=(), microphone=(self), geolocation=()`).
 * Kein Inline-JavaScript, kein `eval`; LLM-Ausgaben werden clientseitig escaped und
   über einen restriktiven Markdown-Renderer dargestellt (kein rohes HTML aus Modellen).
 * `innerHTML` wird nur für bereits escapte, eng begrenzte Markdown-Auszeichnung genutzt.

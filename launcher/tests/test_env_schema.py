@@ -66,11 +66,11 @@ def test_database_keys_are_known() -> None:
 
 def test_access_keys_are_known(tmp_path: Path) -> None:
     apply_access_settings(
-        AccessSettings(admin_password="geheim123", token="token-abc"), root=tmp_path
+        AccessSettings(admin_password="geheim123"), root=tmp_path
     )
     values = read_env(tmp_path / ".env")
     assert unknown_keys(values) == []
-    assert {"SMEMO_API_TOKEN", "SMEMO_ADMIN_INITIAL_PASSWORD"} <= secret_keys()
+    assert "SMEMO_ADMIN_INITIAL_PASSWORD" in secret_keys()
 
 
 def test_env_example_documents_every_key() -> None:

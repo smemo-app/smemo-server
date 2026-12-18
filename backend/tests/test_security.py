@@ -1,4 +1,4 @@
-"""Security-Tests: Upload-Validierung, Pfad-Härtung, Token, LLM-Guard."""
+"""Security-Tests: Upload-Validierung, Pfad-Härtung, LLM-Guard."""
 
 from __future__ import annotations
 
@@ -108,21 +108,6 @@ def test_upload_rejects_fake_audio_content(client) -> None:
         data={"title": "Fake"},
     )
     assert response.status_code == 400
-
-
-def test_token_required_for_api(protected_client, wav_bytes) -> None:
-    assert protected_client.get("/api/sessions").status_code == 401
-    assert protected_client.get("/api/sessions", headers={"X-API-Token": "test-token-123"}).status_code == 200
-    # Healthcheck bleibt öffentlich
-    assert protected_client.get("/api/health").status_code == 200
-    # Falscher Token
-    assert protected_client.get("/api/sessions", headers={"X-API-Token": "nope"}).status_code == 401
-
-
-def test_login_sets_cookie(protected_client) -> None:
-    response = protected_client.post("/api/auth/login", json={"token": "test-token-123"})
-    assert response.status_code == 200
-    assert protected_client.get("/api/sessions").status_code == 200
 
 
 def test_permissions_policy_allows_microphone_for_self(client) -> None:

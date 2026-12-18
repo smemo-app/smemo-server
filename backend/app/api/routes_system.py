@@ -1,7 +1,7 @@
 """Health, Systeminfo, Auth und Formatliste.
 
-``public_router`` ist absichtlich ohne Token-Prüfung (Healthcheck, Login).
-Alles andere hängt an der Token-Dependency aus ``main.py``.
+``public_router`` ist absichtlich ohne Anmeldeprüfung (Healthcheck, Login).
+Alles andere hängt an der Anmelde-Dependency aus ``main.py``.
 """
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
-import secrets
 import subprocess
 from pathlib import Path
 
@@ -32,14 +31,7 @@ from ..exporters import FORMATS
 from ..llm import is_local_llm_url
 from ..logs import read_entries
 from ..ratelimit import RateLimiter
-from ..security import (
-    GATE_COOKIE,
-    TOKEN_COOKIE,
-    extract_session_token,
-    gate_digest,
-    gate_token_ok,
-    shared_token_ok,
-)
+from ..security import extract_session_token
 from ..utils import utcnow_iso
 from .deps import (
     AppContext,
@@ -84,18 +76,11 @@ def _profile_count(request: Request, ctx: AppContext) -> int:
 
 
 class LoginRequest(BaseModel):
-    # Entweder Benutzername+Passwort (Mehrbenutzer-Betrieb) oder API-Token.
-    token: str | None = Field(default=None, max_length=256)
-    username: str | None = Field(default=None, max_length=64)
-    password: str | None = Field(default=None, max_length=256)
+    # Benutzername + Passwort (immer; es gibt keinen API-Token mehr).
+    username: str = Field(default=None, max_length=64)
+    password: str = Field(default=None, max_length=256)
     # Optionaler TOTP-Code (nur nötig, wenn für das Konto aktiviert).
     totp: str | None = Field(default=None, max_length=16)
-
-
-class GateRequest(BaseModel):
-    """Zugangs-Token (Gate) vor der Anmeldung."""
-
-    token: str = Field(min_length=1, max_length=256)
 
 
 class PasswordChange(BaseModel):
@@ -122,10 +107,10 @@ def _cookie_secure(request: Request) -> bool:
     return settings.cookie_secure_always or request.url.scheme == "https"
 
 
-# -- Rate-Limit (Gate/Login) ---------------------------------------------------
+# -- Rate-Limit (Login) --------------------------------------------------------
 RATE_LIMIT_DETAIL = "Zu viele Fehlversuche – bitte einen Moment warten."
 
-#: Nach korrektem Gate-Token sind Login-Fehler absichtlich generisch:
+#: Login-Fehler sind absichtlich generisch:
 #: Sie verraten nicht, ob Benutzer, Passwort, 2FA-Code oder Kontostatus
 #: die Ursache sind. Der echte Grund steht nur im Anmeldeverlauf/Log.
 GENERIC_LOGIN_FAILED = (
@@ -255,16 +240,17 @@ def _clear_auth_cookies(response: Response) -> None:
 
 @public_router.get("/health")
 async def health(request: Request) -> dict:
-    """Minimaler Healthcheck (Docker/CLI). Ohne Token nur Status + Zeit."""
+    """Minimaler Healthcheck (Docker/CLI). Öffentlich, ohne Geheimnisse."""
     ctx = context(request)
-    payload: dict = {"status": "ok", "time": utcnow_iso()}
-    if not ctx.settings.token_required:
-        payload["engines"] = {
+    return {
+        "status": "ok",
+        "time": utcnow_iso(),
+        "version": app_version,
+        "engines": {
             kind: {"name": item.name, "available": item.available}
             for kind, item in ctx.engines.statuses().items()
-        }
-        payload["version"] = app_version
-    return payload
+        },
+    }
 
 
 @public_router.get("/auth/status")
@@ -272,45 +258,9 @@ async def auth_status(request: Request) -> dict:
     settings = context(request).settings
     return {
         "multi_user": settings.multi_user,
-        "token_required": settings.token_required,
-        # Gate: Zugangs-Token muss im Mehrbenutzer-Betrieb vor dem Login kommen.
-        "gate_required": bool(settings.multi_user and settings.token_required),
-        "gate_ok": gate_token_ok(request, settings),
-        # Diagnose für UI/Launcher (keine Geheimnisse):
-        "gate_mode": settings.gate_mode,
-        "allow_insecure": settings.allow_insecure,
-        "break_glass": settings.break_glass,
         "public_origin": settings.public_origin_url,
         "https": settings.https_enabled or request.url.scheme == "https",
     }
-
-
-@public_router.post("/auth/gate")
-async def auth_gate(request: Request, payload: GateRequest) -> Response:
-    """Zugangs-Token prüfen und (als Digest) in einem HttpOnly-Cookie merken."""
-    settings = context(request).settings
-    if not settings.token_required:
-        return JSONResponse({"ok": True, "gate_required": False})
-    _check_auth_limit(request, "gate")
-    provided = (payload.token or "").strip()
-    if not provided or not secrets.compare_digest(provided, settings.api_token):
-        _register_auth_failure(request, "gate")
-        await asyncio.sleep(0.2)  # bremst Rate-Versuche
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, detail="Ungültiger Zugangs-Token."
-        )
-    _reset_auth_limit(request, "gate")
-    response = JSONResponse({"ok": True, "gate_required": True})
-    response.set_cookie(
-        GATE_COOKIE,
-        gate_digest(settings.api_token),
-        httponly=True,
-        samesite="strict",
-        secure=_cookie_secure(request),
-        max_age=max(60, settings.session_ttl_hours * 3600),
-        path="/",
-    )
-    return response
 
 
 @public_router.get("/auth/me")
@@ -318,13 +268,11 @@ async def auth_me(request: Request) -> dict:
     """Aktueller Anmeldezustand (immer 200; ``authenticated`` entscheidet)."""
     settings = context(request).settings
     if not settings.multi_user:
-        authenticated = shared_token_ok(request, settings) or not settings.token_required
+        # Ohne Benutzerkonten (nur Tests/lokale Entwicklung) ist alles erlaubt.
         return {
             "multi_user": False,
-            "authenticated": authenticated,
-            "user": {"id": None, "username": "(token)", "role": ROLE_ADMIN}
-            if authenticated
-            else None,
+            "authenticated": True,
+            "user": {"id": None, "username": "", "role": ROLE_ADMIN},
         }
     user = context(request).auth.user_for_token(extract_session_token(request))
     if user is None:
@@ -338,103 +286,56 @@ async def auth_me(request: Request) -> dict:
 
 @public_router.post("/auth/login")
 async def login(request: Request, payload: LoginRequest) -> Response:
-    """Anmeldung per Benutzerkonto (Mehrbenutzer) oder per API-Token."""
+    """Anmeldung mit Benutzername und Passwort (inkl. optionalem TOTP)."""
     ctx = context(request)
     settings = ctx.settings
-    # Fehlversuche je Client-IP begrenzen (ergänzt die Kontosperre).
+    if not settings.multi_user:
+        return JSONResponse({"ok": True, "multi_user": False})
+    # Fehlversuche je Client-IP begrenzen (ergänzt die Kontosperre am Konto).
     _check_auth_limit(request, "login")
-
-    # Zugangs-Token (Gate): ohne gültigen Token ist keine Anmeldung möglich.
-    if settings.multi_user and settings.token_required and not gate_token_ok(request, settings):
-        await asyncio.sleep(0.2)
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Zugangs-Token erforderlich – bitte zuerst den gemeinsamen Token "
-                "auf der Zugangsseite eingeben."
-            ),
+    try:
+        user, token, csrf = ctx.auth.login(
+            payload.username or "", payload.password or "", totp_code=payload.totp
         )
-
-    if payload.username or payload.password:
-        if not settings.multi_user:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                detail="Benutzerkonten sind deaktiviert (SMEMO_MULTI_USER=false).",
-            )
-        try:
-            user, token, csrf = ctx.auth.login(
-                payload.username or "", payload.password or "", totp_code=payload.totp
-            )
-        except AuthError as exc:
-            reason = str(exc)
-            _register_auth_failure(request, "login")
-            _log_login(
-                request,
-                username=payload.username or "",
-                success=False,
-                method="password",
-                reason=reason,
-            )
-            await asyncio.sleep(0.2)  # bremst Rate-Versuche
-            # Generisch nach korrektem Gate-Token – nur der Hinweis auf das
-            # 2FA-Feld bleibt konkret (sonst weiß der Nutzer nicht weiter).
-            detail = NEEDS_TOTP_DETAIL if isinstance(exc, TotpRequired) else GENERIC_LOGIN_FAILED
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=detail) from exc
-        except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
-            logger.exception("Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
-            _log_login(
-                request,
-                username=payload.username or "",
-                success=False,
-                method="password",
-                reason="Serverfehler",
-            )
-            await asyncio.sleep(0.2)
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=SERVER_ERROR_LOGIN,
-            ) from exc
-        _reset_auth_limit(request, "login")
-        _log_login(
-            request,
-            user=user,
-            success=True,
-            method="totp" if user.get("totp_enabled") else "password",
-        )
-        response = JSONResponse(
-            {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
-        )
-        _set_auth_cookies(response, request, token, csrf)
-        return response
-
-    # Legacy: Shared-Token (Break-Glass) – nur wenn einer konfiguriert ist.
-    provided = (payload.token or "").strip()
-    if not settings.token_required:
-        return JSONResponse({"ok": True, "token_required": False})
-    if not provided or not secrets.compare_digest(provided, settings.api_token):
+    except AuthError as exc:
+        reason = str(exc)
         _register_auth_failure(request, "login")
         _log_login(
             request,
-            username="(api-token)",
+            username=payload.username or "",
             success=False,
-            method="token",
-            reason="Ungültiger Token.",
+            method="password",
+            reason=reason,
         )
-        await asyncio.sleep(0.3)  # bremst Rate-Versuche
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Ungültiger Token.")
+        await asyncio.sleep(0.2)  # bremst Rate-Versuche
+        # Generisch – nur der Hinweis auf das 2FA-Feld bleibt konkret.
+        detail = NEEDS_TOTP_DETAIL if isinstance(exc, TotpRequired) else GENERIC_LOGIN_FAILED
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=detail) from exc
+    except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
+        logger.exception("Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
+        _log_login(
+            request,
+            username=payload.username or "",
+            success=False,
+            method="password",
+            reason="Serverfehler",
+        )
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=SERVER_ERROR_LOGIN,
+        ) from exc
     _reset_auth_limit(request, "login")
-    _log_login(request, username="(api-token)", success=True, method="token")
-    response = JSONResponse({"ok": True, "token_required": True})
-    response.set_cookie(
-        # Nur der Digest liegt im Cookie – der Token selbst nie im Browserprofil.
-        TOKEN_COOKIE,
-        gate_digest(settings.api_token),
-        httponly=True,
-        samesite="strict",
-        secure=_cookie_secure(request),
-        max_age=12 * 60 * 60,
-        path="/",
+    _log_login(
+        request,
+        user=user,
+        success=True,
+        method="totp" if user.get("totp_enabled") else "password",
     )
+    response = JSONResponse(
+        {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
+    )
+    _set_auth_cookies(response, request, token, csrf)
     return response
 
 
@@ -449,7 +350,6 @@ async def logout(request: Request) -> Response:
             logger.debug("Sitzung konnte nicht widerrufen werden", exc_info=True)
     response = JSONResponse({"ok": True})
     _clear_auth_cookies(response)
-    response.delete_cookie(TOKEN_COOKIE, path="/")
     return response
 
 
@@ -562,7 +462,7 @@ async def system_info(
         "config": {
             "host": settings.host,
             "port": settings.port,
-            "token_required": settings.token_required,
+            "multi_user": settings.multi_user,
             "mock_pipeline": settings.mock_pipeline,
             # Arbeits-Thread der Pipeline (Kerne/Priorität) – hilft bei Diagnose
             # „Web-UI reagiert während der Verarbeitung langsam“.
@@ -798,48 +698,6 @@ async def dashboard(
 
 
 # --- Control Panel (Plan 10) ------------------------------------------------
-class ShareTokenRotate(BaseModel):
-    pass
-
-
-@router.get("/system/share-token")
-async def share_token_status(
-    request: Request, _admin: None = Depends(require_admin_in_multi_user)
-) -> dict:
-    runtime = getattr(request.app.state, "runtime", None)
-    settings = context(request).settings
-    return {
-        "rotated": bool(runtime and runtime.has_rotated_token()),
-        "set_at": runtime.share_token_set_at() if runtime else "",
-        "env_set": bool(settings.api_token.strip()),
-        "rotation_allowed": settings.allow_token_rotation,
-    }
-
-
-@router.post("/system/share-token/rotate")
-async def share_token_rotate(
-    request: Request, _admin: None = Depends(require_admin_in_multi_user)
-) -> dict:
-    settings = context(request).settings
-    runtime = getattr(request.app.state, "runtime", None)
-    if not settings.allow_token_rotation:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="Token-Rotation ist deaktiviert."
-        )
-    if runtime is None:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Laufzeit-Einstellungen fehlen.",
-        )
-    token = secrets.token_urlsafe(32)
-    runtime.set_share_token(token)
-    logger.warning(
-        "Share-Token rotiert durch %s",
-        (current_user(request) or {}).get("username") or "admin",
-    )
-    return {"token": token, "set_at": runtime.share_token_set_at()}
-
-
 def _renew_certificate(settings) -> dict:
     from urllib.parse import urlparse
 

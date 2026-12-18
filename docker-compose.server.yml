@@ -42,8 +42,6 @@ services:
       SMEMO_WHISPER_DOWNLOAD_ROOT: /models/whisper
       SMEMO_DIARIZATION_MODEL_DIR: /models/sherpa
       SMEMO_OLLAMA_URL: http://ollama:11434
-      # Kein Pre-Secret nötig: der Job startet keine API (nur CLI-Aufruf).
-      SMEMO_ALLOW_INSECURE: "true"
       HF_HOME: /models/hf
       HF_HUB_DISABLE_TELEMETRY: "1"
     volumes:

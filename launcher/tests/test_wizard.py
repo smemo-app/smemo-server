@@ -20,7 +20,6 @@ from launcher.wizard import (
     apply_model_values,
     build_env_values,
     certificate_arguments,
-    current_token,
     normalize_hostname,
     parse_ip_list,
     validate_admin_password,
@@ -90,28 +89,24 @@ def test_apply_access_settings_writes_env_and_keeps_comments(tmp_path: Path) -> 
     root.mkdir()
     env_path = root / ".env"
     env_path.write_text(
-        "# Kopf\nSMEMO_API_TOKEN=alt-token\nSMEMO_PORT=8080\n", encoding="utf-8"
+        "# Kopf\nSMEMO_ADMIN_INITIAL_PASSWORD=alt\nSMEMO_PORT=8080\n", encoding="utf-8"
     )
-    apply_access_settings(
-        AccessSettings(admin_password="geheim123", token="neu-token-abc"), root=root
-    )
+    apply_access_settings(AccessSettings(admin_password="geheim123"), root=root)
     text = env_path.read_text(encoding="utf-8")
     values = read_env(env_path)
     assert "# Kopf" in text
-    assert values["SMEMO_API_TOKEN"] == "neu-token-abc"
     assert values["SMEMO_ADMIN_INITIAL_PASSWORD"] == "geheim123"
     assert values["SMEMO_PORT"] == "8080"
-    assert current_token(root) == "neu-token-abc"
     assert (root / ".env.bak").is_file()
 
 
-def test_apply_access_settings_keeps_token_when_empty(tmp_path: Path) -> None:
+def test_apply_access_settings_keeps_env_when_empty(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    (root / ".env").write_text("SMEMO_API_TOKEN=bleibt\n", encoding="utf-8")
+    (root / ".env").write_text("SMEMO_PORT=8080\n", encoding="utf-8")
     apply_access_settings(AccessSettings(), root=root)
     values = read_env(root / ".env")
-    assert values["SMEMO_API_TOKEN"] == "bleibt"
+    assert values["SMEMO_PORT"] == "8080"
     assert "SMEMO_ADMIN_INITIAL_PASSWORD" not in values
 
 
@@ -120,14 +115,14 @@ def test_apply_lan_settings_keeps_comments_and_writes_backup(tmp_path: Path) -> 
     root.mkdir()
     env_path = root / ".env"
     env_path.write_text(
-        "# Kopfkommentar\nSMEMO_API_TOKEN=test-token\n\n# Port der Oberfläche\nSMEMO_PORT=8080\n",
+        "# Kopfkommentar\nSMEMO_LOG_LEVEL=INFO\n\n# Port der Oberfläche\nSMEMO_PORT=8080\n",
         encoding="utf-8",
     )
     apply_lan_settings(LanSettings(enabled=False), root=root, create_certs=False)
     text = env_path.read_text(encoding="utf-8")
     assert "# Kopfkommentar" in text
     assert "# Port der Oberfläche" in text
-    assert "SMEMO_API_TOKEN=test-token" in text
+    assert "SMEMO_LOG_LEVEL=INFO" in text
     assert "SMEMO_PUBLIC_HOST=\n" in text
     assert (root / ".env.bak").is_file()
 
@@ -139,9 +134,6 @@ def test_env_values_local_mode() -> None:
     assert values["SMEMO_PUBLIC_ORIGIN"] == ""
     assert values["SMEMO_COOKIE_SECURE"] == "auto"
     assert values["SMEMO_HSTS_SECONDS"] == "0"
-    assert values["SMEMO_ALLOW_INSECURE"] == "false"
-    # Lokal bleibt der Token nutzbar (Aufnahme-Client, CLI, App).
-    assert values["SMEMO_BREAK_GLASS"] == "true"
 
 
 def test_env_values_lan_mode_enforces_tls() -> None:
@@ -150,7 +142,6 @@ def test_env_values_lan_mode_enforces_tls() -> None:
         hostname="smemo.lan",
         ip_addresses=("192.168.1.20",),
         tls_port=8443,
-        disable_break_glass=True,
     )
     values = build_env_values(lan)
     assert values["SMEMO_LAN_BIND"] == "0.0.0.0"
@@ -158,7 +149,6 @@ def test_env_values_lan_mode_enforces_tls() -> None:
     assert values["SMEMO_ALLOWED_HOSTS"] == "smemo.lan,192.168.1.20"
     assert values["SMEMO_COOKIE_SECURE"] == "always"
     assert values["SMEMO_HSTS_SECONDS"] == "31536000"
-    assert values["SMEMO_BREAK_GLASS"] == "false"
 
 
 def test_certificate_arguments_include_host_and_ips(tmp_path: Path) -> None:
@@ -174,7 +164,7 @@ def test_apply_lan_settings_writes_env(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
     (root / ".env").write_text(
-        "SMEMO_API_TOKEN=test-token-123\nSMEMO_PORT=8080\n", encoding="utf-8"
+        "SMEMO_LOG_LEVEL=INFO\nSMEMO_PORT=8080\n", encoding="utf-8"
     )
     result = apply_lan_settings(
         LanSettings(enabled=True, hostname="smemo.lan", ip_addresses=("192.168.1.20",)),
@@ -183,7 +173,7 @@ def test_apply_lan_settings_writes_env(tmp_path: Path) -> None:
     )
     assert result.ok
     values = read_env(root / ".env")
-    assert values["SMEMO_API_TOKEN"] == "test-token-123"
+    assert values["SMEMO_LOG_LEVEL"] == "INFO"
     assert values["SMEMO_PUBLIC_ORIGIN"] == "https://smemo.lan:8443"
     assert values["SMEMO_LAN_BIND"] == "0.0.0.0"
     assert values["SMEMO_PORT"] == "8080"
@@ -213,7 +203,7 @@ def test_apply_model_values_writes_config_json(tmp_path: Path) -> None:
 def test_apply_database_settings_writes_env(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    (root / ".env").write_text("SMEMO_API_TOKEN=test-token\n", encoding="utf-8")
+    (root / ".env").write_text("SMEMO_LOG_LEVEL=INFO\n", encoding="utf-8")
     path = apply_database_settings(
         DatabaseSettings(
             engine="mariadb",
@@ -231,4 +221,4 @@ def test_apply_database_settings_writes_env(tmp_path: Path) -> None:
     assert values["SMEMO_DB_PORT"] == "3307"
     assert values["SMEMO_DB_PASSWORD"] == "geheim"
     # Bestehende Werte bleiben erhalten.
-    assert values["SMEMO_API_TOKEN"] == "test-token"
+    assert values["SMEMO_LOG_LEVEL"] == "INFO"

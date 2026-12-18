@@ -14,16 +14,15 @@ folgenden Skripte oder die installierten Smemo-Menüeinträge.
 ./scripts/podman.sh stop
 ./scripts/podman.sh restart
 ./scripts/podman.sh logs
-./scripts/podman.sh token     # Lokalen API-Token anzeigen
 ../smemo-mobile/scripts/android-emulator.sh # Android-Emulator und installierte App starten
 ```
 
-Die Weboberfläche liegt auf http://127.0.0.1:8080. Im Mehrbenutzer-Betrieb zuerst
-den Zugangs-Token aus `.env` eingeben und danach mit einem Benutzerkonto anmelden
-(siehe Benutzerverwaltung in der Projekt-README). Die Datei enthält einen zufälligen
-Token und hat Dateirechte 0600. Bei deaktivierten Benutzerkonten gilt die bisherige
-Token-Anmeldung. Die mobile App und der Aufnahme-Client verwenden den API-Token
-direkt; dieser Zugriff hat im Mehrbenutzer-Betrieb Administratorrechte.
+Die Weboberfläche liegt auf http://127.0.0.1:8080. Die Anmeldung erfolgt
+ausschließlich mit einem Benutzerkonto (Benutzername und Passwort, optional
+Zwei-Faktor-Authentifizierung); die Benutzerverwaltung ist in der Projekt-README
+beschrieben. Die Datei `.env` wird beim ersten Start angelegt und hat Dateirechte
+0600. Die mobile App und der Aufnahme-Client melden sich ebenfalls mit einem
+Benutzerkonto an – einen gemeinsamen API-Token gibt es nicht mehr.
 Es wurde kein automatischer Start beim Anmelden eingerichtet.
 
 ## Einrichtung auf einem weiteren Linux-Rechner
@@ -74,8 +73,9 @@ Compiler zu begrenzen. So belegt ein erster Build nicht alle verfügbaren Kerne.
 
 Das Startskript verbindet Port 8080 (Backend) und 8081 (Metro) per ADB mit dem
 Emulator. In der mobilen App kann deshalb `http://127.0.0.1:8080` verwendet werden.
-Der Token wird über die Verbindungsansicht eingegeben und in SecureStore gespeichert;
-er ist nicht Bestandteil des APKs oder des JavaScript-Bundles.
+In der Verbindungsansicht meldet sich die App mit einem Benutzerkonto an; die
+Anmelde-Sitzung wird in SecureStore gespeichert und ist nicht Bestandteil des APKs
+oder des JavaScript-Bundles.
 
 Die lokale Mikrofonquelle steht in der nicht versionierten `.env.android`:
 
@@ -148,7 +148,8 @@ caddy reverse-proxy --from http://<LAN-IP-des-Rechners>:8082 --to http://127.0.0
 ```
 
 Port 8082 muss für das vertrauenswürdige Netz erreichbar sein. In der App diese
-LAN-URL und den Token eingeben; hierfür einen Development-/Preview-Build verwenden.
+LAN-URL eingeben und mit einem Benutzerkonto anmelden; hierfür einen
+Development-/Preview-Build verwenden.
 Es wurden keine Firewall-Regeln verändert und kein Netzwerkproxy eingerichtet.
 Für dauerhafte Nutzung einen HTTPS-Reverse-Proxy mit einem auf dem Telefon
 vertrauenswürdigen Zertifikat verwenden. Ollama selbst bleibt intern.

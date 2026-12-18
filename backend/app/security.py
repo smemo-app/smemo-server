@@ -1,31 +1,25 @@
-"""Security-Bausteine: Upload-Validierung, Token-Auth, Pfad-Härtung.
+"""Security-Bausteine: Upload-Validierung, Session-Auth, Pfad-Härtung.
 
 Grundhaltung („Security by Design“):
 * Nur bekannte Audio-Container werden akzeptiert – geprüft anhand der Magic Bytes,
   nicht nur anhand der Dateiendung.
 * Uploads landen unter generierten Namen; der Originalname wird nur als Metadatum
   (bereinigt) gespeichert.
-* Optionale Token-Auth per Header, Bearer oder HttpOnly-Cookie.
+* Zugriffsschutz über Benutzer-Sitzung (Session-Cookie bzw. Bearer-Token).
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
 import secrets
 from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile, status
 
-from .auth import CSRF_HEADER, ROLE_ADMIN, ROLE_USER, SESSION_COOKIE
+from .auth import CSRF_HEADER, ROLE_USER, SESSION_COOKIE
 from .config import Settings
 from .crypto.context import Actor, set_actor
 
-TOKEN_HEADER = "X-API-Token"
-TOKEN_COOKIE = "smemo_token"
-# "Zugangs-Token" (Gate): muss vor der Login-Seite/Anmeldung vorgelegt werden.
-# Im Cookie liegt nur der SHA-256-Digest des Tokens, nie der Token selbst.
-GATE_COOKIE = "smemo_gate"
 _READ_CHUNK = 1 << 20  # 1 MiB
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -158,22 +152,6 @@ async def store_upload(
     return total
 
 
-def extract_token(request: Request) -> str:
-    """Pre-Secret aus Header oder ``Authorization: Bearer`` lesen.
-
-    Cookies werden hier **nicht** gelesen: im Cookie liegt nur der SHA-256-Digest
-    (``smemo_token``), der separat geprüft wird – so steht der Token nie im
-    Browser-Profil.
-    """
-    header_value = request.headers.get(TOKEN_HEADER, "").strip()
-    if header_value:
-        return header_value
-    authorization = request.headers.get("Authorization", "").strip()
-    if authorization.lower().startswith("bearer "):
-        return authorization[7:].strip()
-    return ""
-
-
 def extract_session_token(request: Request) -> str:
     """Anmelde-Token aus Cookie (Browser) oder ``Authorization: Bearer`` (App/CLI)."""
     cookie = request.cookies.get(SESSION_COOKIE, "").strip()
@@ -183,72 +161,6 @@ def extract_session_token(request: Request) -> str:
     if authorization.lower().startswith("bearer "):
         return authorization[7:].strip()
     return ""
-
-
-def gate_digest(token: str) -> str:
-    """Digest des Zugangs-Tokens (wird im Gate-Cookie abgelegt)."""
-    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
-
-
-def _runtime_token_digest(request: Request) -> str:
-    state = getattr(getattr(request, "app", None), "state", None)
-    runtime = getattr(state, "runtime", None) if state is not None else None
-    getter = getattr(runtime, "share_token_digest", None)
-    return str(getter() or "") if callable(getter) else ""
-
-
-def _valid_gate_digests(request: Request, settings: Settings) -> set[str]:
-    """Akzeptierte Gate-Digests: rotierter Token hat Vorrang vor dem Umgebungs-Token."""
-    digest = _runtime_token_digest(request)
-    if digest:
-        return {digest}
-    if settings.api_token.strip():
-        return {gate_digest(settings.api_token)}
-    return set()
-
-
-def _digest_matches(value: str, valid: set[str]) -> bool:
-    candidate = str(value or "")
-    return any(secrets.compare_digest(candidate, expected) for expected in valid)
-
-
-def gate_token_ok(request: Request, settings: Settings) -> bool:
-    """True, wenn der Zugangs-Token vorgelegt wurde (Cookie oder Header/Bearer)."""
-    if not settings.token_required:
-        # Kein Token konfiguriert -> kein Gate (Altbetrieb/Test).
-        return True
-    valid = _valid_gate_digests(request, settings)
-    if not valid:
-        return False
-    cookie = request.cookies.get(GATE_COOKIE, "").strip()
-    if cookie and _digest_matches(cookie, valid):
-        return True
-    provided = request.headers.get(TOKEN_HEADER, "").strip()
-    if not provided:
-        authorization = request.headers.get("Authorization", "").strip()
-        if authorization.lower().startswith("bearer "):
-            provided = authorization[7:].strip()
-    return bool(provided) and _digest_matches(gate_digest(provided), valid)
-
-
-def shared_token_ok(request: Request, settings: Settings) -> bool:
-    """Pre-Secret gültig? Header/Bearer im Klartext, Cookie nur als Digest.
-
-    Der Digest-Cookie (``smemo_token``) entsteht beim Login mit dem gemeinsamen
-    Token (Altbetrieb/Browser). Damit liegt der Token nie im Browser-Profil.
-    """
-    if not settings.token_required:
-        return False
-    valid = _valid_gate_digests(request, settings)
-    if not valid:
-        return False
-    provided = extract_token(request)
-    if provided and _digest_matches(gate_digest(provided), valid):
-        return True
-    cookie = request.cookies.get(TOKEN_COOKIE, "").strip()
-    if cookie and _digest_matches(cookie, valid):
-        return True
-    return False
 
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -281,34 +193,14 @@ def _actor_for(request: Request, user: dict) -> Actor:
 
 
 async def require_token(request: Request) -> None:
-    """FastAPI-Dependency: prüft Anmeldung (Benutzerkonten) bzw. den Shared-Token.
+    """FastAPI-Dependency: Anmeldung über Benutzerkonto (Session-Cookie/Bearer).
 
-    Im Mehrbenutzer-Betrieb wird der angemeldete Benutzer in ``request.state.user``
-    hinterlegt; der bisherige ``SMEMO_API_TOKEN`` bleibt als Break-Glass-Zugang
-    (Admin) gültig.
+    Es gibt keinen gemeinsamen Zugangs-/API-Token mehr – Zugriff nur mit gültiger
+    Benutzer-Sitzung. Nur im Modus ``multi_user=false`` (Tests/lokale Entwicklung)
+    ist kein Login nötig.
     """
     settings: Settings = request.app.state.settings
     if not settings.multi_user:
-        if not settings.token_required:
-            return
-        if not shared_token_ok(request, settings):
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED,
-                detail="Ungültiges oder fehlendes Pre-Secret (SMEMO_API_TOKEN).",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return
-
-    # Break-Glass: gültiges Pre-Secret gilt als Admin – abschaltbar über
-    # ``SMEMO_BREAK_GLASS=false`` (empfohlen, sobald Benutzerkonten genutzt werden).
-    if settings.break_glass and shared_token_ok(request, settings):
-        request.state.user = {
-            "id": None,
-            "username": "(api-token)",
-            "role": ROLE_ADMIN,
-            "via": "token",
-        }
-        set_actor(_actor_for(request, request.state.user))
         return
 
     auth = request.app.state.context.auth

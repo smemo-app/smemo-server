@@ -1,13 +1,12 @@
-"""Setup-Assistent: Voraussetzungen, Pre-Secret, LAN/TLS und Zertifikate.
+"""Setup-Assistent: Voraussetzungen, LAN/TLS und Zertifikate.
 
 Der Assistent bündelt, was für eine lauffähige Installation nötig ist:
 
 1. **Voraussetzungen** prüfen/installieren (Docker, Client-Umgebung, Modelle) –
    dafür ist ``LauncherActions`` zuständig (``requirements``/``install``).
-2. **Pre-Secret** erzeugen, falls es fehlt (``SMEMO_API_TOKEN``).
-3. **Netzwerk**: nur lokal (Loopback) oder **LAN mit TLS** (Caddy). Im LAN werden
+2. **Netzwerk**: nur lokal (Loopback) oder **LAN mit TLS** (Caddy). Im LAN werden
    Hostname, optionale IP-Adressen, TLS-Port und HSTS in die ``.env`` geschrieben.
-4. **Zertifikate**: lokale CA + Server-Zertifikat + PFX-Export, inklusive
+3. **Zertifikate**: lokale CA + Server-Zertifikat + PFX-Export, inklusive
    Installationsanleitung für Windows, Linux, macOS, Android und iOS
    (``certs/INSTALL.txt``).
 
@@ -25,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .commands import CommandResult, run_capture
-from .config import ensure_env, read_env, update_env
+from .config import ensure_env, update_env
 from .database import DatabaseSettings, env_values as database_env_values
 from .paths import project_root
 from .settings import DEFAULTS, load_config, save_config
@@ -43,14 +42,13 @@ HSTS_ONE_YEAR = 31_536_000
 
 @dataclass(frozen=True, slots=True)
 class AccessSettings:
-    """Zugang: API-Token (Pre-Secret) und Startpasswort des Kontos ``admin``.
+    """Startpasswort des Kontos ``admin``.
 
-    Leere Werte bedeuten „nicht ändern“ (Token) bzw. „Standard“ (``admin``/``admin``)
-    – der Assistent überschreibt damit nichts, was nicht angegeben wurde.
+    Leere Werte bedeuten „Standard“ (``admin``/``admin``) – der Assistent
+    überschreibt damit nichts, was nicht angegeben wurde.
     """
 
     admin_password: str = ""
-    token: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +60,6 @@ class LanSettings:
     ip_addresses: tuple[str, ...] = ()
     tls_port: int = DEFAULT_TLS_PORT
     pfx_password: str = DEFAULT_PFX_PASSWORD
-    disable_break_glass: bool = True
 
     @property
     def bind_address(self) -> str:
@@ -187,12 +184,6 @@ def validate_admin_password(value: str) -> str:
     return text
 
 
-def current_token(root: Path | None = None) -> str:
-    """Aktueller ``SMEMO_API_TOKEN`` aus der ``.env`` (leer, wenn keiner gesetzt ist)."""
-    base = Path(root) if root is not None else project_root()
-    return (read_env(base / ".env").get("SMEMO_API_TOKEN") or "").strip()
-
-
 def apply_access_settings(
     access: AccessSettings, *, root: Path | None = None
 ) -> Path:
@@ -201,10 +192,7 @@ def apply_access_settings(
     env_path = base / ".env"
     ensure_env(env_path)
     values: dict[str, str] = {}
-    token = (access.token or "").strip()
     password = (access.admin_password or "").strip()
-    if token:
-        values["SMEMO_API_TOKEN"] = token
     if password:
         values["SMEMO_ADMIN_INITIAL_PASSWORD"] = password
     if values:
@@ -215,7 +203,7 @@ def apply_access_settings(
 
 def build_env_values(lan: LanSettings) -> dict[str, str]:
     """Die ``.env``-Werte, die der Assistent setzt (keine Geheimnisse)."""
-    values = {
+    return {
         "SMEMO_LAN_BIND": lan.bind_address,
         "SMEMO_TLS_PORT": str(lan.tls_port),
         "SMEMO_PUBLIC_HOST": lan.hostname if lan.enabled else "",
@@ -223,15 +211,7 @@ def build_env_values(lan: LanSettings) -> dict[str, str]:
         "SMEMO_ALLOWED_HOSTS": lan.allowed_hosts() if lan.enabled else "",
         "SMEMO_COOKIE_SECURE": "always" if lan.enabled else "auto",
         "SMEMO_HSTS_SECONDS": str(HSTS_ONE_YEAR if lan.enabled else 0),
-        "SMEMO_ALLOW_INSECURE": "false",
-        "SMEMO_GATE_MODE": "explain",
     }
-    if lan.enabled and lan.disable_break_glass:
-        values["SMEMO_BREAK_GLASS"] = "false"
-    elif not lan.enabled:
-        # Lokal bleibt der Token Break-Glass-Zugang (Aufnahme-Client, CLI, App).
-        values["SMEMO_BREAK_GLASS"] = "true"
-    return values
 
 
 def backend_python(root: Path | None = None) -> Path:
@@ -308,13 +288,7 @@ def apply_lan_settings(
     """Schreibt die ``.env``-Werte und (im LAN-Modus) die Zertifikate."""
     base = Path(root) if root is not None else project_root()
     env_path = base / ".env"
-    settings, messages = ensure_env(env_path)
-    merged = {**settings, **read_env(env_path)}
-    if not merged.get("SMEMO_API_TOKEN", "").strip():
-        raise ValueError(
-            "Kein Pre-Secret erzeugt – bitte den Launcher neu starten oder "
-            "SMEMO_API_TOKEN manuell in .env setzen."
-        )
+    _, messages = ensure_env(env_path)
     # Nur die Netzwerk-Werte ersetzen – Kommentare in der .env bleiben erhalten.
     update_env(build_env_values(lan), env_path)
 
@@ -380,7 +354,6 @@ __all__ = [
     "build_env_values",
     "certificate_arguments",
     "create_certificates",
-    "current_token",
     "normalize_hostname",
     "parse_ip_list",
     "validate_admin_password",

@@ -24,9 +24,7 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
         "stt_engine": "mock",
         "diarization_engine": "mock",
         "llm_backend": "mock",
-        "api_token": "",
         "multi_user": False,
-        "allow_insecure": True,
         "log_level": "INFO",
         "log_file": str(tmp_path / "data" / "logs" / "smemo.log"),
     }

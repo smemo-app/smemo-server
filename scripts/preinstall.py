@@ -16,7 +16,7 @@ aufrufen (überall, wo Python 3.10+ läuft):
 
 Schritte (Reihenfolge, jeder einzeln überspringbar):
 
-    env      .env aus .env.example anlegen, Zugangs-Token zufällig, Rechte 0600
+    env      .env aus .env.example anlegen, Rechte 0600
     dirs     data/ und models/… anlegen
     client   .venv-client anlegen und Aufnahme-Client installieren
     models   Sprecher-Modelle laden (scripts/fetch_models.py, ~35 MB)
@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import secrets
 import shutil
 import subprocess
 import sys
@@ -564,21 +563,19 @@ def runtime_ids() -> tuple[str, str]:
 def ensure_env(root: Path, reporter: Reporter) -> None:
     """``.env`` anlegen bzw. fehlende Pflichtwerte ergänzen.
 
-    Ergänzt werden ein fehlender ``SMEMO_API_TOKEN`` (zufällig) und – unter
-    Linux/macOS – ``SMEMO_RUN_UID``/``SMEMO_RUN_GID``. Letztere sorgen dafür,
-    dass der Container als derselbe Benutzer läuft wie der Host und die
-    Bind-Mounts ``./data``/``./models`` beschreiben darf.
+    Ergänzt werden – unter Linux/macOS – ``SMEMO_RUN_UID``/``SMEMO_RUN_GID``.
+    Letztere sorgen dafür, dass der Container als derselbe Benutzer läuft wie der
+    Host und die Bind-Mounts ``./data``/``./models`` beschreiben darf.
     """
     example = root / ".env.example"
     target = root / ".env"
     if not example.is_file():
         reporter.fail(f".env.example fehlt in {root}")
         return
-    token = secrets.token_urlsafe(32)
     uid, gid = runtime_ids()
 
     def wanted() -> dict[str, str]:
-        values = {"SMEMO_API_TOKEN": token}
+        values: dict[str, str] = {}
         if uid:
             values["SMEMO_RUN_UID"] = uid
             values["SMEMO_RUN_GID"] = gid
@@ -605,7 +602,7 @@ def ensure_env(root: Path, reporter: Reporter) -> None:
     if target.is_file():
         text, changed = fill(target.read_text(encoding="utf-8-sig"))
         if not changed:
-            reporter.skip(".env ist vorhanden (Token und Container-Benutzer gesetzt)")
+            reporter.skip(".env ist vorhanden (Container-Benutzer gesetzt)")
             return
         if reporter.dry_run:
             reporter.info("würde in .env ergänzen: " + ", ".join(changed))
@@ -616,7 +613,7 @@ def ensure_env(root: Path, reporter: Reporter) -> None:
 
     text, _ = fill(example.read_text(encoding="utf-8-sig"))
     if reporter.dry_run:
-        reporter.info(f"würde {target} mit zufälligem Zugangs-Token anlegen")
+        reporter.info(f"würde {target} anlegen")
         return
     target.write_text(text, encoding="utf-8")
     if os.name != "nt":
@@ -624,7 +621,7 @@ def ensure_env(root: Path, reporter: Reporter) -> None:
             target.chmod(0o600)
         except OSError:
             pass
-    reporter.ok(f".env angelegt (Zugangs-Token zufällig, Rechte 0600): {target}")
+    reporter.ok(f".env angelegt (Rechte 0600): {target}")
 
 
 def ensure_dirs(root: Path, reporter: Reporter) -> None:
@@ -1336,26 +1333,13 @@ def env_port(root: Path, default: str = "8080") -> str:
     return default
 
 
-def env_token(root: Path) -> str:
-    """Zugangs-Token aus ``.env`` (leer, wenn nicht vorhanden)."""
-    try:
-        text = (root / ".env").read_text(encoding="utf-8-sig")
-    except OSError:
-        return ""
-    for line in text.splitlines():
-        if line.startswith("SMEMO_API_TOKEN="):
-            return line.split("=", 1)[1].strip().strip("'\"")
-    return ""
-
-
-def backend_healthy(url: str, token: str) -> bool:
-    """Antwortet ``/api/health`` mit ``ok``? (Token wird mitgesendet.)"""
+def backend_healthy(url: str) -> bool:
+    """Antwortet ``/api/health`` mit ``ok``?"""
     import json
     import urllib.error
     import urllib.request
 
-    headers = {"X-API-Token": token} if token else {}
-    request = urllib.request.Request(f"{url}/api/health", headers=headers)
+    request = urllib.request.Request(f"{url}/api/health")
     try:
         with urllib.request.urlopen(request, timeout=4) as response:  # noqa: S310 - lokal
             payload = json.load(response)
@@ -1367,11 +1351,10 @@ def backend_healthy(url: str, token: str) -> bool:
 def wait_for_backend(root: Path, reporter: Reporter, *, timeout: float = 180.0) -> bool:
     """Warten, bis das Backend antwortet (erster Start braucht Zeit)."""
     url = f"http://127.0.0.1:{env_port(root)}"
-    token = env_token(root)
     reporter.info(f"warte auf {url} (bis zu {int(timeout)} s) …")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if backend_healthy(url, token):
+        if backend_healthy(url):
             return True
         time.sleep(2)
     return False
@@ -1482,7 +1465,7 @@ def report_environment(root: Path, reporter: Reporter) -> bool:
                         reporter.warn(f"Docker-Daemon nicht erreichbar – {hint}")
     else:
         reporter.warn("weder docker noch podman gefunden – Backend läuft dann nur lokal")
-    for name, label in ((".env", "Zugangs-Token"), (".venv-client", "Aufnahme-Client")):
+    for name, label in ((".env", "Konfiguration"), (".venv-client", "Aufnahme-Client")):
         if (root / name).exists():
             reporter.ok(f"{name} vorhanden")
         else:

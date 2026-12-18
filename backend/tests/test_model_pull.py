@@ -63,9 +63,7 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
         "diarization_engine": "mock",
         "llm_backend": "ollama",
         "ollama_url": "http://127.0.0.1:9",
-        "api_token": "",
         "multi_user": False,
-        "allow_insecure": True,
         "log_file": "off",
     }
     values.update(overrides)

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Smemo Setup-Assistent (CLI). Aufruf:  python setup.py
 
-Fuehrt durch die wichtigsten Einstellungen (Token, Admin-Passwort, Betriebsart,
+Fuehrt durch die wichtigsten Einstellungen (Admin-Passwort, Betriebsart,
 TLS/HTTP, Zertifikat) und schreibt die ``.env``. Zertifikate werden - wenn
 moeglich - ueber ``python -m app.certificates`` (backend/.venv) erzeugt; die
 Installationshinweise je Betriebssystem werden am Ende ausgegeben.
 """
 from __future__ import annotations
 
-import secrets
 import subprocess
 from pathlib import Path
 
@@ -26,7 +25,6 @@ from launcher.wizard import (
 
 ROOT = Path(__file__).resolve().parent
 CERTS = ROOT / "certs"
-_TOKEN_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 
 def ask(label: str, default: str = "") -> str:
@@ -52,10 +50,6 @@ def ask_choice(label: str, options: list[str], default: str) -> str:
         if raw.isdigit() and 1 <= int(raw) <= len(options):
             return options[int(raw) - 1]
         print("  Bitte eine Zahl aus der Liste eingeben.")
-
-
-def new_token(length: int = 48) -> str:
-    return "".join(secrets.choice(_TOKEN_ALPHABET) for _ in range(max(16, length)))
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -137,14 +131,6 @@ def main() -> int:
     env_path = ROOT / ".env"
     env = read_env(env_path)
 
-    token = env.get("SMEMO_API_TOKEN", "").strip()
-    if not token:
-        token = new_token(48)
-        print(f"[i] Neuer API-Token erzeugt: {token}")
-    else:
-        print("[i] Vorhandener API-Token bleibt erhalten.")
-    env["SMEMO_API_TOKEN"] = token
-
     while True:
         raw_password = ask(
             "Admin-Startpasswort (leer = Standard admin/admin)",
@@ -174,7 +160,6 @@ def main() -> int:
     ips: tuple[str, ...] = ()
     tls_port = DEFAULT_TLS_PORT
     cert_mode = "lokal"
-    disable_break_glass = False
     if lan:
         while True:
             try:
@@ -202,10 +187,6 @@ def main() -> int:
             ["lokale CA (klassisch)", "Let's Encrypt (ACME)", "eigenes Zertifikat"],
             "lokale CA (klassisch)",
         )
-        disable_break_glass = ask_yes(
-            "Break-Glass im LAN deaktivieren (Token gewaehrt dann keine Adminrechte)?",
-            True,
-        )
     # Netzwerk-/TLS-Werte aus derselben Quelle wie der GUI-Assistent
     # (launcher/wizard.py) – so schreiben beide Wege identische Schluessel.
     env.update(
@@ -215,7 +196,6 @@ def main() -> int:
                 hostname=host,
                 ip_addresses=ips if lan else (),
                 tls_port=tls_port,
-                disable_break_glass=disable_break_glass,
             )
         )
     )

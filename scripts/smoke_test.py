@@ -2,7 +2,7 @@
 
     python scripts/smoke_test.py --start-server      # startet die API selbst (Mock-Engines)
     python scripts/smoke_test.py                     # testet laufende Instanz auf :8080
-    python scripts/smoke_test.py --api http://127.0.0.1:8080 --token <token>
+    python scripts/smoke_test.py --api http://127.0.0.1:8080
 
 Exit-Code 0 = alle Checks grün, 1 = Fehler.
 """
@@ -142,7 +142,6 @@ def run_checks(client: httpx.Client, temp: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Smemo Smoke-Test")
     parser.add_argument("--api", default="http://127.0.0.1:8080")
-    parser.add_argument("--token", default=os.environ.get("SMEMO_TOKEN", ""))
     parser.add_argument(
         "--start-server", action="store_true", help="API selbst starten (Port 8099)"
     )
@@ -152,7 +151,6 @@ def main(argv: list[str] | None = None) -> int:
 
     server: subprocess.Popen | None = None
     base_url = args.api
-    headers = {"X-API-Token": args.token} if args.token else {}
     with tempfile.TemporaryDirectory(prefix="smemo-smoke-") as tmp:
         temp = Path(tmp)
         try:
@@ -167,7 +165,6 @@ def main(argv: list[str] | None = None) -> int:
                         "SMEMO_LLM_BACKEND": "mock",
                         "SMEMO_DATA_DIR": str(temp / "data"),
                         "SMEMO_MODELS_DIR": str(temp / "models"),
-                        "SMEMO_API_TOKEN": args.token,
                         "SMEMO_LOG_LEVEL": "WARNING",
                     }
                 )
@@ -191,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print(f"[..] Server gestartet (PID {server.pid}) auf {base_url}")
 
-            with httpx.Client(base_url=base_url, headers=headers, timeout=120.0) as client:
+            with httpx.Client(base_url=base_url, timeout=120.0) as client:
                 run_checks(client, temp)
         except Exception as exc:  # noqa: BLE001 - CLI
             print(f"[FEHLER] {exc}", file=sys.stderr)

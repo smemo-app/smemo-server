@@ -22,9 +22,7 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="",
         multi_user=False,
-        allow_insecure=True,
     )
     values.update(overrides)
     return Settings(**values)
@@ -87,7 +85,6 @@ def test_assign_person_to_cluster_unknown_session(people_client: TestClient) -> 
 
 
 def test_people_are_admin_only_in_multi_user(users_client: TestClient) -> None:
-    users_client.post("/api/auth/gate", json={"token": ""})
     users_client.post(
         "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
     )

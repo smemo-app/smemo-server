@@ -181,37 +181,26 @@ class Settings(BaseSettings):
     # --- Netzwerk -----------------------------------------------------------
     host: str = "127.0.0.1"
     port: int = 8080
-    # **Pre-Secret** (Gate): ohne diesen Wert startet der Server nicht (siehe
-    # ``allow_insecure``). Er ist der gemeinsame Zugangs-Token für die
-    # Oberfläche, den nativen Client und die App – nie im Code.
-    api_token: str = ""
     enable_docs: bool = False
-    # Start ohne Pre-Secret erlauben – **nur** für Tests und lokale Entwicklung.
-    # Ohne diese Option bricht der Start mit einer klaren Fehlermeldung ab
-    # (Fail-closed statt stillem Offen-Betrieb).
-    allow_insecure: bool = False
-    # Verhalten, wenn das Pre-Secret fehlt oder falsch ist:
-    # * ``explain`` – 303 auf /gate, 403/401 mit Begründung (Standard, UI-freundlich)
-    # * ``drop``    – leeres 404 ohne jeden Inhalt (Server verrät nichts)
-    gate_mode: str = "explain"
-    # Der Pre-Secret gilt zusätzlich als Admin-Break-Glass (CLI, Aufnahme-Client,
-    # App). Aus Sicherheitsgründen ist das **standardmäßig aus**; wer den Token
-    # bewusst als Admin-Zugang für Client/App nutzt, setzt
-    # ``SMEMO_BREAK_GLASS=true`` (die Setup-Assistenten tun das nur lokal).
-    break_glass: bool = False
     # Erlaubt den dokumentierten Standard-Login ``admin``/``admin``. Ohne diese
     # Option wird beim ersten Start ein ZUFÄLLIGES Startpasswort erzeugt und in
     # ``<data>/initial-admin-password.txt`` (Rechte 0600) abgelegt.
     allow_default_admin: bool = False
-    # Einfaches Rate-Limit für Gate und Login (pro Client-IP/Zeitfenster).
+    # Brute-Force-Schutz (Kontosperre): nach N Fehlversuchen wird das Konto für
+    # X Minuten gesperrt (serverseitig erzwungen).
+    login_max_failed_attempts: int = 5
+    login_lock_minutes: int = 10
+    # Rate-Limit für Login-/Auth-Endpunkte (pro Client-IP/Zeitfenster).
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 300
+    # Globales DDoS-Rate-Limit: erlaubte Anfragen je Client-IP im Zeitfenster
+    # (0 = aus). Statik und Healthcheck sind ausgenommen.
+    request_rate_limit_attempts: int = 300
+    request_rate_limit_window_seconds: int = 60
 
     # --- Control Panel (Plan 10) --------------------------------------------
     # Zertifikat über die Web-Steuerung erneuern erlauben.
     allow_tls_renew: bool = True
-    # Gemeinsamen Share-/Zugangs-Token (Gate) über die Web-Steuerung rotieren.
-    allow_token_rotation: bool = True
     # Ablage der TLS-Zertifikate (Caddy liest daraus).
     certs_dir: Path = Path("certs")
     # Optionaler Befehl, der nach der Zertifikatserneuerung den Proxy neu lädt
@@ -381,14 +370,6 @@ class Settings(BaseSettings):
     def _normalize_engine_name(cls, value: str) -> str:
         return value.strip().lower()
 
-    @field_validator("gate_mode")
-    @classmethod
-    def _validate_gate_mode(cls, value: str) -> str:
-        mode = (value or "").strip().lower()
-        if mode not in {"explain", "drop"}:
-            raise ValueError("gate_mode muss 'explain' oder 'drop' sein.")
-        return mode
-
     @field_validator("cookie_secure")
     @classmethod
     def _validate_cookie_secure(cls, value: str) -> str:
@@ -521,10 +502,6 @@ class Settings(BaseSettings):
             for ext in self.allowed_audio_extensions.split(",")
             if ext.strip()
         )
-
-    @property
-    def token_required(self) -> bool:
-        return bool(self.api_token.strip())
 
     @property
     def public_origin_url(self) -> str:

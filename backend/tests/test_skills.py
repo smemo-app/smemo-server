@@ -22,9 +22,7 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="",
         multi_user=False,
-        allow_insecure=True,
     )
     values.update(overrides)
     return Settings(**values)
@@ -39,7 +37,7 @@ def skills_client(tmp_path: Path):
 @pytest.fixture()
 def users_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SMEMO_ADMIN_INITIAL_PASSWORD", ADMIN_PASSWORD)
-    with TestClient(create_app(_settings(tmp_path, multi_user=True, api_token="tok"))) as client:
+    with TestClient(create_app(_settings(tmp_path, multi_user=True))) as client:
         yield client
 
 
@@ -85,7 +83,6 @@ def test_builtin_key_is_reserved(skills_client: TestClient) -> None:
 
 
 def test_global_skill_requires_admin_and_is_visible(users_client: TestClient) -> None:
-    users_client.post("/api/auth/gate", json={"token": "tok"})
     users_client.post(
         "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
     )

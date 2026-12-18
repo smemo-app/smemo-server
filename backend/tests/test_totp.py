@@ -28,9 +28,7 @@ def _settings(tmp_path: Path) -> Settings:
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="",
         multi_user=True,
-        allow_insecure=True,
         max_upload_mb=8,
         max_chunk_mb=4,
     )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -22,7 +21,6 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="test-token-123",
         multi_user=False,
         certs_dir=tmp_path / "certs",
     )
@@ -43,12 +41,8 @@ def users_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield client
 
 
-def _h(token: str = "test-token-123") -> dict[str, str]:
-    return {"X-API-Token": token}
-
-
 def test_dashboard_reports_fields(panel_client: TestClient) -> None:
-    response = panel_client.get("/api/dashboard", headers=_h())
+    response = panel_client.get("/api/dashboard")
     assert response.status_code == 200, response.text
     data = response.json()
     assert {"sessions", "analyses", "chats", "storage_bytes", "models", "events"} <= set(data)
@@ -56,35 +50,14 @@ def test_dashboard_reports_fields(panel_client: TestClient) -> None:
     assert "raw" in data["storage_bytes"]
 
 
-def test_share_token_rotation(panel_client: TestClient, tmp_path: Path) -> None:
-    status = panel_client.get("/api/system/share-token", headers=_h()).json()
-    assert status["rotated"] is False and status["env_set"] is True
-
-    rotated = panel_client.post("/api/system/share-token/rotate", headers=_h())
-    assert rotated.status_code == 200, rotated.text
-    new_token = rotated.json()["token"]
-    assert len(new_token) >= 20
-
-    # Neuer Token gilt, alter Umgebungs-Token nicht mehr.
-    assert panel_client.get("/api/dashboard", headers=_h(new_token)).status_code == 200
-    assert panel_client.get("/api/dashboard", headers=_h("test-token-123")).status_code == 401
-
-    status = panel_client.get("/api/system/share-token", headers=_h(new_token)).json()
-    assert status["rotated"] is True
-
-    # Nur der Digest liegt in der DB – nie das Token selbst.
-    db = tmp_path / "data" / "smemo.sqlite3"
-    connection = sqlite3.connect(str(db))
-    try:
-        rows = connection.execute("SELECT value FROM system_settings").fetchall()
-    finally:
-        connection.close()
-    values = " ".join(str(row[0]) for row in rows)
-    assert new_token not in values
+def test_share_token_endpoints_are_gone(panel_client: TestClient) -> None:
+    """Der frühere Share-/Zugangs-Token wurde vollständig entfernt."""
+    assert panel_client.get("/api/system/share-token").status_code == 404
+    assert panel_client.post("/api/system/share-token/rotate").status_code == 404
 
 
 def test_tls_renew_creates_certificate(panel_client: TestClient, tmp_path: Path) -> None:
-    result = panel_client.post("/api/system/tls/renew", headers=_h())
+    result = panel_client.post("/api/system/tls/renew")
     assert result.status_code == 200, result.text
     data = result.json()
     assert data["renewed"] is True
@@ -93,8 +66,6 @@ def test_tls_renew_creates_certificate(panel_client: TestClient, tmp_path: Path)
 
 
 def test_dashboard_is_admin_only_in_multi_user(users_client: TestClient) -> None:
-    # Zugangs-Token (Gate) vorlegen, dann als Admin anmelden.
-    users_client.post("/api/auth/gate", json={"token": "test-token-123"})
     login = users_client.post(
         "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
     )

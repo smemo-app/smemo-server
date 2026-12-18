@@ -40,19 +40,15 @@ if (Test-Path -LiteralPath $envPath) {
 }
 $port = "8080"
 if ($settings["SMEMO_PORT"]) { $port = $settings["SMEMO_PORT"] }
-$token = ""
-if ($settings["SMEMO_API_TOKEN"]) { $token = $settings["SMEMO_API_TOKEN"] }
 if (-not $Api) { $Api = "http://127.0.0.1:" + $port }
 $Api = $Api.TrimEnd("/")
-$headers = @{}
-if ($token.Length -gt 0) { $headers["X-API-Token"] = $token }
 
 # --- 1) Backend bereit? -------------------------------------------------------
 Head "Backend pruefen"
 $healthy = $false
 for ($i = 0; $i -lt 3; $i++) {
     try {
-        $health = Invoke-RestMethod -Uri ($Api + "/api/health") -TimeoutSec 3 -Headers $headers
+        $health = Invoke-RestMethod -Uri ($Api + "/api/health") -TimeoutSec 3
         if ($health.status -eq "ok") { $healthy = $true; break }
     } catch {
         Start-Sleep -Seconds 1
@@ -100,7 +96,6 @@ if ($Speakers -gt 0) {
 Say "Beenden mit Strg+C - danach startet die Verarbeitung automatisch."
 
 $clientArgs = @("-m", "smemo_client", "record", "--source", $Source, "--title", $Title, "--api", $Api)
-if ($token.Length -gt 0) { $clientArgs += @("--token", $token) }
 if (-not $NoLive) { $clientArgs += "--live" }
 if ($Duration -gt 0) { $clientArgs += @("--duration", "$Duration") }
 if ($Speakers -gt 0) { $clientArgs += @("--speakers", "$Speakers") }

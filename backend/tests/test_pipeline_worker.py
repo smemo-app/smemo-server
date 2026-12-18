@@ -30,7 +30,6 @@ def _make_settings(tmp_path: Path, **overrides: object) -> Settings:
         "stt_engine": "mock",
         "diarization_engine": "mock",
         "llm_backend": "mock",
-        "api_token": "",
     }
     values.update(overrides)
     return Settings(**values)

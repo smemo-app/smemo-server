@@ -80,9 +80,7 @@ def test_encrypt_fields_can_be_disabled(tmp_path: Path, wav_bytes) -> None:
             stt_engine="mock",
             diarization_engine="mock",
             llm_backend="mock",
-            api_token="",
             multi_user=False,
-            allow_insecure=True,
             encrypt_fields=False,
         )
     )

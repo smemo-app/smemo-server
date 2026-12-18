@@ -21,15 +21,6 @@
     <button type="submit" class="button primary">{{ t("login.submit") }}</button>
   </form>
 
-  <hr class="login-separator hidden" id="login-separator" />
-  <p class="muted hidden" id="token-hint">{{ t("login.token_hint") }}</p>
-  <form id="token-form" class="form hidden">
-    <label>{{ t("login.api_token") }}
-      <input type="password" id="token-input" autocomplete="current-password" />
-    </label>
-    <button type="submit" class="button ghost">{{ t("login.with_token") }}</button>
-  </form>
-
   <p class="error-line hidden" id="login-error"></p>
 </section>
 {% endblock %}

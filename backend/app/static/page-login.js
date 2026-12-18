@@ -1,13 +1,10 @@
-/* Login: Benutzerkonto (Mehrbenutzer) oder API-Token (Break-Glass). */
+/* Anmeldung mit Benutzername und Passwort (optional 2FA). */
 (function () {
   "use strict";
   const S = window.Smemo;
   const form = document.getElementById("login-form");
-  const tokenForm = document.getElementById("token-form");
   const errorLine = document.getElementById("login-error");
   const hint = document.getElementById("login-hint");
-  const tokenHint = document.getElementById("token-hint");
-  const separator = document.getElementById("login-separator");
   const totpField = document.getElementById("totp-field");
   const totpInput = document.getElementById("totp-input");
 
@@ -34,7 +31,6 @@
     }
     if (text.indexOf("Serverfehler") !== -1) return text;
     if (text.indexOf("Fehlversuche") !== -1) return text;
-    if (text.toLowerCase().indexOf("token") !== -1) return text;
     return GENERIC_LOGIN_ERROR;
   }
 
@@ -59,48 +55,10 @@
 
   async function configure() {
     try {
-      const status = await S.api("/api/auth/status");
-      if (!status.multi_user) {
-        // Altbetrieb: nur der gemeinsame Token funktioniert.
-        tokenForm.classList.remove("hidden");
-        tokenHint.classList.remove("hidden");
-        form.classList.add("hidden");
-        separator.classList.remove("hidden");
-        hint.textContent = S.t("login.token_mode_hint");
-      } else {
-        // Mehrbenutzer: Zugangs-Token ist bereits über /gate erfolgt -> nur Login.
-        tokenForm.classList.add("hidden");
-        tokenHint.classList.add("hidden");
-        separator.classList.add("hidden");
-        hint.textContent = S.t("login.hint");
-      }
+      await S.api("/api/auth/status");
+      hint.textContent = S.t("login.hint");
     } catch (error) {
       hint.textContent = S.t("login.status_failed") + ": " + error.message;
-    }
-  }
-
-  async function submit(payload) {
-    if (submitButton) {
-      submitButton.disabled = true;
-      submitButton.dataset.label = submitButton.textContent;
-      submitButton.textContent = S.t("login.submitting");
-    }
-    try {
-      const response = await S.api("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (response && response.user && response.user.must_change_password) {
-        window.location.href = "/users";
-        return;
-      }
-      window.location.href = next;
-    } finally {
-      if (submitButton) {
-        submitButton.disabled = false;
-        submitButton.textContent = submitButton.dataset.label || S.t("login.submit");
-      }
     }
   }
 
@@ -113,25 +71,32 @@
       return;
     }
     clearError();
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.dataset.label = submitButton.textContent;
+      submitButton.textContent = S.t("login.submitting");
+    }
     try {
       const totp = totpInput ? totpInput.value.trim() : "";
       const payload = { username: username, password: password };
       if (totp) payload.totp = totp;
-      await submit(payload);
+      const response = await S.api("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (response && response.user && response.user.must_change_password) {
+        window.location.href = "/users";
+        return;
+      }
+      window.location.href = next;
     } catch (error) {
       showLoginError(error.message);
-    }
-  });
-
-  tokenForm.addEventListener("submit", async function (event) {
-    event.preventDefault();
-    const token = document.getElementById("token-input").value.trim();
-    if (!token) return;
-    clearError();
-    try {
-      await submit({ token: token });
-    } catch (error) {
-      showLoginError(error.message);
+    } finally {
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = submitButton.dataset.label || S.t("login.submit");
+      }
     }
   });
 

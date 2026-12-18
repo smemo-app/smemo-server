@@ -62,31 +62,6 @@ if (-not (Test-Path -LiteralPath $envPath)) {
     Say ".env aus .env.example erstellt"
 }
 
-$lines = Get-Content -LiteralPath $envPath
-$generatedToken = ""
-$tokenLine = -1
-for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -like "SMEMO_API_TOKEN=*") {
-        $tokenLine = $i
-        $value = $lines[$i].Substring(16).Trim()
-        if ($value.Length -eq 0) {
-            $chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-            $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
-            $bytes = New-Object byte[] 48
-            $rng.GetBytes($bytes)
-            $builder = New-Object System.Text.StringBuilder
-            foreach ($byte in $bytes) {
-                [void]$builder.Append($chars[$byte % $chars.Length])
-            }
-            $generatedToken = $builder.ToString()
-            $lines[$tokenLine] = "SMEMO_API_TOKEN=" + $generatedToken
-            Set-Content -LiteralPath $envPath -Value $lines
-            Say "Zufaelligen API-Token erzeugt und in .env gespeichert"
-        }
-        break
-    }
-}
-
 $settings = @{}
 foreach ($line in (Get-Content -LiteralPath $envPath)) {
     if ($line -match "^\s*([A-Za-z_]+)=(.*)$") {
@@ -95,8 +70,6 @@ foreach ($line in (Get-Content -LiteralPath $envPath)) {
 }
 $port = "8080"
 if ($settings.ContainsKey("SMEMO_PORT") -and $settings["SMEMO_PORT"].Length -gt 0) { $port = $settings["SMEMO_PORT"] }
-$token = ""
-if ($settings.ContainsKey("SMEMO_API_TOKEN")) { $token = $settings["SMEMO_API_TOKEN"] }
 
 # Einstellungen stehen in config.json (Launcher -> Einstellungen)
 $config = $null
@@ -120,13 +93,10 @@ Say "Container gestartet"
 
 # --- 4) Health ---------------------------------------------------------------
 Head "Auf Bereitschaft warten"
-$headers = @{}
-if ($token.Length -gt 0) { $headers["X-API-Token"] = $token }
-
 $ready = $false
 for ($i = 0; $i -lt 90; $i++) {
     try {
-        $health = Invoke-RestMethod -Uri ($baseUrl + "/api/health") -TimeoutSec 3 -Headers $headers
+        $health = Invoke-RestMethod -Uri ($baseUrl + "/api/health") -TimeoutSec 3
         if ($health.status -eq "ok") { $ready = $true; break }
     } catch {
         Start-Sleep -Seconds 2
@@ -183,13 +153,7 @@ if (-not $ollamaReady) {
 Head "Fertig"
 Write-Host ""
 Write-Host ("   Smemo laeuft: " + $baseUrl) -ForegroundColor Green
-if ($generatedToken.Length -gt 0) {
-    Write-Host ("   Neuer API-Token (.env): " + $generatedToken) -ForegroundColor Yellow
-    Write-Host ("   Login: " + $baseUrl + "/login")
-    Write-Host '   Client: $env:SMEMO_TOKEN="<Token>"'
-} elseif ($token.Length -gt 0) {
-    Write-Host ("   Login: " + $baseUrl + "/login  (Token anzeigen: .\scripts\show-token.ps1)") -ForegroundColor DarkGray
-}
+Write-Host ("   Login: " + $baseUrl + "/login") -ForegroundColor DarkGray
 Write-Host "   Logs:   docker compose logs -f api" -ForegroundColor DarkGray
 Write-Host "   Stoppen: docker compose down" -ForegroundColor DarkGray
 if (-not $NoBrowser) { Start-Process $baseUrl }

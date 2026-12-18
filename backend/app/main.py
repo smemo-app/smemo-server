@@ -57,8 +57,7 @@ from .pipeline import (
     RAGService,
 )
 from .ratelimit import RateLimiter
-from .runtime_settings import RuntimeSettings
-from .security import gate_token_ok, require_token
+from .security import require_token
 from .storage import Storage
 from .utils import utcnow
 from .vault import FileVault
@@ -99,31 +98,9 @@ def _asset_version() -> str:
     return f"{app_version}-{int(newest)}"
 
 
-# Pfade, die ohne Pre-Secret erreichbar bleiben müssen (Zugangsseite selbst).
-GATE_EXEMPT_PATHS = frozenset({"/gate", "/api/auth/gate", "/api/auth/status"})
-GATE_EXEMPT_PREFIXES = ("/static/",)
-
-
 def validate_settings(settings: Settings) -> None:
-    """Fail-closed: ohne Pre-Secret startet der Server nicht.
-
-    ``SMEMO_ALLOW_INSECURE=1`` ist die einzige Ausnahme (Tests/Entwicklung) und
-    wird laut geloggt – so entsteht kein stiller Offen-Betrieb.
-    """
+    """Nur noch Warnungen (kein Shared-Token mehr): unsichere Netzwerkbindung."""
     _warn_unsafe_network(settings)
-    if settings.token_required:
-        return
-    if settings.allow_insecure:
-        logger.warning(
-            "SMEMO_ALLOW_INSECURE=1: kein Pre-Secret (SMEMO_API_TOKEN) gesetzt – "
-            "der Server läuft OHNE Zugangs-Token. Nur für Tests/Entwicklung."
-        )
-        return
-    raise RuntimeError(
-        "SMEMO_API_TOKEN (Pre-Secret) fehlt – der Server startet ohne Zugangs-Token "
-        "nicht. Token setzen, z. B.: python -c \"import secrets;print(secrets.token_urlsafe(32))\" "
-        "Für Tests/Entwicklung bewusst SMEMO_ALLOW_INSECURE=1 setzen."
-    )
 
 
 def _warn_unsafe_network(settings: Settings) -> None:
@@ -138,12 +115,6 @@ def _warn_unsafe_network(settings: Settings) -> None:
         "TLS/public_origin konfiguriert. Die Oberfläche nur über den TLS-Proxy "
         "erreichbar machen (Caddy) – unverschlüsseltes LAN vermeiden.",
         settings.host,
-    )
-
-
-def _gate_exempt(path: str) -> bool:
-    return path in GATE_EXEMPT_PATHS or any(
-        path.startswith(prefix) for prefix in GATE_EXEMPT_PREFIXES
     )
 
 
@@ -258,19 +229,11 @@ def _warn_orphaned_files(storage: Storage) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings)
-    # Fail-closed: ohne Pre-Secret (oder bewusstes allow_insecure) kein Start.
     validate_settings(settings)
     settings.ensure_directories()
-    if settings.multi_user and settings.break_glass:
-        logger.warning(
-            "Break-Glass aktiv: Der Pre-Secret (SMEMO_API_TOKEN) gilt als Admin-Zugang. "
-            "Für Installationen mit Benutzerkonten SMEMO_BREAK_GLASS=false setzen."
-        )
 
     database = Database(settings.db_path)
     database.init_schema()
-    # Laufzeit-Einstellungen (Plan 10): u. a. rotierter Share-Token (nur Digest).
-    runtime = RuntimeSettings(database)
     # Envelope-Verschlüsselung: Master-Key (versioniert) + separater Admin-KEK.
     keyring = Keyring(settings.keyring_path)
     admin_keyring = Keyring(settings.admin_key_path, info_prefix="smemo/admin-kek")
@@ -369,8 +332,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.context = context
-    app.state.runtime = runtime
-    # Rate-Limit für Gate/Login: Fehlversuche je Client-IP und Zeitfenster.
+    # Rate-Limit für Login: Fehlversuche je Client-IP und Zeitfenster.
     app.state.auth_limiter = RateLimiter(
         attempts=max(1, settings.auth_rate_limit_attempts),
         window_seconds=max(10.0, float(settings.auth_rate_limit_window_seconds)),
@@ -397,6 +359,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         TrustedHostMiddleware, allowed_hosts=list(settings.allowed_host_list)
     )
 
+    # Globales DDoS-Rate-Limit (pro Client-IP). Statik/Health bleiben frei.
+    request_limiter = (
+        RateLimiter(
+            attempts=settings.request_rate_limit_attempts,
+            window_seconds=float(settings.request_rate_limit_window_seconds),
+        )
+        if settings.request_rate_limit_attempts > 0
+        else None
+    )
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         # 0) Request-ID für Audit-Einträge (Dedupe je Anfrage).
@@ -408,14 +380,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if cookie_lang
             else language_from_header(request.headers.get("accept-language", ""))
         )
-        # 1) Pre-Secret: im Modus „drop" verrät der Server ohne gültigen Token nichts.
+        # 1) DDoS-Schutz: zu viele Anfragen je IP in kurzer Zeit -> 429.
+        path = request.url.path
         if (
-            settings.token_required
-            and settings.gate_mode == "drop"
-            and not _gate_exempt(request.url.path)
-            and not gate_token_ok(request, settings)
+            request_limiter is not None
+            and not path.startswith("/static/")
+            and path != "/api/health"
         ):
-            return PlainTextResponse("", status_code=404)
+            client_ip = request.client.host if request.client else ""
+            if client_ip:
+                allowed, retry_after = request_limiter.check("req:" + client_ip)
+                if not allowed:
+                    return PlainTextResponse(
+                        "Zu viele Anfragen – bitte kurz warten.",
+                        status_code=429,
+                        headers={"Retry-After": str(max(1, int(retry_after)))},
+                    )
+                request_limiter.register("req:" + client_ip)
         # 2) Cross-Origin-Schreibzugriffe ablehnen (auch ohne CORS-Konfiguration).
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = (request.headers.get("origin") or "").strip()

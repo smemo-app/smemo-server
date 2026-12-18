@@ -42,8 +42,8 @@ services:
     # beschreibbar sind. SMEMO_RUN_UID/SMEMO_RUN_GID setzt ./scripts/pre-install.sh
     # in die .env; ohne Werte bleibt der Image-Benutzer 10001 aktiv.
     user: "${SMEMO_RUN_UID:-10001}:${SMEMO_RUN_GID:-10001}"
-    # Startet der Container nicht (z. B. fehlendes Pre-Secret), bleibt er sichtbar
-    # gestoppt statt in einer Neustart-Schleife zu hängen.
+    # Startet der Container nicht (z. B. fehlende Rechte auf ./data), bleibt er
+    # sichtbar gestoppt statt in einer Neustart-Schleife zu hängen.
     restart: on-failure:3
     init: true
     ports:
@@ -63,7 +63,6 @@ services:
       SMEMO_OLLAMA_URL: http://ollama:11434
       SMEMO_CONFIG_FILE: /app/config.json
       SMEMO_CONFIG_DIR: ${SMEMO_CONFIG_DIR:-}
-      SMEMO_API_TOKEN: ${SMEMO_API_TOKEN:?Set SMEMO_API_TOKEN in the .env file (pre-secret)}
       SMEMO_ENABLE_DOCS: ${SMEMO_ENABLE_DOCS:-false}
       SMEMO_LOG_LEVEL: ${SMEMO_LOG_LEVEL:-INFO}
       # Benutzerkonten & Verschlüsselung (siehe README 5b / docs/SECURITY.md)
@@ -74,15 +73,13 @@ services:
       SMEMO_MASTER_KEY_FILE: ${SMEMO_MASTER_KEY_FILE:-}
       SMEMO_ADMIN_KEY_FILE: ${SMEMO_ADMIN_KEY_FILE:-}
       SMEMO_REMOTE_LLM_API_KEY: ${SMEMO_REMOTE_LLM_API_KEY:-}
-      # Pre-Secret ist Pflicht (siehe oben); das hier ist nur der Notausgang für Tests.
-      SMEMO_ALLOW_INSECURE: ${SMEMO_ALLOW_INSECURE:-false}
-      # explain = Hinweise/Redirects (UI-freundlich), drop = leeres 404 ohne Inhalt
-      SMEMO_GATE_MODE: ${SMEMO_GATE_MODE:-explain}
-      # Pre-Secret als Admin-Break-Glass (für CLI/Recorder/App). Standardmäßig
-      # AUS; nur lokal auf "true" setzen, wenn der Token Adminrechte haben soll.
-      SMEMO_BREAK_GLASS: ${SMEMO_BREAK_GLASS:-false}
+      # Brute-Force-/DDoS-Schutz (siehe docs/SECURITY.md).
+      SMEMO_LOGIN_MAX_FAILED_ATTEMPTS: ${SMEMO_LOGIN_MAX_FAILED_ATTEMPTS:-5}
+      SMEMO_LOGIN_LOCK_MINUTES: ${SMEMO_LOGIN_LOCK_MINUTES:-10}
       SMEMO_AUTH_RATE_LIMIT_ATTEMPTS: ${SMEMO_AUTH_RATE_LIMIT_ATTEMPTS:-10}
       SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS: ${SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS:-300}
+      SMEMO_REQUEST_RATE_LIMIT_ATTEMPTS: ${SMEMO_REQUEST_RATE_LIMIT_ATTEMPTS:-300}
+      SMEMO_REQUEST_RATE_LIMIT_WINDOW_SECONDS: ${SMEMO_REQUEST_RATE_LIMIT_WINDOW_SECONDS:-60}
       # TLS/LAN: Caddy terminiert TLS, die API bleibt intern auf HTTP.
       SMEMO_PUBLIC_ORIGIN: ${SMEMO_PUBLIC_ORIGIN:-}
       SMEMO_ALLOWED_HOSTS: ${SMEMO_ALLOWED_HOSTS:-}
@@ -108,13 +105,13 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      # Das Pre-Secret ist Pflicht – auch der Healthcheck muss es mitsenden.
+      # Der Healthcheck ist öffentlich – kein Zugangs-Token nötig.
       test:
         [
           "CMD",
           "python",
           "-c",
-          "import os,urllib.request;r=urllib.request.Request('http://127.0.0.1:8080/api/health',headers={'X-API-Token':os.environ.get('SMEMO_API_TOKEN','')});urllib.request.urlopen(r,timeout=4)",
+          "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/health',timeout=4)",
         ]
       interval: 30s
       timeout: 6s

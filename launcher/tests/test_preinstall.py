@@ -20,7 +20,7 @@ SCRIPT = REPO_ROOT / "scripts" / "preinstall.py"
 EXAMPLE = """\
 # Testdatei
 SMEMO_HOST=127.0.0.1
-SMEMO_API_TOKEN=
+SMEMO_LOG_LEVEL=INFO
 SMEMO_PORT=8080
 """
 
@@ -50,13 +50,11 @@ def project(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_env_is_created_with_random_token(project: Path) -> None:
+def test_env_is_created_with_secure_permissions(project: Path) -> None:
     reporter = preinstall.Reporter()
     preinstall.ensure_env(project, reporter)
     text = (project / ".env").read_text(encoding="utf-8")
-    token = [line for line in text.splitlines() if line.startswith("SMEMO_API_TOKEN=")][0]
-    value = token.split("=", 1)[1].strip()
-    assert len(value) >= 20
+    assert "SMEMO_PORT=8080" in text
     if os.name != "nt":
         assert (project / ".env").stat().st_mode & 0o777 == 0o600
     assert not reporter.failures
@@ -79,20 +77,20 @@ def test_env_adds_container_user_ids(project: Path, monkeypatch) -> None:
 
 
 def test_env_completes_ids_in_existing_file(project: Path, monkeypatch) -> None:
-    """Bestehende .env (alt) bekommt die Zeilen ergänzt, Token bleibt."""
-    (project / ".env").write_text("SMEMO_API_TOKEN=abc\nSMEMO_PORT=9000\n", encoding="utf-8")
+    """Bestehende .env (alt) bekommt die Zeilen ergänzt, andere Werte bleiben."""
+    (project / ".env").write_text("SMEMO_LOG_LEVEL=INFO\nSMEMO_PORT=9000\n", encoding="utf-8")
     monkeypatch.setattr(preinstall, "runtime_ids", lambda: ("7", "8"))
     reporter = preinstall.Reporter()
     preinstall.ensure_env(project, reporter)
     text = (project / ".env").read_text(encoding="utf-8")
-    assert "SMEMO_API_TOKEN=abc" in text
+    assert "SMEMO_LOG_LEVEL=INFO" in text
     assert "SMEMO_RUN_UID=7" in text and "SMEMO_RUN_GID=8" in text
     assert not reporter.failures
 
 
 def test_env_keeps_existing_ids(project: Path, monkeypatch) -> None:
     (project / ".env").write_text(
-        "SMEMO_API_TOKEN=abc\nSMEMO_RUN_UID=5\nSMEMO_RUN_GID=6\n", encoding="utf-8"
+        "SMEMO_LOG_LEVEL=INFO\nSMEMO_RUN_UID=5\nSMEMO_RUN_GID=6\n", encoding="utf-8"
     )
     monkeypatch.setattr(preinstall, "runtime_ids", lambda: ("1000", "1001"))
     preinstall.ensure_env(project, preinstall.Reporter())
@@ -108,13 +106,13 @@ def test_linux_wrapper_fixes_data_ownership() -> None:
     assert "! -user" in text
 
 
-def test_env_fills_missing_token_in_existing_file(project: Path) -> None:
-    (project / ".env").write_text("SMEMO_API_TOKEN=\nSMEMO_PORT=9000\n", encoding="utf-8")
+def test_env_keeps_existing_file_unchanged(project: Path, monkeypatch) -> None:
+    monkeypatch.setattr(preinstall, "runtime_ids", lambda: ("", ""))
+    (project / ".env").write_text("SMEMO_PORT=9000\n", encoding="utf-8")
     reporter = preinstall.Reporter()
     preinstall.ensure_env(project, reporter)
     text = (project / ".env").read_text(encoding="utf-8")
-    assert "SMEMO_PORT=9000" in text  # Rest bleibt erhalten
-    assert "SMEMO_API_TOKEN=\n" not in text
+    assert text == "SMEMO_PORT=9000\n"  # nichts ergänzt, nichts überschrieben
     assert not reporter.failures
 
 
@@ -956,12 +954,11 @@ def test_start_backend_builds_on_first_run(
     assert commands == [["docker", "compose", "up", "-d", "--build"]]
 
 
-def test_env_port_and_token_from_dotenv(project: Path) -> None:
+def test_env_port_from_dotenv(project: Path) -> None:
     (project / ".env").write_text(
-        "SMEMO_PORT=9099\nSMEMO_API_TOKEN=abc123\n", encoding="utf-8"
+        "SMEMO_PORT=9099\nSMEMO_LOG_LEVEL=INFO\n", encoding="utf-8"
     )
     assert preinstall.env_port(project) == "9099"
-    assert preinstall.env_token(project) == "abc123"
     assert preinstall.env_port(project / "gibt-es-nicht") == "8080"
 
 

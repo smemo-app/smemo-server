@@ -74,7 +74,7 @@ scripts/pre-install.sh|ps1 Vorinstallation: Docker/Tkinter/ffmpeg + .env, Client
 scripts/docker-access.sh  Docker-Zugriff: check | prefix | run | fix (Gruppe ohne Re-Login)
 scripts/record.cmd|ps1 Aufnahme mit einem Klick (startet Backend + Client selbst)
 scripts/gui.cmd|ps1   Aufnahme-Fenster: Quellen wählen, Pegel, Start/Pause/Stopp
-scripts/              weitere Helfer (fetch_models.py, show-token.ps1, smoke_test.py …)
+scripts/              weitere Helfer (fetch_models.py, smoke_test.py …)
 config.json           Einstellungen (Modelle, Sprecher, LLM, Limits) – kein Secret
 launcher/             Launcher-Logik (Pfade, .env, Befehle, Aktionen, UI, Theme)
 launcher.log          Protokoll der letzten Starts (lokal, wird nicht versioniert)
@@ -128,16 +128,16 @@ Prüfen: `docker --version` und `docker compose version`.
 **Windows / macOS:** Docker Desktop – <https://docs.docker.com/desktop/>
 (unter Windows „Linux-Container“). Unter Windows ist kein `usermod`/`sg` nötig.
 
-**`.env`:** `SMEMO_API_TOKEN` ist **Pflicht** (Zugangs-Token; Launcher bzw.
-Vorinstallation erzeugen ihn). Optional lässt sich das Startpasswort des
-`admin`-Kontos vorgeben: `SMEMO_ADMIN_INITIAL_PASSWORD`. Ohne Vorgabe wird ein
+**`.env`:** Optional lässt sich das Startpasswort des `admin`-Kontos vorgeben:
+`SMEMO_ADMIN_INITIAL_PASSWORD`. Ohne Vorgabe wird ein
 **zufälliges** Passwort erzeugt und in `<data>/initial-admin-password.txt` (0600)
 abgelegt (der Pfad steht im Startlog); nur mit `SMEMO_ALLOW_DEFAULT_ADMIN=true`
-gilt bewusst `admin`/`admin`.
+gilt bewusst `admin`/`admin`. Eine Anmeldung ist nur mit Benutzerkonto möglich –
+einen gemeinsamen Zugangs-/API-Token gibt es nicht mehr.
 
 ### Einrichtung per Setup-Assistent (CLI)
 
-Der geführte Assistent erledigt Token, Admin-Passwort, Betriebsart (lokal / LAN),
+Der geführte Assistent erledigt Admin-Passwort, Betriebsart (lokal / LAN),
 TLS **oder** zusätzlich HTTP und erzeugt das Zertifikat (lokale CA) bzw. eine
 Let's-Encrypt-`Caddyfile` – inklusive Anleitung, welche CA auf Windows/Linux/
 macOS/Android/iOS installiert werden muss:
@@ -259,7 +259,7 @@ GUI: `python smemo.pyw --check` (oder `python smemo.py --check` – gleicher Cod
 
 ### Konfiguration: `.env` (Umgebung/Secrets) und `config.json` (Einstellungen)
 
-* **`.env`** enthält nur Umgebung und Secrets: `SMEMO_PORT`, `SMEMO_API_TOKEN`,
+* **`.env`** enthält nur Umgebung und Secrets: `SMEMO_PORT`,
   `SMEMO_ENABLE_DOCS`, `SMEMO_LOG_LEVEL`, `SMEMO_LOG_FILE` (Logdatei für die
   Admin-Seite `/logs`; leer = `<data>/logs/smemo.log`, `off` = nur stdout),
   `SMEMO_REMOTE_LLM_API_KEY` sowie
@@ -297,8 +297,7 @@ Backend-Start), starten danach mit dem Launcher; ohne Docker:
 Das Skript erledigt alles selbst:
 
 1. prüft Docker (startet bei Bedarf Docker Desktop und wartet)
-2. legt `.env` an und erzeugt beim ersten Lauf einen **zufälligen API-Token**
-   (wird am Ende angezeigt und in `.env` gespeichert)
+2. legt `.env` an (Startpasswort des Admin-Kontos optional in `.env`)
 3. baut das Image (cached) und startet `api` + `ollama`
 4. wartet auf `/api/health`
 5. lädt fehlende Modelle (sherpa-Sprechermodelle, Ollama-LLM)
@@ -315,12 +314,11 @@ Optionen: `-NoBuild`, `-SkipModelPull`, `-SkipModelDownload`, `-NoBrowser`,
 1. **Voraussetzungen** – Docker/Compose, Client-Umgebung, Modelle prüfen/installieren.
    Die Prüfung läuft direkt im Dialog und zeigt jede Zeile mit ✓/✗ und Hinweis;
    die Installation läuft im Hauptfenster (Protokoll dort), danach wird erneut geprüft.
-2. **Zugang** – Zugangs-Token (`SMEMO_API_TOKEN`) anzeigen, **kopieren** oder
-   **neu erzeugen** (macht bestehende Client-/App-Zugänge ungültig, mit Rückfrage)
-   sowie das **Startpasswort des Admin-Kontos** setzen (`SMEMO_ADMIN_INITIAL_PASSWORD`;
-   leer = zufälliges Passwort in `<data>/initial-admin-password.txt`, gilt nur bei
-   neuer, leerer Datenbank). `SMEMO_ALLOW_DEFAULT_ADMIN=true` erlaubt bewusst
-   `admin`/`admin` (nur Entwicklung).
+2. **Zugang** – das **Startpasswort des Admin-Kontos** setzen
+   (`SMEMO_ADMIN_INITIAL_PASSWORD`; leer = zufälliges Passwort in
+   `<data>/initial-admin-password.txt`, gilt nur bei neuer, leerer Datenbank).
+   `SMEMO_ALLOW_DEFAULT_ADMIN=true` erlaubt bewusst `admin`/`admin` (nur Entwicklung).
+   Einen gemeinsamen Zugangs-/API-Token gibt es nicht mehr.
 3. **Netzwerk & TLS** – nur lokal oder LAN mit TLS; erzeugt lokale CA +
    Server-Zertifikat inkl. Export/Anleitung (`certs/INSTALL.txt`).
 4. **Modelle (Hardware)** – liest CPU-Kerne, RAM und Grafikkarte und **empfiehlt ein
@@ -338,7 +336,7 @@ Optionen: `-NoBuild`, `-SkipModelPull`, `-SkipModelDownload`, `-NoBrowser`,
    `SMEMO_DB_*` in der `.env`. Server-Datenbanken sind **vorbereitet** –
    das Backend nutzt weiterhin SQLite, Details in [`docs/DATABASE.md`](docs/DATABASE.md).
 6. **Übersicht** – Zusammenfassung aus `.env`, `config.json` und den Eingaben
-   (Adresse, Token-Status, Admin-Passwort, Modell, Datenbank, Zertifikat) plus
+   (Adresse, Admin-Passwort, Modell, Datenbank, Zertifikat) plus
    nächste Schritte. **„Alles speichern“** übernimmt Zugang, Netzwerk, Zertifikate
    und Datenbank in einem Schritt; das Häkchen **„Backend danach neu starten“**
    (Standard) startet das Backend direkt neu. Ungespeicherte Eingaben werden beim
@@ -357,8 +355,8 @@ gesperrt und der Status zeigt den laufenden Schritt.
 
 | Aktion | Datei | Inhalt |
 |---|---|---|
-| „Zugang speichern“ / „Alles speichern“ | `.env` (+ `.env.bak`) | `SMEMO_API_TOKEN`, `SMEMO_ADMIN_INITIAL_PASSWORD` |
-| „Netzwerk speichern“ (Tab 3) | `.env` | `SMEMO_LAN_BIND`, `SMEMO_TLS_PORT`, `SMEMO_PUBLIC_HOST/-ORIGIN`, `SMEMO_ALLOWED_HOSTS`, `SMEMO_COOKIE_SECURE`, `SMEMO_HSTS_SECONDS`, `SMEMO_ALLOW_INSECURE`, `SMEMO_GATE_MODE`, `SMEMO_BREAK_GLASS` |
+| „Zugang speichern“ / „Alles speichern“ | `.env` (+ `.env.bak`) | `SMEMO_ADMIN_INITIAL_PASSWORD` |
+| „Netzwerk speichern“ (Tab 3) | `.env` | `SMEMO_LAN_BIND`, `SMEMO_TLS_PORT`, `SMEMO_PUBLIC_HOST/-ORIGIN`, `SMEMO_ALLOWED_HOSTS`, `SMEMO_COOKIE_SECURE`, `SMEMO_HSTS_SECONDS` |
 | „Zertifikat erzeugen“ | `certs/` | lokale CA, `server.crt`/`server.key` (Caddy), PFX/DER-Exporte, `INSTALL.txt` |
 | „Modell übernehmen“ | `config.json` | `whisper_model`, `whisper_device`, `whisper_compute_type`, `ollama_model` |
 | „Speichern“ (Datenbank) | `.env` | `SMEMO_DB_ENGINE`, `SMEMO_DB_HOST/PORT/NAME/USER/PASSWORD` |
@@ -404,8 +402,8 @@ gestartet:
 
 | Variante | Start | Zugang |
 |---|---|---|
-| **Eigenständiges Programm** (für Anwender) | Startmenü „Smemo Aufnahme“ (`smemo-recorder`) | beim ersten Start eintragen: Server-Adresse, Zugangs-Token, optional Benutzerkonto |
-| **Im Projekt** (Entwicklung/Debug) | `scripts\gui.cmd`, Launcher → „Aufnahme-Fenster“ | `.env` bzw. `SMEMO_API` + `SMEMO_TOKEN` |
+| **Eigenständiges Programm** (für Anwender) | Startmenü „Smemo Aufnahme“ (`smemo-recorder`) | beim ersten Start eintragen: Server-Adresse, Benutzername/Passwort |
+| **Im Projekt** (Entwicklung/Debug) | `scripts\gui.cmd`, Launcher → „Aufnahme-Fenster“ | `.env` bzw. `SMEMO_API` + Benutzerkonto |
 
 ```powershell
 # Installer liegt im Repo smemo-client (Geschwisterordner)
@@ -555,7 +553,7 @@ Beide rufen denselben Kern auf (`scripts/preinstall.py`, läuft überall mit Pyt
 
 | Schritt | Ergebnis |
 |---|---|
-| `env` | `.env` aus `.env.example`, **Zugangs-Token wird zufällig erzeugt** (Rechte 0600); fehlt der Token oder `SMEMO_RUN_UID`/`SMEMO_RUN_GID` in einer vorhandenen `.env`, werden sie ergänzt |
+| `env` | `.env` aus `.env.example`; fehlt `SMEMO_RUN_UID`/`SMEMO_RUN_GID` in einer vorhandenen `.env`, werden sie ergänzt |
 | `dirs` | `data/`, `models/sherpa`, `models/whisper`, `models/hf` |
 | `client` | `.venv-client` + Aufnahme-Client (`pip install -e ../smemo-client/client[mic,apps]`) |
 | `models` | **Sprecher-Modelle** über `scripts/fetch_models.py` (~35 MB) |
@@ -645,7 +643,7 @@ docker compose up -d --force-recreate
   **umbenannt** (`.venv-client.broken-<Zeitstempel>`), nicht gelöscht.
 * **Nie gelöscht**: `.env`, `data/`, `models/`, `config.json`, Aufnahmen.
 * **`.env`**: wird nicht überschrieben; ergänzt werden nur leere/fehlende Werte
-  – `SMEMO_API_TOKEN`, `SMEMO_RUN_UID`, `SMEMO_RUN_GID` (Rechte 0600).
+  – `SMEMO_RUN_UID`, `SMEMO_RUN_GID` (Rechte 0600).
 * **`data/` und `models/`**: bleiben erhalten. Gehören einzelne Dateien noch dem
   alten Container-Benutzer (`10001`), werden sie per `chown -R` auf dich
   übernommen (nur Linux, nur mit `sudo`/als root möglich).
@@ -691,7 +689,7 @@ Interpreter fest vor: `--python /usr/bin/python3.12`.
 
 ```powershell
 # 0) Konfiguration
-Copy-Item .env.example .env        # SMEMO_API_TOKEN setzen (empfohlen)
+Copy-Item .env.example .env        # optional SMEMO_ADMIN_INITIAL_PASSWORD setzen
 
 # 1) Backend + Ollama starten (beide nur auf 127.0.0.1 gebunden)
 docker compose up -d --build
@@ -710,7 +708,7 @@ sonst stirbt der Container mit `Permission denied` auf `/data`):
 
 ```bash
 # 0) Konfiguration
-cp .env.example .env                        # SMEMO_API_TOKEN setzen (empfohlen)
+cp .env.example .env                        # optional SMEMO_ADMIN_INITIAL_PASSWORD setzen
 
 # 0b) Container läuft als du: UID/GID in .env + alte Dateien übernehmen
 printf 'SMEMO_RUN_UID=%s\nSMEMO_RUN_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
@@ -732,10 +730,10 @@ python3 scripts/fetch_models.py
 `sudo ./scripts/docker-access.sh fix` – unter Windows entfällt das (Docker Desktop,
 Button „Docker-Zugriff einrichten“).
 
-**Fail-closed:** Ohne `SMEMO_API_TOKEN` startet der Server **nicht** (Ausnahme:
-`SMEMO_ALLOW_INSECURE=true`, nur Tests/Entwicklung – wird laut geloggt). Sobald
-der Token gesetzt ist, verlangt der Gate-Zugang ihn; jede `/api/*`-Route verlangt
-zusätzlich eine Anmeldung (oder den Token, wenn `SMEMO_BREAK_GLASS=true`).
+**Fail-closed:** Eine Anmeldung ist nur mit Benutzerkonto möglich (Benutzername +
+Passwort, optional 2FA) – einen gemeinsamen Zugangs-/API-Token gibt es nicht mehr.
+Jede `/api/*`-Route verlangt eine gültige Sitzung. Brute-Force-Versuche werden per
+Kontosperre (`SMEMO_LOGIN_MAX_FAILED_ATTEMPTS`) und Rate-Limit begrenzt.
 
 ### Aufnahme-Client (Mikrofon + Systemaudio)
 
@@ -744,7 +742,9 @@ zusätzlich eine Anmeldung (oder den Token, wenn `SMEMO_BREAK_GLASS=true`).
 ```powershell
 python -m venv .venv-client
 .\.venv-client\Scripts\python.exe -m pip install -e ..\smemo-client\client
-$env:SMEMO_TOKEN = "<dein Token>"
+
+# Anmelden (Sitzung wird im Benutzerprofil gespeichert)
+.\.venv-client\Scripts\python.exe -m smemo_client login --username <name>
 
 # Geräte auflisten (inkl. Loopback)
 .\.venv-client\Scripts\python.exe -m smemo_client devices
@@ -767,7 +767,9 @@ $env:SMEMO_TOKEN = "<dein Token>"
 ```bash
 python3 -m venv .venv-client
 .venv-client/bin/python -m pip install -e ../smemo-client/client
-export SMEMO_TOKEN="<dein Token>"
+
+# Anmelden (Sitzung wird im Benutzerprofil gespeichert)
+.venv-client/bin/python -m smemo_client login --username <name>
 
 # Geräte auflisten (Mikrofon; Monitor-/Loopback-Quellen je nach Soundserver)
 .venv-client/bin/python -m smemo_client devices
@@ -1071,16 +1073,16 @@ Ab Version 0.4 gibt es **Benutzerkonten** (Standard, `SMEMO_MULTI_USER=true`):
   Netzwerk-Einordnung) und im Konto unter **Sicherheit → Anmeldeverlauf**
   angezeigt (`GET /api/auth/logins`). Die Tabelle `login_events` speichert
   keinen 2FA-Code und kein Passwort.
-* **Zugangs-Token (Gate):** Ist `SMEMO_API_TOKEN` gesetzt (Launcher erzeugt ihn),
-  verlangt die Oberfläche **zuerst** diesen Token unter `/gate` – ohne ihn ist
-  weder die Login-Seite noch `POST /api/auth/login` erreichbar. Im Cookie liegt
-  nur der **SHA-256-Digest** (`smemo_gate`, HttpOnly), nie der Token selbst.
-  Danach ist die **Benutzer-Anmeldung Pflicht**: ein Gate-Cookie allein liefert
-  keine Daten (`/api/*` → 401). CLI/Recorder nutzen `X-API-Token` als Gate; Admin
-  wird der Token nur mit `SMEMO_BREAK_GLASS=true` (Standard: `false`).
-* Fehlversuche an Gate/Login werden je Client-IP begrenzt
-  (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
+* **Kein gemeinsamer Token:** Es gibt keinen Zugangs-/API-Token (`SMEMO_API_TOKEN`)
+  mehr – Zugriff gibt es ausschließlich über die **Benutzer-Anmeldung**. Seiten
+  leiten ohne Sitzung auf `/login?next=…` um, `/api/*` antwortet mit `401`.
+* **Brute-Force-/DDoS-Schutz:** Fehlversuche an `POST /api/auth/login` werden je
+  Client-IP begrenzt (`SMEMO_AUTH_RATE_LIMIT_ATTEMPTS`, Standard 10 pro
   `SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS` = 300 s) → `429` mit `Retry-After`.
+  Zusätzlich sperrt das Konto nach `SMEMO_LOGIN_MAX_FAILED_ATTEMPTS` (Standard 5)
+  für `SMEMO_LOGIN_LOCK_MINUTES` (Standard 10). Ein **globales** Limit
+  (`SMEMO_REQUEST_RATE_LIMIT_ATTEMPTS`/`_WINDOW_SECONDS`, Standard 300/60 s)
+  drosselt alle Anfragen je Client-IP (`/static/*` und `/api/health` ausgenommen).
 
 **Schlüssel (wichtig!):** Beim ersten Start entstehen zwei Dateien:
 `data/keys/master.key` (Master, versioniert) und `data/keys/admin-kek.key`
@@ -1135,10 +1137,10 @@ python scripts/set_password.py --user admin --password "MeinSicheresPasswort123"
 
 ## 6. Sicherheit & Datenschutz
 
-* **Pre-Secret ist Pflicht:** `SMEMO_API_TOKEN` muss gesetzt sein – ohne ihn startet
-  das Backend nicht (Fail-closed). `SMEMO_GATE_MODE=drop` lässt den Server ohne
-  gültigen Token mit leerem `404` antworten; `SMEMO_BREAK_GLASS=true` gibt dem
-  Token zusätzlich Adminrechte (Standard: aus – es gilt die Benutzeranmeldung).
+* **Anmeldung ist Pflicht:** Es gibt keinen Zugangs-/API-Token mehr – jede
+  `/api/*`-Route verlangt eine gültige Benutzer-Sitzung. Brute-Force wird per
+  Kontosperre (`SMEMO_LOGIN_MAX_FAILED_ATTEMPTS`) und Rate-Limit je Client-IP
+  gebremst.
 * **LAN nur mit TLS:** Setup-Assistent → „LAN mit TLS“ erzeugt lokale CA +
   Server-Zertifikat (`certs/`, inkl. PFX-Export und Anleitung in `certs/INSTALL.txt`)
   und schaltet Caddy als TLS-Proxy frei (`https://<host>:8443`).
@@ -1325,7 +1327,7 @@ CPU oder GPU“). Die Web-Einstellungen zeigen das **effektiv genutzte** Gerät
 | Symptom | Ursache / Lösung |
 |---|---|
 | `permission denied` auf `/var/run/docker.sock`, „Backend kann nicht gestartet werden, weil Docker nicht gestartet werden kann …“ | Der Benutzer hat keinen Socket-Zugriff (Gruppe `docker` fehlt, ist in `/etc/group`, greift aber erst nach Neuanmeldung, oder der Socket gehört `root:root` – Snap/Devcontainer/WSL). `./scripts/docker-access.sh check` zeigt die Ursache, `./scripts/docker-access.sh fix` richtet sie ein (nutzt den richtigen Benutzer, auch bei `sudo`) und verifiziert sofort. Danach `./smemo.sh`. Im Launcher: Button **„Docker-Zugriff einrichten“**. |
-| „Backend starten“ scheint zu laufen, aber nichts passiert / keine Ausgabe | Der Start dauert bei den ersten Builds einige Minuten; der Launcher meldet jetzt alle 10 s einen Zwischenstand und zeigt bei einem Fehlschlag einen Dialog mit den letzten Protokollzeilen. Endgültige Klarheit gibt `./smemo.sh --start-backend` (Konsole) bzw. `launcher.log` im Projektordner. Ist der `api`-Container beendet, zeigt der Launcher automatisch `docker compose ps` und die letzten 40 Zeilen von `docker compose logs api` (typisch: fehlendes `SMEMO_API_TOKEN` in `.env`, Rechte auf `data/`, kaputtes Image). |
+| „Backend starten“ scheint zu laufen, aber nichts passiert / keine Ausgabe | Der Start dauert bei den ersten Builds einige Minuten; der Launcher meldet jetzt alle 10 s einen Zwischenstand und zeigt bei einem Fehlschlag einen Dialog mit den letzten Protokollzeilen. Endgültige Klarheit gibt `./smemo.sh --start-backend` (Konsole) bzw. `launcher.log` im Projektordner. Ist der `api`-Container beendet, zeigt der Launcher automatisch `docker compose ps` und die letzten 40 Zeilen von `docker compose logs api` (typisch: falsche UID/GID in `.env`, Rechte auf `data/`, kaputtes Image). |
 | Container-Log: `RuntimeError: Smemo kann die Datenordner nicht anlegen … Permission denied` (in `create_app` → `ensure_directories`) | Der Container läuft als anderer Benutzer als die Bind-Mounts `./data` / `./models`. Seit dieser Version läuft der `api`-Container mit **deiner** UID/GID: `SMEMO_RUN_UID`/`SMEMO_RUN_GID` in `.env` (setzt `./scripts/pre-install.sh` automatisch) und übernimmt alte Dateien per `chown`. Manuell: `SMEMO_RUN_UID=$(id -u)` und `SMEMO_RUN_GID=$(id -g)` in `.env` eintragen, `sudo chown -R $(id -u):$(id -g) data models`, dann `docker compose up -d --force-recreate`. |
 | „Aufnahme-Fenster“ verbindet nicht / startet das Backend nicht | Das Fenster startet das lokale Backend jetzt auch unter Linux/macOS (vorher rief es immer `start.ps1`/PowerShell auf). Jede Zeile des Starts erscheint live im Protokoll, der Grund für einen Fehlschlag im roten Status oben („nicht verbunden – …“) und in `client.log` im Benutzerprofil. Häufigster Grund: kein Docker-Socket-Zugriff → `sudo ./scripts/docker-access.sh fix`. |
 | `Unerwarteter Fehler: open() got an unexpected keyword argument 'metadata_errors'` beim Upload | PyAV ≥ 19 hat `metadata_errors` entfernt, faster-whisper 1.2.x übergab es beim Dekodieren von **Dateipfaden**. Ab 0.1.1 übergibt Smemo numpy-Arrays (PyAV-frei) und pinnt `av>=11,<14`. Lösung: `docker compose build api && docker compose up -d` (bzw. lokal `pip install "av>=11,<14" "faster-whisper>=1.0,<1.3"`). |
@@ -1338,7 +1340,7 @@ CPU oder GPU“). Die Web-Einstellungen zeigen das **effektiv genutzte** Gerät
 | Modell im Dropdown nicht sichtbar | Provider meldet seine Modelle über `/models`; sonst greift der Vorschlags-Katalog. Eigenes Modell einfach ins Feld „Modell“ des Templates eintragen. |
 | `Sprechertrennung inaktiv` / ein Sprecher | `scripts/fetch_models.py` noch nicht gelaufen oder `SMEMO_DIARIZATION_ENGINE=none`. Status auf der Einstellungsseite prüfen. |
 | Client findet kein Loopback | `python -m smemo_client devices` – auf Windows muss ein Wiedergabegerät aktiv sein (WASAPI-Loopback); sonst `--source mic`. |
-| 401 nach dem Setzen von `SMEMO_API_TOKEN` | Neu anmelden (`/login`) oder Client mit `--token`/`SMEMO_TOKEN` starten; Container neu starten, damit die Env greift. |
+| `401 Unauthorized` trotz Anmeldung | Sitzung abgelaufen – neu anmelden (`/login`). Client/CLI zuerst `smemo_client login --username …` ausführen. Konto evtl. nach Fehlversuchen gesperrt (`SMEMO_LOGIN_LOCK_MINUTES`, Standard 10). |
 | Setup-Assistent: „Zertifikat fehlgeschlagen“ | Die Erzeugung läuft im Backend-Environment (`.venv`, `cryptography`). Der Dialog zeigt die Ausgabe des Befehls; Abhilfe: `pip install cryptography` im `.venv` (bzw. `./scripts/pre-install.sh` erneut), danach „Zertifikat erzeugen“. Die `.env` ist bereits geschrieben. |
 | Setup-Assistent: „Bitte warten, bis der laufende Schritt abgeschlossen ist“ | Zertifikate, Hardware-Erkennung und Datenbanktest laufen im Hintergrund; Status und gesperrte Buttons zeigen den Schritt. Die Zertifikatserzeugung kann bis ~2 Minuten dauern (`python -m app.certificates`), das Fenster bleibt bedienbar. |
 | Nach „Alles speichern“ wirkt nichts | `.env`/`config.json` werden beim **Start** des Containers gelesen. Häkchen „Backend danach neu starten“ (Standard) nutzen bzw. Launcher → „Backend neu starten“, sonst `docker compose restart api`. |

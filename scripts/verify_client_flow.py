@@ -71,7 +71,6 @@ def main(argv: list[str] | None = None) -> int:
                 "SMEMO_LLM_BACKEND": "mock",
                 "SMEMO_DATA_DIR": str(temp / "data"),
                 "SMEMO_MODELS_DIR": str(temp / "models"),
-                "SMEMO_API_TOKEN": "",
                 "SMEMO_LOG_LEVEL": "WARNING",
             }
         )

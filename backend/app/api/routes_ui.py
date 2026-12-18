@@ -1,7 +1,7 @@
 """Server-gerenderte UI-Seiten.
 
 Die Seiten enthalten bewusst **keine** Daten – alles wird per ``/api/*`` geladen.
-Damit funktioniert die Token-Auth sauber über Cookie/Header und es gibt kein
+Damit funktioniert die Session-Auth sauber über Cookie/Header und es gibt kein
 serverseitiges Caching von Transkripten im HTML.
 """
 
@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from ..config import __version__ as app_version
 from ..i18n import DEFAULT_LANGUAGE, LANGUAGE_COOKIE, make_translator, normalize_language
-from ..security import extract_session_token, gate_token_ok
+from ..security import extract_session_token
 from ..storage import is_valid_session_id
 from .deps import context, current_user, is_admin
 
@@ -51,7 +51,6 @@ def _base_context(request: Request, page: str, **extra: object) -> dict:
         "t": make_translator(lang),
         "app_name": "Smemo",
         "app_version": app_version,
-        "token_required": ctx.settings.token_required,
         "mock_pipeline": ctx.settings.mock_pipeline,
         **extra,
     }
@@ -73,19 +72,15 @@ def _safe_next(value: str) -> str:
     return candidate
 
 
-def _gate_required(request: Request) -> bool:
-    settings = context(request).settings
-    return bool(settings.multi_user and settings.token_required)
-
-
-def _gate_redirect(request: Request, next_path: str) -> RedirectResponse | None:
-    """Ohne gültigen Zugangs-Token auf ``/gate`` umleiten (Mehrbenutzer-Betrieb)."""
-    if not _gate_required(request):
+def _login_redirect(request: Request, next_path: str) -> RedirectResponse | None:
+    """Ohne gültige Sitzung auf ``/login`` umleiten (Mehrbenutzer-Betrieb)."""
+    ctx = context(request)
+    if not ctx.settings.multi_user:
         return None
-    if gate_token_ok(request, context(request).settings):
+    if _ui_user(request) is not None:
         return None
     return RedirectResponse(
-        url=f"/gate?next={quote(_safe_next(next_path))}", status_code=303
+        url=f"/login?next={quote(_safe_next(next_path))}", status_code=303
     )
 
 
@@ -103,18 +98,9 @@ async def set_language(request: Request, code: str, next: str = "/") -> Redirect
     return response
 
 
-@router.get("/gate", response_class=HTMLResponse)
-async def gate_page(request: Request) -> HTMLResponse:
-    """Zugangsseite: verlangt den gemeinsamen Token (SMEMO_API_TOKEN)."""
-    next_path = _safe_next(request.query_params.get("next", "/"))
-    if not _gate_required(request) or gate_token_ok(request, context(request).settings):
-        return RedirectResponse(url=next_path, status_code=303)
-    return _render(request, "gate.html", "gate", next_path=next_path)
-
-
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request) -> HTMLResponse:
-    redirect = _gate_redirect(request, "/")
+    redirect = _login_redirect(request, "/")
     if redirect is not None:
         return redirect
     return _render(request, "index.html", "index")
@@ -123,7 +109,7 @@ async def index(request: Request) -> HTMLResponse:
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(request: Request) -> HTMLResponse:
     """Chat: freie Unterhaltung mit dem Modell (verschlüsselt gespeichert)."""
-    redirect = _gate_redirect(request, "/chat")
+    redirect = _login_redirect(request, "/chat")
     if redirect is not None:
         return redirect
     return _render(request, "chat.html", "chat")
@@ -132,7 +118,7 @@ async def chat_page(request: Request) -> HTMLResponse:
 @router.get("/skills", response_class=HTMLResponse)
 async def skills_page(request: Request) -> HTMLResponse:
     """Eigene Chat-Skills verwalten (optional global durch Admins)."""
-    redirect = _gate_redirect(request, "/skills")
+    redirect = _login_redirect(request, "/skills")
     if redirect is not None:
         return redirect
     return _render(request, "skills.html", "skills")
@@ -141,14 +127,11 @@ async def skills_page(request: Request) -> HTMLResponse:
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request) -> HTMLResponse:
     """Einstellungen/Systemstatus – im Mehrbenutzer-Betrieb nur für Admins."""
-    redirect = _gate_redirect(request, "/settings")
+    redirect = _login_redirect(request, "/settings")
     if redirect is not None:
         return redirect
-    ctx = context(request)
-    if ctx.settings.multi_user:
+    if context(request).settings.multi_user:
         user = _ui_user(request) or current_user(request)
-        if user is None:
-            return RedirectResponse(url="/login?next=/settings", status_code=303)
         if not is_admin(user):
             return RedirectResponse(url="/", status_code=303)
     return _render(request, "settings.html", "settings")
@@ -156,16 +139,13 @@ async def settings_page(request: Request) -> HTMLResponse:
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request) -> HTMLResponse:
-    redirect = _gate_redirect(request, "/login")
-    if redirect is not None:
-        return redirect
     return _render(request, "login.html", "login")
 
 
 @router.get("/users", response_class=HTMLResponse)
 async def account_page(request: Request) -> HTMLResponse:
     """Konto-Seite: Passwort ändern; für Admins zusätzlich die Benutzerverwaltung."""
-    redirect = _gate_redirect(request, "/users")
+    redirect = _login_redirect(request, "/users")
     if redirect is not None:
         return redirect
     return _render(request, "users.html", "users")
@@ -173,33 +153,23 @@ async def account_page(request: Request) -> HTMLResponse:
 
 @router.get("/logs", response_class=HTMLResponse)
 async def logs_page(request: Request) -> HTMLResponse:
-    """Logdatei ansehen und filtern – nur im Web und nur für Admins.
-
-    Hilft bei der Diagnose von Zeitüberschreitungen (z. B. LLM-Timeout),
-    ohne Zugriff auf das Container-Terminal.
-    """
-    redirect = _gate_redirect(request, "/logs")
+    """Logdatei ansehen und filtern – nur im Web und nur für Admins."""
+    redirect = _login_redirect(request, "/logs")
     if redirect is not None:
         return redirect
-    ctx = context(request)
-    if ctx.settings.multi_user:
+    if context(request).settings.multi_user:
         user = _ui_user(request) or current_user(request)
-        if user is None:
-            return RedirectResponse(url="/login?next=/logs", status_code=303)
         if not is_admin(user):
             return RedirectResponse(url="/", status_code=303)
     return _render(request, "logs.html", "logs")
 
 
 def _admin_only_page(request: Request, path: str, template: str, page: str) -> HTMLResponse:
-    redirect = _gate_redirect(request, path)
+    redirect = _login_redirect(request, path)
     if redirect is not None:
         return redirect
-    ctx = context(request)
-    if ctx.settings.multi_user:
+    if context(request).settings.multi_user:
         user = _ui_user(request) or current_user(request)
-        if user is None:
-            return RedirectResponse(url=f"/login?next={path}", status_code=303)
         if not is_admin(user):
             return RedirectResponse(url="/", status_code=303)
     return _render(request, template, page)
@@ -213,7 +183,7 @@ async def dashboard_page(request: Request) -> HTMLResponse:
 
 @router.get("/control", response_class=HTMLResponse)
 async def control_page(request: Request) -> HTMLResponse:
-    """Steuerung: Zertifikat erneuern & Share-Token rotieren (nur Admins)."""
+    """Steuerung: TLS-Zertifikat erneuern (nur Admins)."""
     return _admin_only_page(request, "/control", "control.html", "control")
 
 
@@ -225,7 +195,7 @@ async def people_page(request: Request) -> HTMLResponse:
 
 @router.get("/sessions/{session_id}", response_class=HTMLResponse)
 async def session_page(request: Request, session_id: str) -> HTMLResponse:
-    redirect = _gate_redirect(request, f"/sessions/{session_id}")
+    redirect = _login_redirect(request, f"/sessions/{session_id}")
     if redirect is not None:
         return redirect
     if not is_valid_session_id(session_id):

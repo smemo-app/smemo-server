@@ -42,12 +42,8 @@ def test_local_setup_writes_shared_keys(
     values = read_env(env_path)
     assert values["SMEMO_PORT"] == "8080"
     assert values["SMEMO_LAN_BIND"] == "127.0.0.1"
-    assert values["SMEMO_BREAK_GLASS"] == "true"
-    assert values["SMEMO_GATE_MODE"] == "explain"
-    assert values["SMEMO_ALLOW_INSECURE"] == "false"
     assert values["SMEMO_PUBLIC_HOST"] == ""
     assert values["SMEMO_PUBLIC_ORIGIN"] == ""
-    assert len(values["SMEMO_API_TOKEN"]) >= 32
     assert unknown_keys(values) == []
     # Kommentare aus der .env.example bleiben erhalten (update_env statt Neuschreiben).
     text = env_path.read_text(encoding="utf-8")

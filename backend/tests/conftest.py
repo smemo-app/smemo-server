@@ -59,7 +59,6 @@ def settings(tmp_path: Path) -> Settings:
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="",
         whisper_language="de",
         whisper_download_root=tmp_path / "models" / "whisper",
         diarization_model_dir=tmp_path / "models" / "sherpa",
@@ -67,23 +66,8 @@ def settings(tmp_path: Path) -> Settings:
         mock_pipeline=False,
         max_upload_mb=8,
         max_chunk_mb=4,
-        # Altbetrieb (Shared-Token) für die bestehende Suite; die
-        # Mehrbenutzer-Tests bringen ihre eigenen Fixtures mit.
-        multi_user=False,
-        # Ohne Pre-Secret nur mit ausdrücklicher Freigabe (Tests).
-        allow_insecure=True,
-    )
-
-
-@pytest.fixture()
-def token_settings(tmp_path: Path) -> Settings:
-    return Settings(
-        data_dir=tmp_path / "data-protected",
-        models_dir=tmp_path / "models-protected",
-        stt_engine="mock",
-        diarization_engine="mock",
-        llm_backend="mock",
-        api_token="test-token-123",
+        # Ohne Benutzerkonten (lokale Entwicklung/Tests) ist kein Login nötig;
+        # die Mehrbenutzer-Tests bringen ihre eigenen Fixtures mit.
         multi_user=False,
     )
 
@@ -93,15 +77,6 @@ def client(settings: Settings) -> Iterator[object]:
     from fastapi.testclient import TestClient
 
     app = create_app(settings)
-    with TestClient(app) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def protected_client(token_settings: Settings) -> Iterator[object]:
-    from fastapi.testclient import TestClient
-
-    app = create_app(token_settings)
     with TestClient(app) as test_client:
         yield test_client
 

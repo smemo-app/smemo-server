@@ -15,18 +15,4 @@
     <span class="muted" id="tls-hint"></span>
   </div>
 </section>
-
-<section class="panel">
-  <h2>{{ t("control.share") }}</h2>
-  <p class="muted" id="token-status">{{ t("common.loading") }}</p>
-  <p class="muted">{{ t("control.share_hint") }}</p>
-  <div class="row">
-    <button type="button" class="button danger" id="token-rotate">{{ t("control.rotate") }}</button>
-  </div>
-  <div id="token-result" class="hidden" style="margin-top: 12px">
-    <p class="muted">{{ t("control.token_new") }}</p>
-    <pre class="codeblock" id="token-value"></pre>
-    <p class="error-line">{{ t("control.token_warn") }}</p>
-  </div>
-</section>
 {% endblock %}

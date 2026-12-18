@@ -16,7 +16,6 @@ from app.main import create_app
 
 ADMIN_PASSWORD = "AdminPasswort123"
 USER_PASSWORD = "BenutzerPasswort123"
-TOKEN = "VerwaltungsToken-123456"
 
 
 def _settings(tmp_path: Path, **overrides) -> Settings:
@@ -26,7 +25,6 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token=TOKEN,
         multi_user=True,
     )
     values.update(overrides)
@@ -40,12 +38,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield test_client
 
 
-def _gate(client: TestClient) -> None:
-    assert client.post("/api/auth/gate", json={"token": TOKEN}).status_code == 200
-
-
 def _login_admin(client: TestClient) -> dict[str, str]:
-    _gate(client)
     response = client.post(
         "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
     )
@@ -69,7 +62,6 @@ def test_auth_status_has_no_registration_flag(client: TestClient) -> None:
 
 
 def test_login_page_has_no_registration_button(client: TestClient) -> None:
-    _gate(client)
     page = client.get("/login")
     assert page.status_code == 200
     assert 'id="register-link"' not in page.text

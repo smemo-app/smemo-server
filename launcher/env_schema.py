@@ -52,7 +52,6 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_RUN_UID", "Container", "UID des Container-Benutzers"),
     EnvKey("SMEMO_RUN_GID", "Container", "GID des Container-Benutzers"),
     # -- Zugang --------------------------------------------------------------
-    EnvKey("SMEMO_API_TOKEN", "Zugang", "Zugangs-Token (Pre-Secret)", True),
     EnvKey("SMEMO_ADMIN_INITIAL_PASSWORD", "Zugang", "Startpasswort admin", True),
     # -- Netzwerk/TLS --------------------------------------------------------
     EnvKey("SMEMO_LAN_BIND", "Netzwerk", "127.0.0.1 lokal / 0.0.0.0 LAN"),
@@ -63,9 +62,6 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_COOKIE_SECURE", "Netzwerk", "auto | always"),
     EnvKey("SMEMO_HSTS_SECONDS", "Netzwerk", "HSTS-Dauer in Sekunden (0 = aus)"),
     # -- Sicherheit ----------------------------------------------------------
-    EnvKey("SMEMO_ALLOW_INSECURE", "Sicherheit", "Nur Tests: Start ohne Pre-Secret"),
-    EnvKey("SMEMO_GATE_MODE", "Sicherheit", "explain | drop"),
-    EnvKey("SMEMO_BREAK_GLASS", "Sicherheit", "Pre-Secret gilt als Admin"),
     EnvKey(
         "SMEMO_ALLOW_DEFAULT_ADMIN",
         "Sicherheit",
@@ -76,6 +72,22 @@ ENV_KEYS: tuple[EnvKey, ...] = (
         "SMEMO_AUTH_RATE_LIMIT_WINDOW_SECONDS",
         "Sicherheit",
         "Zeitfenster des Login-Rate-Limits",
+    ),
+    EnvKey(
+        "SMEMO_LOGIN_MAX_FAILED_ATTEMPTS",
+        "Sicherheit",
+        "Fehlversuche bis zur Kontosperre",
+    ),
+    EnvKey("SMEMO_LOGIN_LOCK_MINUTES", "Sicherheit", "Dauer der Kontosperre in Minuten"),
+    EnvKey(
+        "SMEMO_REQUEST_RATE_LIMIT_ATTEMPTS",
+        "Sicherheit",
+        "Anfragen je Client-IP im Zeitfenster (0 = aus)",
+    ),
+    EnvKey(
+        "SMEMO_REQUEST_RATE_LIMIT_WINDOW_SECONDS",
+        "Sicherheit",
+        "Zeitfenster des globalen Anfrage-Limits",
     ),
     # -- Datenbank (vorbereitet) --------------------------------------------
     EnvKey("SMEMO_DB_ENGINE", "Datenbank", "sqlite | postgresql | mariadb | mssql"),

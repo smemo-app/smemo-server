@@ -18,7 +18,6 @@ from launcher.commands import CommandResult  # noqa: E402
 from launcher.config import (  # noqa: E402
     base_url,
     ensure_env,
-    generate_token,
     read_env,
     update_env,
     write_env,
@@ -68,7 +67,7 @@ def make_actions(
         root=tmp_path,
         runner=runner or FakeRunner(),
         capture=capture or (lambda command, **kwargs: CommandResult(tuple(command), 0, [])),
-        health=health or (lambda url, token: (True, "ok")),
+        health=health or (lambda url: (True, "ok")),
         popen=popen or (lambda command, **kwargs: FakeProcess()),
         browser=browser or (lambda url: url),
         sleep=lambda seconds: None,
@@ -102,56 +101,48 @@ def capture_text(
 
 
 # -- config ------------------------------------------------------------------
-def test_tokens_are_random_and_long() -> None:
-    first, second = generate_token(), generate_token()
-    assert first != second
-    assert len(first) >= 16 and first.isalnum()
-
-
 def test_env_roundtrip_and_base_url(tmp_path: Path) -> None:
     path = tmp_path / ".env"
-    write_env({"SMEMO_PORT": "9090", "SMEMO_API_TOKEN": "abc"}, path)
-    assert read_env(path) == {"SMEMO_PORT": "9090", "SMEMO_API_TOKEN": "abc"}
+    write_env({"SMEMO_PORT": "9090", "SMEMO_LAN_BIND": "0.0.0.0"}, path)
+    assert read_env(path) == {"SMEMO_PORT": "9090", "SMEMO_LAN_BIND": "0.0.0.0"}
     assert base_url({"SMEMO_PORT": "9090"}) == "http://127.0.0.1:9090"
     assert base_url({}) == "http://127.0.0.1:8080"
 
 
 def test_read_env_ignores_comments_and_quotes(tmp_path: Path) -> None:
     path = tmp_path / ".env"
-    path.write_text("# Kommentar\nSMEMO_PORT=8081\n\nSMEMO_API_TOKEN='x'\n", encoding="utf-8")
-    assert read_env(path) == {"SMEMO_PORT": "8081", "SMEMO_API_TOKEN": "x"}
+    path.write_text("# Kommentar\nSMEMO_PORT=8081\n\nSMEMO_PUBLIC_HOST='x'\n", encoding="utf-8")
+    assert read_env(path) == {"SMEMO_PORT": "8081", "SMEMO_PUBLIC_HOST": "x"}
 
 
-def test_ensure_env_creates_file_and_token(tmp_path: Path) -> None:
+def test_ensure_env_creates_file(tmp_path: Path) -> None:
     example = tmp_path / ".env.example"
-    example.write_text("SMEMO_PORT=9091\nSMEMO_API_TOKEN=\n", encoding="utf-8")
+    example.write_text("SMEMO_PORT=9091\nSMEMO_ADMIN_INITIAL_PASSWORD=\n", encoding="utf-8")
     target = tmp_path / ".env"
 
     settings, messages = ensure_env(target, example)
     assert target.is_file()
     assert settings["SMEMO_PORT"] == "9091"
-    token = settings["SMEMO_API_TOKEN"]
-    assert len(token) >= 32
-    assert f"SMEMO_API_TOKEN={token}" in target.read_text(encoding="utf-8")
-    assert any("Token" in message for message in messages)
+    assert target.read_text(encoding="utf-8") == example.read_text(encoding="utf-8")
+    assert any("erstellt" in message for message in messages)
 
     again, _ = ensure_env(target, example)
-    assert again["SMEMO_API_TOKEN"] == token
+    assert again["SMEMO_PORT"] == "9091"
 
 
 def test_update_env_keeps_comments_and_order(tmp_path: Path) -> None:
     path = tmp_path / ".env"
     path.write_text(
-        "# Kopf\nSMEMO_PORT=8080\n\n# Token\nSMEMO_API_TOKEN=abc\n", encoding="utf-8"
+        "# Kopf\nSMEMO_PORT=8080\n\n# Host\nSMEMO_PUBLIC_HOST=abc\n", encoding="utf-8"
     )
     update_env({"SMEMO_PORT": "9090", "SMEMO_LAN_BIND": "0.0.0.0"}, path)
     text = path.read_text(encoding="utf-8")
     assert text.startswith("# Kopf\n")
-    assert "# Token" in text
+    assert "# Host" in text
     assert "SMEMO_PORT=9090" in text
     assert (
         text.index("SMEMO_PORT")
-        < text.index("SMEMO_API_TOKEN")
+        < text.index("SMEMO_PUBLIC_HOST")
         < text.index("SMEMO_LAN_BIND")
     )
     assert read_env(path)["SMEMO_LAN_BIND"] == "0.0.0.0"
@@ -191,7 +182,7 @@ def test_requirements_flags_missing_docker(tmp_path: Path) -> None:
     failing = lambda command, **kwargs: CommandResult(tuple(command), 1, [])  # noqa: E731
     actions = make_actions(tmp_path, capture=failing)
     checks = {check.name: check for check in actions.requirements()}
-    assert {"Docker (CLI)", "Docker-Dienst", "docker compose", ".env + API-Token"} <= set(checks)
+    assert {"Docker (CLI)", "Docker-Dienst", "docker compose", ".env"} <= set(checks)
     assert checks["Docker (CLI)"].ok is False
     assert checks["Docker-Dienst"].ok is False
     assert checks["Sprecher-Modelle"].ok is False
@@ -204,7 +195,6 @@ def test_start_backend_runs_compose_and_creates_env(tmp_path: Path) -> None:
     assert actions.start_backend() is True
     assert runner.has("docker", "compose", "up", "-d")
     assert (tmp_path / ".env").is_file()
-    assert actions.token
 
 
 def test_start_backend_adds_build_flag(tmp_path: Path) -> None:
@@ -317,7 +307,7 @@ def test_stop_backend_runs_compose_down(tmp_path: Path) -> None:
 
 
 def test_wait_for_health_gives_up(tmp_path: Path) -> None:
-    actions = make_actions(tmp_path, health=lambda url, token: (False, "offline"))
+    actions = make_actions(tmp_path, health=lambda url: (False, "offline"))
     assert actions.wait_for_health(timeout=0.01, interval=0) is False
 
 
@@ -609,20 +599,20 @@ def test_wait_for_health_reports_status_and_container_logs(
             ("docker", "compose", "ps", "-a"): (0, ["smemo-api  local  Exited (1)"]),
             ("docker", "compose", "logs", "--tail", "40", "api"): (
                 0,
-                ["api  | Traceback", "api  | SMEMO_API_TOKEN fehlt"],
+                ["api  | Traceback", "api  | Start fehlgeschlagen"],
             ),
         }
     )
     actions = make_actions(
         tmp_path,
         capture=capture,
-        health=lambda url, token: (False, "URLError"),
+        health=lambda url: (False, "URLError"),
         on_output=lines.append,
     )
     assert actions.wait_for_health(timeout=0.05, interval=0) is False
     assert any("Backend antwortet nicht" in line for line in lines)
     assert any("Container-Status" in line for line in lines)
-    assert any("SMEMO_API_TOKEN fehlt" in line for line in lines)
+    assert any("Start fehlgeschlagen" in line for line in lines)
 
 
 def test_start_backend_failure_explains_access_problem(

@@ -43,8 +43,6 @@ SESSION_COOKIE = "smemo_sid"
 CSRF_COOKIE = "smemo_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 MIN_PASSWORD_LENGTH = 10
-MAX_FAILED_ATTEMPTS = 5
-LOCK_MINUTES = 10
 
 _hasher = PasswordHasher(
     time_cost=3, memory_cost=65536, parallelism=2, hash_len=32, salt_len=16
@@ -337,9 +335,9 @@ class AuthService:
         """Fehlversuch zählen und ggf. das Konto zeitweise sperren."""
         attempts = int(user.get("failed_attempts") or 0) + 1
         fields: dict[str, Any] = {"failed_attempts": attempts}
-        if attempts >= MAX_FAILED_ATTEMPTS:
+        if attempts >= self.settings.login_max_failed_attempts:
             fields["locked_until"] = (
-                utcnow() + timedelta(minutes=LOCK_MINUTES)
+                utcnow() + timedelta(minutes=self.settings.login_lock_minutes)
             ).isoformat(timespec="seconds")
             fields["failed_attempts"] = 0
             logger.warning("Konto gesperrt nach Fehlversuchen: %s", user.get("username"))

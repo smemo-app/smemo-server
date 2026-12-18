@@ -28,9 +28,7 @@ def _settings(
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="",
         multi_user=multi_user,
-        allow_insecure=True,
         allow_default_admin=allow_default_admin,
         max_upload_mb=8,
         max_chunk_mb=4,
@@ -397,8 +395,13 @@ def test_login_and_account_pages(users_client: TestClient) -> None:
     login_page = users_client.get("/login")
     assert login_page.status_code == 200
     assert 'id="username-input"' in login_page.text
-    assert 'id="token-input"' in login_page.text
 
+    # Ohne Anmeldung wird die Konto-Seite auf den Login umgeleitet.
+    anonymous = users_client.get("/users", follow_redirects=False)
+    assert anonymous.status_code == 303
+    assert "/login" in anonymous.headers["location"]
+
+    _login(users_client, "admin", ADMIN_PASSWORD)
     account = users_client.get("/users")
     assert account.status_code == 200
     assert 'id="password-form"' in account.text

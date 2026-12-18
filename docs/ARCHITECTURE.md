@@ -65,7 +65,7 @@ Basisdatei übernommen, die Appliance-Besonderheiten in den Override.
 | Exporte | `backend/app/exporters` | Markdown/TXT/JSON/SRT, Registry-basiert |
 | Prompts | `backend/app/prompts/*.md` | Datei-basierte Templates + DB-Custom-Prompts |
 | Client | `client/smemo_client` | Aufnahme-Backends (`soundcard`, `sounddevice`, `file`), Chunk-Upload, CLI |
-| Client-Zugang | `client/smemo_client/settings.py`, `onboarding.py` | `recorder.json` im Benutzerprofil (Adresse, Zugangs-Token, Anmelde-Sitzung), Erst-Einrichtung, `Authorization: Bearer` für Benutzerkonten |
+| Client-Zugang | `client/smemo_client/settings.py`, `onboarding.py` | `recorder.json` im Benutzerprofil (Adresse, Anmelde-Sitzung), Erst-Einrichtung, `Authorization: Bearer` für Benutzerkonten |
 | Installer | `installer/` | eigenständige Installation im Benutzerprofil (`install.ps1`, `install.sh`) + Startmenü-Eintrag |
 | Daten | `data/` | SQLite + Dateien (klare Trennung Roh/Verarbeitet/Export/Profile) |
 

@@ -3,8 +3,8 @@
 Gezählt werden **Fehlversuche je Client-IP und Zeitfenster** (Standard:
 10 Versuche in 5 Minuten). Er ist bewusst pro Prozess und ohne Persistenz:
 Smemo läuft als Einzelprozess; nach einem Neustart ist das Fenster leer.
-Das ergänzt die Kontosperre (``MAX_FAILED_ATTEMPTS``) um einen Schutz gegen
-Rate-Versuche über viele Benutzernamen/IPs.
+Das ergänzt die Kontosperre (``SMEMO_LOGIN_MAX_FAILED_ATTEMPTS``) um einen
+Schutz gegen Rate-Versuche über viele Benutzernamen/IPs.
 """
 
 from __future__ import annotations

@@ -88,8 +88,6 @@
       const cleanPath = String(path || "").split("?")[0];
       const isAuthCall =
         cleanPath === "/api/auth/login" ||
-        cleanPath === "/api/auth/register" ||
-        cleanPath === "/api/auth/gate" ||
         cleanPath === "/api/auth/status" ||
         cleanPath === "/api/auth/me" ||
         cleanPath === "/api/auth/logout";

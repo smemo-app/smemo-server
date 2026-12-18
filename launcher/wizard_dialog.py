@@ -12,7 +12,7 @@ from tkinter import messagebox, ttk
 from typing import Any, Callable
 
 from . import hardware
-from .config import generate_token, read_env
+from .config import read_env
 from .database import (
     DRIVER_HINTS,
     ENGINE_LABELS,
@@ -38,7 +38,6 @@ from .wizard import (
     apply_database_settings,
     apply_lan_settings,
     apply_model_values,
-    current_token,
     validate_admin_password,
     validate_hostname,
     validate_ip_list,
@@ -383,40 +382,9 @@ class SetupWizardDialog(tk.Toplevel):
 
     # -- 2) Zugang ------------------------------------------------------------
     def _tab_access(self) -> None:
-        """API-Token anzeigen/neu erzeugen und Startpasswort des Admin-Kontos setzen."""
+        """Startpasswort des Admin-Kontos setzen."""
         colors = self.colors
         page = self._page(self.notebook, "2 · Zugang")
-        token_section = self._section(
-            page,
-            "ZUGANGS-TOKEN (PRE-SECRET)",
-            "Der Token schützt die API. Aufnahme-Client und Mobile-App brauchen ihn bei "
-            "der Einrichtung; nach einem neuen Token müssen sie neu verbunden werden. "
-            "Ein fehlender Token wird beim Speichern bzw. beim Backend-Start erzeugt.",
-        )
-        self.token_var = tk.StringVar(value="")
-        token_row = tk.Frame(token_section, background=colors["card"])
-        token_row.pack(fill="x", pady=(8, 0))
-        ttk.Entry(
-            token_row, textvariable=self.token_var, width=52, state="readonly"
-        ).pack(side="left", fill="x", expand=True)
-        ttk.Button(token_row, text="Kopieren", command=self._copy_token).pack(
-            side="left", padx=(8, 0)
-        )
-        ttk.Button(token_row, text="Neu erzeugen …", command=self._new_token).pack(
-            side="left", padx=(8, 0)
-        )
-        self.token_status = tk.Label(
-            token_section,
-            text="",
-            background=colors["card"],
-            foreground=colors["muted"],
-            font=("Segoe UI", 9),
-            wraplength=760,
-            justify="left",
-            anchor="w",
-        )
-        self.token_status.pack(fill="x", pady=(6, 0))
-
         admin = self._section(
             page,
             "ADMIN-KONTO",
@@ -487,20 +455,12 @@ class SetupWizardDialog(tk.Toplevel):
         self.ip_var = tk.StringVar(value="")
         self.port_var = tk.StringVar(value=str(DEFAULT_TLS_PORT))
         self.pfx_var = tk.StringVar(value=DEFAULT_PFX_PASSWORD)
-        self.break_glass_var = tk.BooleanVar(value=True)
         self._field(form, 0, "Hostname (DNS-Name)", self.host_var)
         self._field(form, 1, "Weitere IP-Adressen (kommagetrennt)", self.ip_var)
         self._field(form, 2, "TLS-Port am Host", self.port_var)
         self._field(
             form, 3, "Passwort (PFX-Export)", self.pfx_var, show=PASSWORD_MASK
         )
-        self.break_glass_check = ttk.Checkbutton(
-            network,
-            text="Break-Glass deaktivieren (Pre-Secret gewährt dann keine Adminrechte)",
-            variable=self.break_glass_var,
-            style="Card.TCheckbutton",
-        )
-        self.break_glass_check.pack(anchor="w", pady=(8, 0))
         self.pfx_hint = tk.Label(
             network,
             text=(
@@ -1039,9 +999,6 @@ class SetupWizardDialog(tk.Toplevel):
             tls_port = str(validate_port(self.port_var.get()))
         except ValueError:
             tls_port = str(DEFAULT_TLS_PORT)
-        token = self.token_var.get().strip() or (
-            env.get("SMEMO_API_TOKEN") or ""
-        ).strip()
         admin = (self.admin_var.get().strip() or self._admin_saved).strip()
         settings: dict[str, object] = {}
         loader = getattr(self.actions, "load_settings", None)
@@ -1077,12 +1034,6 @@ class SetupWizardDialog(tk.Toplevel):
             )
         lines.extend(
             [
-                "Zugangs-Token        "
-                + (
-                    f"gesetzt (endet auf …{token[-4:]})"
-                    if token
-                    else "fehlt – wird beim Speichern/Start erzeugt"
-                ),
                 "Admin-Startpasswort  "
                 + (
                     "eigenes Passwort vorgemerkt"
@@ -1160,7 +1111,6 @@ class SetupWizardDialog(tk.Toplevel):
                 "ip_addresses": list(choices.ip_addresses),
                 "tls_port": choices.tls_port,
                 "pfx_password": choices.pfx_password,
-                "disable_break_glass": choices.disable_break_glass,
             },
             "admin_password": validate_admin_password(self.admin_var.get()),
         }
@@ -1237,7 +1187,6 @@ class SetupWizardDialog(tk.Toplevel):
                 self.ip_var.set(", ".join(str(item) for item in raw_ips))
             self.port_var.set(str(lan.get("tls_port") or DEFAULT_TLS_PORT))
             self.pfx_var.set(str(lan.get("pfx_password") or DEFAULT_PFX_PASSWORD))
-            self.break_glass_var.set(bool(lan.get("disable_break_glass", True)))
 
         database = payload.get("database")
         if isinstance(database, str):
@@ -1264,8 +1213,6 @@ class SetupWizardDialog(tk.Toplevel):
         state = "normal" if self.lan_var.get() else "disabled"
         for entry in self._lan_entries:
             entry.configure(state=state)
-        # Break-Glass betrifft nur den LAN-Betrieb – lokal bleibt der Token gültig.
-        self.break_glass_check.configure(state=state)
 
     def _sync_pfx_hint(self) -> None:
         """Schwaches PFX-Passwort kenntlich machen (Standard = nur für Tests)."""
@@ -1311,7 +1258,6 @@ class SetupWizardDialog(tk.Toplevel):
             ip_addresses=ip_addresses,
             tls_port=tls_port,
             pfx_password=pfx_password,
-            disable_break_glass=bool(self.break_glass_var.get()),
         )
 
     def _validated_choices(self) -> LanSettings | None:
@@ -1421,7 +1367,7 @@ class SetupWizardDialog(tk.Toplevel):
             )
 
     def _save_access(self, *, quiet: bool = False) -> Path | None:
-        """Zugangs-Token und Admin-Startpasswort in die ``.env`` schreiben."""
+        """Admin-Startpasswort in die ``.env`` schreiben."""
         try:
             password = validate_admin_password(self.admin_var.get())
         except ValueError as exc:
@@ -1431,9 +1377,7 @@ class SetupWizardDialog(tk.Toplevel):
             return None
         try:
             path = apply_access_settings(
-                AccessSettings(
-                    admin_password=password, token=self.token_var.get().strip()
-                ),
+                AccessSettings(admin_password=password),
                 root=self._project_root(),
             )
         except Exception as exc:  # noqa: BLE001 - Fehler im Dialog zeigen
@@ -1445,9 +1389,6 @@ class SetupWizardDialog(tk.Toplevel):
             return None
         if password:
             self._admin_saved = password
-        # Der Token kann durch ensure_env neu entstanden sein – Feld aktualisieren.
-        self.token_var.set(current_token(self._project_root()))
-        self._update_token_status()
         self.access_status.configure(
             text=f"gespeichert: {path.name}", foreground=self.colors["ok"]
         )
@@ -1455,68 +1396,12 @@ class SetupWizardDialog(tk.Toplevel):
         self._refresh_summary()
         return path
 
-    def _copy_token(self) -> None:
-        """Token in die Zwischenablage legen (für Client/App-Einrichtung)."""
-        token = self.token_var.get().strip()
-        if not token:
-            messagebox.showinfo(
-                "Token",
-                "Es ist noch kein Token gesetzt – bitte „Zugang speichern“ oder das "
-                "Backend starten.",
-                parent=self,
-            )
-            return
-        self.clipboard_clear()
-        self.clipboard_append(token)
-        self.update_idletasks()
-        self.token_status.configure(
-            text="Token in die Zwischenablage kopiert.", foreground=self.colors["ok"]
-        )
-
-    def _new_token(self) -> None:
-        """Neuen Token erzeugen (bricht bestehende Client-/App-Zugänge)."""
-        if not messagebox.askyesno(
-            "Neuen Token erzeugen?",
-            "Der bisherige Token wird ungültig. Aufnahme-Client, Mobile-App und "
-            "gespeicherte Skripte müssen danach neu eingerichtet werden.\n\n"
-            "Neuen Token erzeugen?",
-            parent=self,
-        ):
-            return
-        self.token_var.set(generate_token())
-        self._update_token_status()
-        self.token_status.configure(
-            text=(
-                "Neuer Token erzeugt – mit „Alles speichern“ bzw. „Zugang speichern“ "
-                "übernehmen und das Backend neu starten."
-            ),
-            foreground=self.colors["warn"],
-        )
-
-    def _update_token_status(self) -> None:
-        token = self.token_var.get().strip()
-        if token:
-            self.token_status.configure(
-                text=f"Token gesetzt ({len(token)} Zeichen, endet auf …{token[-4:]}).",
-                foreground=self.colors["muted"],
-            )
-        else:
-            self.token_status.configure(
-                text=(
-                    "Noch kein Token in der .env – er wird beim Speichern bzw. beim "
-                    "Backend-Start erzeugt und erscheint danach hier."
-                ),
-                foreground=self.colors["warn"],
-            )
-
     def _load_access(self) -> None:
-        """Vorhandenen Token und Admin-Startwert aus der ``.env`` anzeigen."""
+        """Vorhandenen Admin-Startwert aus der ``.env`` anzeigen."""
         root = self._project_root()
-        self.token_var.set(current_token(root))
         self._admin_saved = (
             read_env(root / ".env").get("SMEMO_ADMIN_INITIAL_PASSWORD") or ""
         ).strip()
-        self._update_token_status()
 
     def _project_root(self) -> Path:
         """Projektordner (Tests dürfen ``actions`` ohne ``root`` übergeben)."""
@@ -1634,9 +1519,7 @@ class SetupWizardDialog(tk.Toplevel):
             self.ip_var,
             self.port_var,
             self.pfx_var,
-            self.break_glass_var,
             self.admin_var,
-            self.token_var,
             self.db_engine_var,
             self.db_host_var,
             self.db_port_var,

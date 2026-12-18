@@ -79,7 +79,6 @@ class LauncherActions:
     # -- Zustand -------------------------------------------------------------
     def refresh(self) -> None:
         self.settings = read_env(self.root / ".env")
-        self.token = (self.settings.get("SMEMO_API_TOKEN") or "").strip()
         self.url = base_url(self.settings)
 
     def environment(self) -> dict[str, str]:
@@ -161,9 +160,8 @@ class LauncherActions:
         return True
 
     # -- Erreichbarkeit ------------------------------------------------------
-    def _default_health(self, url: str, token: str) -> tuple[bool, str]:
-        headers = {"X-API-Token": token} if token else {}
-        request = urllib.request.Request(f"{url}/api/health", headers=headers)
+    def _default_health(self, url: str) -> tuple[bool, str]:
+        request = urllib.request.Request(f"{url}/api/health")
         try:
             with urllib.request.urlopen(request, timeout=4) as response:  # noqa: S310 - lokal
                 payload = json.load(response)
@@ -173,7 +171,7 @@ class LauncherActions:
             return False, str(exc)
 
     def health(self) -> tuple[bool, str]:
-        return self._health(self.url, self.token)
+        return self._health(self.url)
 
     def docker_ready(self) -> bool:
         return self._capture(self.docker("info")).ok
@@ -337,13 +335,9 @@ class LauncherActions:
         has_env = env_file.is_file()
         checks.append(
             CheckResult(
-                ".env + API-Token",
-                has_env and bool(self.token),
-                (
-                    "vorhanden"
-                    if has_env and self.token
-                    else (".env ohne Token" if has_env else ".env fehlt")
-                ),
+                ".env",
+                has_env,
+                "vorhanden" if has_env else ".env fehlt",
                 "Wird beim Installieren automatisch erzeugt.",
             )
         )
@@ -664,7 +658,7 @@ class LauncherActions:
 
     # -- Installation --------------------------------------------------------
     def install(self, *, rebuild: bool = True, with_client: bool = True) -> bool:
-        """Richtet alles ein: .env/Token, Container, Modelle, Client-Umgebung."""
+        """Richtet alles ein: .env, Container, Modelle, Client-Umgebung."""
         self.on_output("== Einrichtung ==")
         _, messages = ensure_env(self.root / ".env")
         for message in messages:
@@ -735,7 +729,7 @@ class LauncherActions:
     def start_backend(self, *, rebuild: bool = False, wait: bool = True) -> bool:
         self.refresh()
         env_file = self.root / ".env"
-        if not env_file.is_file() or not self.token:
+        if not env_file.is_file():
             _, messages = ensure_env(env_file)
             for message in messages:
                 self.on_output("  " + message)
@@ -830,8 +824,6 @@ class LauncherActions:
                 )
             command = [str(recorder)]
         env = {**os.environ, "SMEMO_ROOT": str(self.root), "SMEMO_API": self.url}
-        if self.token:
-            env["SMEMO_TOKEN"] = self.token
         kwargs: dict[str, Any] = {"cwd": str(self.root), "env": env}
         if not WINDOWS:
             kwargs["start_new_session"] = True

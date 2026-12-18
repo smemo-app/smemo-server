@@ -21,9 +21,7 @@ def rag_client(tmp_path: Path):
         stt_engine="mock",
         diarization_engine="mock",
         llm_backend="mock",
-        api_token="",
         multi_user=False,
-        allow_insecure=True,
         rag_enabled=True,
     )
     with TestClient(create_app(settings)) as client:

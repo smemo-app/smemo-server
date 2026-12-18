@@ -12,10 +12,11 @@ cd backend
 cp .env.example .env
 ```
 
-In `.env` zwei eigene, unterschiedliche Zufallswerte für `SMEMO_API_TOKEN` und
-`SMEMO_ADMIN_INITIAL_PASSWORD` setzen. Beispielsweise liefert
-`openssl rand -hex 32` jeweils einen geeigneten Wert. Die Datei nicht versionieren.
-Compose verweigert den Start mit leeren Zugangsdaten.
+In `.env` das Startpasswort für das Admin-Konto setzen
+(`SMEMO_ADMIN_INITIAL_PASSWORD`); ein geeigneter Zufallswert kommt z. B. aus
+`openssl rand -hex 32`. Die Datei nicht versionieren. Ist kein Startpasswort
+gesetzt, erzeugt der Server beim ersten Start ein zufälliges und legt es in
+`data/initial-admin-password.txt` (0600) ab.
 
 Modelle einmalig einrichten und anschließend den Server starten:
 
@@ -31,9 +32,8 @@ werden wiederverwendet. Normale Starts laden keine Modelle aus dem Internet;
 Whisper arbeitet mit dem lokalen Modellpfad und `HF_HUB_OFFLINE=1`.
 
 Die Weboberfläche und API liegen auf **http://127.0.0.1:8080**. In der
-Weboberfläche zuerst den API-Token, dann Benutzer `admin` und das in `.env`
-gesetzte Startpasswort eingeben. Die mobile App verwendet Server-Adresse und
-API-Token. Das Startpasswort gilt nur für eine neue, leere Datenbank.
+Weboberfläche mit Benutzer `admin` und dem in `.env` gesetzten Startpasswort
+anmelden. Das Startpasswort gilt nur für eine neue, leere Datenbank.
 Es wird nicht in Container-Logs ausgegeben.
 
 ## Aufteilung und Isolation

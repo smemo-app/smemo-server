@@ -10,11 +10,9 @@ ollama_image="docker.io/ollama/ollama:latest"
 ensure_env() {
   python3 - <<'PY'
 from pathlib import Path
-import secrets
 p = Path('.env')
 if not p.exists():
-    p.write_text(Path('.env.example').read_text().replace(
-        'SMEMO_API_TOKEN=\n', 'SMEMO_API_TOKEN=' + secrets.token_urlsafe(32) + '\n'))
+    p.write_text(Path('.env.example').read_text())
     p.chmod(0o600)
 PY
 }
@@ -81,13 +79,5 @@ PY
     "$0" start
     xdg-open http://127.0.0.1:8080 >/dev/null 2>&1
     ;;
-  token)
-    python3 - <<'PY'
-from pathlib import Path
-for line in Path('.env').read_text().splitlines():
-    if line.startswith('SMEMO_API_TOKEN='):
-        print(line.split('=', 1)[1].strip())
-PY
-    ;;
-  *) echo 'Aufruf: ./scripts/podman.sh {start|stop|restart|status|logs|models|build|open|token}' >&2; exit 2 ;;
+  *) echo 'Aufruf: ./scripts/podman.sh {start|stop|restart|status|logs|models|build|open}' >&2; exit 2 ;;
 esac
