@@ -14,15 +14,8 @@
     search: "",
     searchTimer: null,
     busy: false,
-    streaming: false,
     renderQueued: false,
   };
-
-  const THINKING_KEY = "smemo.chat.showThinking";
-
-  function showThinking() {
-    return !!(els.showThinking && els.showThinking.checked);
-  }
 
   function $(id) {
     return document.getElementById(id);
@@ -54,14 +47,6 @@
     els.caps = $("chat-caps");
     els.skills = $("chat-skills");
     els.error = $("chat-error");
-    els.showThinking = $("chat-show-thinking");
-
-    // „Denken anzeigen“ ist eine reine Anzeige-Einstellung (localStorage).
-    try {
-      els.showThinking.checked = window.localStorage.getItem(THINKING_KEY) === "1";
-    } catch (error) {
-      els.showThinking.checked = false;
-    }
 
     bindEvents();
     loadModels()
@@ -91,15 +76,6 @@
       if (file) uploadAttachment(file);
     });
     els.send.addEventListener("click", send);
-    els.showThinking.addEventListener("change", function () {
-      try {
-        window.localStorage.setItem(THINKING_KEY, els.showThinking.checked ? "1" : "0");
-      } catch (error) {
-        /* localStorage kann blockiert sein – dann gilt nur die Sitzung. */
-      }
-      // Sichtbarkeit von vergangenem und laufendem Denktext sofort anwenden.
-      renderMessages();
-    });
     els.input.addEventListener("keydown", function (event) {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         event.preventDefault();
@@ -273,11 +249,6 @@
     const isUser = message.role === "user";
     const bubble = S.el("div", { class: "chat-bubble " + (isUser ? "user" : "assistant") });
 
-    // „Denken“ nur zeigen, wenn eingeschaltet (wirkt für vergangene und neue).
-    if (!isUser && message.reasoning && showThinking()) {
-      bubble.append(renderReasoning(message.reasoning, message.status === "streaming"));
-    }
-
     const body = S.el("div", { class: "chat-bubble-body" });
     if (isUser) {
       body.classList.add("plain");
@@ -310,16 +281,6 @@
       bubble.append(S.el("span", { class: "chat-bubble-model muted", text: message.model }));
     }
     return bubble;
-  }
-
-  function renderReasoning(text, streaming) {
-    const details = S.el("details", {
-      class: "chat-thinking" + (streaming ? " streaming" : ""),
-      open: streaming ? "" : null,
-    });
-    details.append(S.el("summary", { text: streaming ? "Denkt nach …" : "Denken" }));
-    details.append(S.el("pre", { class: "chat-thinking-text", text: text }));
-    return details;
   }
 
   function renderAttachment(attachment) {
@@ -633,8 +594,6 @@
           if (event.type === "user") {
             optimistic.id = event.message.id;
             optimistic.attachments = event.message.attachments || [];
-          } else if (event.type === "thinking") {
-            placeholder.reasoning += event.delta;
           } else if (event.type === "content") {
             placeholder.content += event.delta;
           } else if (event.type === "done") {

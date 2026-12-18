@@ -514,21 +514,6 @@ button.nav-link:hover { color: var(--text); }
 .chat-bubble-body { overflow-wrap: anywhere; }
 .chat-bubble-body.plain { white-space: pre-wrap; }
 .chat-bubble-model { font-size: 11px; }
-.chat-thinking { border-left: 2px solid var(--border); padding-left: 8px; margin-bottom: 6px; }
-.chat-thinking summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.chat-thinking-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: inherit;
-  font-size: 13px;
-  color: var(--muted);
-  background: transparent;
-  border: none;
-  padding: 4px 0 0;
-  margin: 0;
-  max-height: 260px;
-  overflow: auto;
-}
 .chat-typing { color: var(--muted); font-style: italic; }
 .chat-cursor { color: var(--accent); animation: blink 1s steps(2, start) infinite; }
 @keyframes blink { to { visibility: hidden; } }
