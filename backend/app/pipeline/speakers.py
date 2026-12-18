@@ -37,22 +37,42 @@ def assign_speakers(
     turns: list[DiarizationTurn],
     *,
     fallback: str = "S1",
+    pad: float = 0.12,
 ) -> list[AssignedSegment]:
-    """Ordnet jedem Transkript-Segment den Sprecher mit der grössten zeitlichen Überlappung zu."""
+    """Ordnet jedem Transkript-Segment den passenden Sprecher zu.
+
+    Verbesserte Heuristik gegen Überlappungs-Artefakte:
+
+    * Segment-Ränder werden um ``pad`` Sekunden gestutzt (Whisper hängt oft etwas
+      Stille/Übergang an), damit kurze Fremdwörter am Rand nicht übergewichtet werden.
+    * Bewertet wird der **Anteil** des Turns am Segment (nicht die absolute Dauer) –
+      dadurch gewinnt der tatsächlich dominante Sprecher.
+    * Deckt ein Turn das **Segment-Ende** ab (die zuletzt gesprochenen Wörter),
+      erhält er einen kleinen Bonus – so wird das übliche „letzte Wörter gehören dem
+      Nächsten“ korrekt zugeordnet.
+    """
     if not turns:
         return [AssignedSegment(segment=segment, speaker=fallback) for segment in segments]
 
     merged = merge_turns(turns)
     assignments: list[AssignedSegment] = []
     for segment in segments:
+        start = segment.start + pad
+        end = max(start + 0.001, segment.end - pad)
+        span = end - start
         best_speaker = fallback
-        best_overlap = 0.0
+        best_score = 0.0
         for turn in merged:
-            overlap = _overlap(segment.start, segment.end, turn.start, turn.end)
-            if overlap > best_overlap:
-                best_overlap = overlap
+            overlap = _overlap(start, end, turn.start, turn.end)
+            if overlap <= 0.0:
+                continue
+            score = overlap / span
+            if turn.start <= end <= turn.end:
+                score += 0.15
+            if score > best_score:
+                best_score = score
                 best_speaker = turn.speaker
-        if best_overlap <= 0.0:
+        if best_score <= 0.0:
             # Kein Overlap (z. B. Segment über eine Lücke): nächster Turn nach Mittelpunkt.
             center = (segment.start + segment.end) / 2
             best_speaker = min(

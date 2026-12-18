@@ -44,6 +44,22 @@ def test_assign_speakers_without_turns_falls_back() -> None:
     assert assignments[0].speaker == "S9"
 
 
+def test_assign_speakers_boundary_prefers_dominant_speaker() -> None:
+    """Segment startet in A, endet in B -> B (dominant + Ende) gewinnt."""
+    turns = [DiarizationTurn(0.0, 1.0, "A"), DiarizationTurn(1.0, 4.0, "B")]
+    segments = [TranscriptSegment(0.8, 2.5, "ja genau das denke ich auch")]
+    assignments = assign_speakers(segments, turns)
+    assert assignments[0].speaker == "B"
+
+
+def test_assign_speakers_long_turn_wins_over_short_end_bleed() -> None:
+    """Ein langer A-Anteil mit kurzem B-Ausklang am Ende bleibt A."""
+    turns = [DiarizationTurn(0.0, 4.0, "A"), DiarizationTurn(4.0, 4.4, "B")]
+    segments = [TranscriptSegment(0.0, 4.3, "das war eine längere Aussage")]
+    assignments = assign_speakers(segments, turns)
+    assert assignments[0].speaker == "A"
+
+
 def test_assignment_stats_and_order() -> None:
     turns = [DiarizationTurn(0.0, 2.0, "S2"), DiarizationTurn(2.0, 4.0, "S1")]
     segments = [TranscriptSegment(0.0, 2.0, "a"), TranscriptSegment(2.0, 4.0, "b")]
