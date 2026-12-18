@@ -9,8 +9,49 @@
   --accent-2: #7ee0b8;
   --warn: #f2c14e;
   --danger: #f2777a;
+  --track: rgba(255, 255, 255, 0.08);
+  --on-accent: #0b1220;
   --radius: 10px;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  color-scheme: dark;
+}
+
+/* Helles Farbschema – gesetzt über das Cookie ``smemo_theme`` (data-theme). */
+[data-theme="light"] {
+  --bg: #f4f6f9;
+  --panel: #ffffff;
+  --panel-2: #eef1f6;
+  --border: #d5dbe4;
+  --text: #1b2230;
+  --muted: #5b6472;
+  --accent: #2563eb;
+  --accent-2: #12866a;
+  --warn: #a16207;
+  --danger: #c0392b;
+  --track: rgba(15, 17, 21, 0.10);
+  --on-accent: #ffffff;
+  --shadow: 0 8px 24px rgba(15, 17, 21, 0.12);
+  color-scheme: light;
+}
+
+/* Standard (``system``): folgt der Betriebssystem-Einstellung. */
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --panel-2: #eef1f6;
+    --border: #d5dbe4;
+    --text: #1b2230;
+    --muted: #5b6472;
+    --accent: #2563eb;
+    --accent-2: #12866a;
+    --warn: #a16207;
+    --danger: #c0392b;
+    --track: rgba(15, 17, 21, 0.10);
+    --on-accent: #ffffff;
+    --shadow: 0 8px 24px rgba(15, 17, 21, 0.12);
+    color-scheme: light;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -123,7 +164,7 @@ pre.codeblock { background: var(--panel-2); border: 1px solid var(--border); bor
   text-decoration: none;
 }
 .button:hover { border-color: var(--accent); text-decoration: none; }
-.button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220; font-weight: 600; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .button.ghost { background: transparent; }
 .button.danger { color: var(--danger); border-color: rgba(242, 119, 122, 0.4); }
 .button[disabled] { opacity: 0.55; cursor: not-allowed; }
@@ -288,7 +329,7 @@ label.inline-check {
 .progress-bar {
   height: 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--track);
   overflow: hidden;
   position: relative;
 }
@@ -335,7 +376,7 @@ label.inline-check {
   width: 120px;
   margin-top: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--track);
   overflow: hidden;
 }
 .mini-fill {
@@ -478,6 +519,44 @@ button.nav-link:hover { color: var(--text); }
   white-space: nowrap;
 }
 .chat-list-count { font-size: 11px; }
+.chat-sidebar-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.chat-sidebar-foot .button { width: 100%; justify-content: center; }
+
+/* Skill-Verwaltung: modales Overlay aus der Chat-Seitenleiste. */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 5vh 16px;
+  background: rgba(0, 0, 0, 0.5);
+  overflow: auto;
+}
+.modal-card {
+  width: 100%;
+  max-width: 760px;
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.modal-head strong { font-size: 17px; }
 
 .chat-main { display: flex; flex-direction: column; min-height: 0; }
 .chat-placeholder { margin: auto; text-align: center; }
@@ -599,7 +678,7 @@ button.nav-link:hover { color: var(--text); }
 /* --- Browser-Aufnahme (Plan 05) ------------------------------------------ */
 .rec-meter-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
 .rec-meter-row .muted { width: 90px; }
-.rec-meter { flex: 1; height: 10px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.rec-meter { flex: 1; height: 10px; border-radius: 999px; background: var(--track); overflow: hidden; }
 .rec-meter-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-2), var(--warn), var(--danger)); transition: width 0.08s linear; }
 
 /* --- RAG-Kontext (Plan 03) ----------------------------------------------- */

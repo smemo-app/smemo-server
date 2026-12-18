@@ -69,6 +69,13 @@ class SkillCreate(BaseModel):
     is_global: bool = False
 
 
+class SkillUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=300)
+    instruction: str = Field(min_length=3, max_length=20_000)
+    is_global: bool = False
+
+
 # --- Zugriffs-Helfer --------------------------------------------------------
 def _require_chat(request: Request, chat_id: str) -> dict[str, Any]:
     chat = repo.get_chat(context(request).db, chat_id)
@@ -309,6 +316,53 @@ async def create_skill(request: Request, payload: SkillCreate) -> dict:
         "title": payload.title,
         "source": "custom",
         "global": is_global,
+    }
+
+
+@router.patch("/chat/skills/{key}")
+async def update_skill(request: Request, key: str, payload: SkillUpdate) -> dict:
+    """Eigenen (oder als Admin globalen) Skill ändern."""
+    ctx = context(request)
+    row = repo.get_custom_chat_skill(ctx.db, key)
+    if row is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Nur benutzerdefinierte Skills können geändert werden.",
+        )
+    owner = str(row.get("owner_id") or "")
+    was_global = bool(row.get("is_global"))
+    is_global = bool(payload.is_global)
+    if was_global and not _is_admin(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Nur Admins können globale Skills ändern."
+        )
+    if not was_global and owner != str(_owner_id(request) or "") and not _is_admin(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Nur eigene Skills können geändert werden."
+        )
+    if is_global and not _is_admin(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Nur Admins können Skills global machen."
+        )
+    updated = repo.update_custom_chat_skill(
+        ctx.db,
+        key=key,
+        title=payload.title,
+        description=payload.description,
+        instruction=payload.instruction,
+        is_global=is_global,
+    )
+    return {
+        "skill": {
+            "key": key,
+            "title": str((updated or {}).get("title") or payload.title),
+            "description": str((updated or {}).get("description") or payload.description),
+            "instruction": str((updated or {}).get("instruction") or payload.instruction),
+            "source": "custom",
+            "global": is_global,
+            "own": owner == str(_owner_id(request) or ""),
+            "editable": True,
+        }
     }
 
 

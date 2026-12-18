@@ -70,6 +70,46 @@
     return match ? decodeURIComponent(match[1]) : "";
   }
 
+  // Ein-/Ausklapp-Zustand als Cookie (wie Sprache/Theme; serverseitig sichtbar
+  // und pro Browser dauerhaft). Ein JSON-Objekt {schlüssel: 1}.
+  const COLLAPSE_COOKIE = "smemo_collapse";
+  function readCollapseState() {
+    const match = document.cookie.match(/(?:^|;\s*)smemo_collapse=([^;]*)/);
+    if (!match) return {};
+    try {
+      const parsed = JSON.parse(decodeURIComponent(match[1]));
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (error) {
+      return {};
+    }
+  }
+  function writeCollapseState(state) {
+    let value = "{}";
+    try {
+      value = encodeURIComponent(JSON.stringify(state));
+    } catch (error) {
+      value = "{}";
+    }
+    document.cookie =
+      COLLAPSE_COOKIE + "=" + value + "; path=/; max-age=31536000; SameSite=Lax";
+  }
+  function getCollapse(key) {
+    return !!readCollapseState()[key];
+  }
+  function setCollapse(key, collapsed) {
+    const state = readCollapseState();
+    if (collapsed) state[key] = 1;
+    else delete state[key];
+    writeCollapseState(state);
+  }
+
+  function setTheme(value) {
+    const theme = ["system", "light", "dark"].indexOf(value) === -1 ? "system" : value;
+    document.documentElement.dataset.theme = theme;
+    document.cookie =
+      "smemo_theme=" + theme + "; path=/; max-age=31536000; SameSite=Lax";
+  }
+
   async function api(path, options) {
     const init = Object.assign({ credentials: "same-origin" }, options || {});
     const method = String(init.method || "GET").toUpperCase();
@@ -403,6 +443,12 @@
         window.location.href = "/lang/" + langSelect.value + "?next=" + next;
       });
     }
+    const themeSelect = document.getElementById("theme-select");
+    if (themeSelect) {
+      themeSelect.addEventListener("change", function () {
+        setTheme(themeSelect.value);
+      });
+    }
     // Das Anmeldeformular muss immer sichtbar bleiben.
     if (document.body.dataset.page === "login") return;
     // Abschnitte standardmäßig ein-/ausklappbar machen (nicht auf der Chat-Seite:
@@ -415,6 +461,7 @@
   }
 
   // Macht einen Container über einen Header ein-/ausklappbar (Pfeil oben rechts).
+  // Der Zustand wird pro Container-Schlüssel im Cookie gespeichert.
   function makeCollapsible(container, header) {
     if (!container || !header || container.dataset.collapsible === "1") return;
     container.dataset.collapsible = "1";
@@ -423,23 +470,30 @@
     Array.prototype.slice.call(container.children).forEach(function (child) {
       if (child !== header && !child.classList.contains("collapse-toggle")) body.appendChild(child);
     });
+    const page = document.body.dataset.page || "";
+    const headingText = (header.textContent || "").trim().slice(0, 40);
+    const key = container.dataset.collapseKey || (page + ":" + (container.id || headingText));
+    container.dataset.collapseKey = key;
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "collapse-toggle";
-    toggle.textContent = "\u25be";
     toggle.title = "Ein-/Ausklappen";
     toggle.setAttribute("aria-label", "Ein-/Ausklappen");
-    toggle.setAttribute("aria-expanded", "true");
+    const startCollapsed = getCollapse(key);
+    toggle.textContent = startCollapsed ? "\u25b8" : "\u25be";
+    toggle.setAttribute("aria-expanded", startCollapsed ? "false" : "true");
     toggle.addEventListener("click", function (event) {
       event.stopPropagation();
       const collapsed = container.classList.toggle("collapsed");
       toggle.textContent = collapsed ? "\u25b8" : "\u25be";
       toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      setCollapse(key, collapsed);
     });
     header.classList.add("collapsible-header");
     header.appendChild(toggle);
     container.appendChild(body);
     container.classList.add("collapsible");
+    if (startCollapsed) container.classList.add("collapsed");
   }
 
   if (document.readyState === "loading") {
@@ -466,6 +520,9 @@
     escapeHtml: escapeHtml,
     renderMarkdown: renderMarkdown,
     makeCollapsible: makeCollapsible,
+    getCollapse: getCollapse,
+    setCollapse: setCollapse,
+    setTheme: setTheme,
     t: t,
     tagStyle: tagStyle,
     lang: function () { return document.body.dataset.lang || "de"; },

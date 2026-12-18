@@ -60,6 +60,7 @@ from .pipeline import (
 from .ratelimit import RateLimiter
 from .security import require_token
 from .storage import Storage
+from .uiprefs import THEME_COOKIE, normalize_theme
 from .utils import utcnow
 from .vault import FileVault
 
@@ -383,6 +384,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if cookie_lang
             else language_from_header(request.headers.get("accept-language", ""))
         )
+        # Farbschema aus Cookie (system = Standard, folgt prefers-color-scheme).
+        request.state.theme = normalize_theme(request.cookies.get(THEME_COOKIE))
         # 1) DDoS-Schutz: zu viele Anfragen je IP in kurzer Zeit -> 429.
         path = request.url.path
         if (

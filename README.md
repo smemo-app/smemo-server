@@ -735,6 +735,14 @@ Passwort, optional 2FA) – einen gemeinsamen Zugangs-/API-Token gibt es nicht m
 Jede `/api/*`-Route verlangt eine gültige Sitzung. Brute-Force-Versuche werden per
 Kontosperre (`SMEMO_LOGIN_MAX_FAILED_ATTEMPTS`) und Rate-Limit begrenzt.
 
+**Hardware-Token & Passkeys:** Im Konto (`/users` → **Hardware-Schlüssel**) lassen
+sich FIDO2/WebAuthn-Schlüssel (YubiKey, Windows Hello, Touch ID …) registrieren;
+sie wirken als zweiter Faktor nach dem Passwort. Auf der Login-Seite gibt es
+zusätzlich **🔑 Mit Passkey anmelden** für den **passwortlosen** Login (optional
+mit Benutzername). TOTP-Hardware-Token funktionieren weiterhin über die 2FA.
+Details, Voraussetzungen (HTTPS) und Phasen:
+[`docs/HARDWARE-TOKEN.md`](docs/HARDWARE-TOKEN.md).
+
 ### Aufnahme-Client (Mikrofon + Systemaudio)
 
 **Windows (PowerShell)**
@@ -880,7 +888,9 @@ In der Übersichtsliste gibt es zusätzlich einen Mini-Balken je Aufnahme.
   werden markiert und gezählt („x von y Abschnitten“).
 * **Ein-/Ausklappen**: Das Transkript lässt sich über „Einklappen“/„Ausklappen“
   ausblenden. Der Zustand bleibt beim automatischen Aktualisieren (Polling) und –
-  pro Aufnahme – auch nach einem Neuladen der Seite erhalten.
+  pro Aufnahme – auch nach einem Neuladen der Seite erhalten. Auf-/Zu-Zustände
+  (Transkript, Abschnitte, Ordnerbaum) liegen im Cookie `smemo_collapse`, das
+  Theme im Cookie `smemo_theme` – siehe **Darstellung** unten.
 * **Abschnitt anhören**: Der ▶-Knopf je Zeile springt auf die **Spur des Abschnitts**
   (bei getrennten Aufnahmen) und stoppt am Segmentende. Der Player lädt die Spur
   explizit (`preload="none"` + `load()`), damit der Sprung nicht stumm bleibt.
@@ -894,6 +904,13 @@ In der Übersichtsliste gibt es zusätzlich einen Mini-Balken je Aufnahme.
   lesen es direkt). Beides entsteht im Backend **ohne Zusatzbibliotheken**
   (`backend/app/exporters/documents.py`), der Dateiname enthält Aufnahme + Auswertung.
 * Endpunkt: `GET /api/sessions/{id}/analyses/{analysis_id}/export?format=pdf|docx|markdown|text`
+
+**Darstellung & Sprache:** In der Kopfzeile liegt neben der Sprachauswahl der
+Umschalter **Darstellung** (🌗 System / ☀️ Hell / 🌙 Dunkel). Standard ist
+**System** und folgt der Betriebssystem-Einstellung (`prefers-color-scheme`);
+die Wahl wird als Cookie `smemo_theme` gespeichert und serverseitig schon beim
+Rendern angewandt (kein Aufblitzen). Auf-/Zu-Zustände von Abschnitten, Ordnerbaum
+und Transkript liegen im Cookie `smemo_collapse` (ebenfalls dauerhaft pro Browser).
 
 > **Frontend-Änderungen sichtbar machen:** Templates und `/static` liegen im
 > Docker-Image. Nach einem Update daher `docker compose up -d --build api`
@@ -926,7 +943,10 @@ darin sichtbar und auswählbar):
   **umbenennen**, **löschen** (Unterordner und Aufnahmen wandern in den Elternordner).
 * **Auswählen**: Häkchen je Aufnahme oder je Ordner (inkl. Unterordner, mit
   Teilauswahl-Zustand); die Mehrfachaktionen (Neu verarbeiten, Auswerten, Export,
-  Löschen, Verschieben) wirken auf die Auswahl.
+  Löschen, Verschieben) wirken auf die Auswahl. **„Alle auswählen“** markiert alle
+  aktuell gefilterten Aufnahmen; der ZIP-Export umfasst alle ausgewählten
+  (bis 1000) und **spiegelt die Ordnerstruktur** im Archiv (z. B.
+  `Projekte/2026/Besprechung/transcript.md`).
 * **Dateien umbenennen**: Titel einer Aufnahme im Baum ändern (PATCH).
 * **Verschieben** per Mehrfachauswahl („Verschieben nach …“) **oder per Drag & Drop**
   einer Aufnahme (bzw. der Auswahl) auf einen Ordner oder auf „Ohne Ordner“.
@@ -972,6 +992,13 @@ Für verlässliche System-Tonspuren empfiehlt sich der native Client (`smemo-cli
   Aufnahmen (Standard 5, pro Benutzer einstellbar über
   `PATCH /api/auth/preferences` `{context_latest_limit}`) und darunter den
   **Ordnerbaum** mit Auswahlkästchen.
+* **Chat-Skills**: Zusätzliche Anweisungen für das Modell. Verwaltet werden sie im
+  Chat über den Knopf **⚙️ Skills** unten in der Chat-Seitenleiste (anlegen,
+  **bearbeiten**, löschen; Admins zusätzlich global). Builtin-Skills liegen als
+  `.md` in `backend/app/chat_skills/`, eigene in der DB. Im Chat angehakte Skills
+  gelten nur für den aktuellen Chat. API: `GET/POST /api/chat/skills`,
+  `PATCH/DELETE /api/chat/skills/{key}`; ein Skill kann andere einbinden
+  (`{{skill:key}}`).
 
 ## 4g. Zugriff von außen (LAN/Internet) & TLS-Zertifikate
 

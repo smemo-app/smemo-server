@@ -10,6 +10,8 @@ argon2-cffi>=23.1,<26.0
 cryptography>=42,<52
 # 2FA-QR-Codes (reines Python, SVG-Ausgabe ohne Pillow)
 qrcode>=7.4,<9
+# Hardware-Schlüssel (FIDO2/WebAuthn) – reines Python, keine Cloud-Aufrufe
+fido2>=2.0,<3.0
 numpy>=1.26,<3.0
 soundfile>=0.12,<1.0
 faster-whisper>=1.0,<1.3

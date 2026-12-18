@@ -66,6 +66,14 @@
       </div>
     </form>
 
+    <h3>{{ t("users.hardware") }}</h3>
+    <p class="muted">{{ t("users.hardware_hint") }}</p>
+    <p class="muted" id="webauthn-status">{{ t("users.hardware_loading") }}</p>
+    <div class="row wrap">
+      <button type="button" id="webauthn-add" class="button">{{ t("users.hardware_add") }}</button>
+    </div>
+    <div id="webauthn-list" class="table-wrap"></div>
+
     <h3>{{ t("users.login_history") }}</h3>
     <p class="muted">{{ t("users.login_history_hint") }}</p>
     <div id="login-history" class="table-wrap">

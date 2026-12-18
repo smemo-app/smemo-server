@@ -17,13 +17,14 @@
   let sourceOk = false;
   let lastData = null;
   let transcriptQuery = "";
-  // Ein-/Ausklappen bleibt auch nach einem Neuladen erhalten (pro Aufnahme).
-  const COLLAPSE_KEY = "smemo:transcript-collapsed:" + sessionId;
+  // Ein-/Ausklappen bleibt auch nach einem Neuladen erhalten – pro Aufnahme
+  // als Cookie (wie Sprache/Theme), siehe ``S.getCollapse``.
+  const COLLAPSE_KEY = "transcript:" + sessionId;
   let transcriptCollapsed = false;
   try {
-    transcriptCollapsed = window.localStorage.getItem(COLLAPSE_KEY) === "1";
+    transcriptCollapsed = S.getCollapse(COLLAPSE_KEY);
   } catch (error) {
-    /* Privatmodus/blockierter Speicher – Zustand bleibt nur im Speicher */
+    /* blockierte Cookies – Zustand bleibt nur im Speicher */
   }
 
   const ROLE_LABELS = {
@@ -284,9 +285,9 @@
   // Transkript: Suche und Ein-/Ausklappen (Zustand bleibt beim Polling erhalten).
   function persistCollapsed() {
     try {
-      window.localStorage.setItem(COLLAPSE_KEY, transcriptCollapsed ? "1" : "0");
+      S.setCollapse(COLLAPSE_KEY, transcriptCollapsed);
     } catch (error) {
-      /* Privatmodus/blockierter Speicher – kein Fehler für die Seite */
+      /* blockierte Cookies – kein Fehler für die Seite */
     }
   }
 

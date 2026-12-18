@@ -20,6 +20,9 @@
     contextFolders: [],
     contextLimit: 5,
     contextChecked: null,
+    // Skill-Verwaltung (Modal).
+    editingSkillKey: "",
+    skillsAdmin: false,
   };
 
   function $(id) {
@@ -55,6 +58,20 @@
     els.error = $("chat-error");
     els.context = $("chat-context");
     els.contextPicker = $("chat-context-picker");
+    els.skillsOpen = $("chat-skills-open");
+    els.skillsModal = $("skills-modal");
+    els.skillsClose = $("skills-close");
+    els.skillsForm = $("skills-form");
+    els.skillList = $("skill-list");
+    els.skillKey = $("skill-key");
+    els.skillTitle = $("skill-title");
+    els.skillDesc = $("skill-description");
+    els.skillInstr = $("skill-instruction");
+    els.skillGlobalWrap = $("skill-global-wrap");
+    els.skillGlobal = $("skill-global");
+    els.skillSubmit = $("skill-submit");
+    els.skillCancel = $("skill-cancel");
+    els.skillHint = $("skill-hint");
 
     bindEvents();
     loadModels()
@@ -74,6 +91,15 @@
 
   function bindEvents() {
     els.newButton.addEventListener("click", createChat);
+    if (els.skillsOpen) els.skillsOpen.addEventListener("click", openSkills);
+    if (els.skillsClose) els.skillsClose.addEventListener("click", closeSkills);
+    if (els.skillsModal) {
+      els.skillsModal.addEventListener("click", function (event) {
+        if (event.target === els.skillsModal) closeSkills();
+      });
+    }
+    if (els.skillsForm) els.skillsForm.addEventListener("submit", submitSkill);
+    if (els.skillCancel) els.skillCancel.addEventListener("click", resetSkillForm);
     const optionsToggle = $("chat-options-toggle");
     if (optionsToggle) optionsToggle.addEventListener("click", function () {
       const box = $("chat-options");
@@ -778,6 +804,151 @@
       state.current = data.chat;
     } catch (error) {
       showError(error);
+    }
+  }
+
+  // --- Skill-Verwaltung (Modal, aus der Chat-Seitenleiste) ------------------
+  async function openSkills() {
+    if (!els.skillsModal) return;
+    els.skillsModal.classList.remove("hidden");
+    resetSkillForm();
+    await refreshSkillsAdmin();
+    try {
+      await loadSkills();
+    } catch (error) {
+      showError(error);
+    }
+    renderSkillList();
+  }
+
+  function closeSkills() {
+    if (els.skillsModal) els.skillsModal.classList.add("hidden");
+  }
+
+  async function refreshSkillsAdmin() {
+    try {
+      const status = await S.api("/api/auth/me");
+      state.skillsAdmin = !!(status && (status.multi_user === false
+        || (status.user && status.user.role === "admin")));
+    } catch (error) {
+      state.skillsAdmin = false;
+    }
+    if (els.skillGlobalWrap) els.skillGlobalWrap.classList.toggle("hidden", !state.skillsAdmin);
+  }
+
+  function skillTypeLabel(skill) {
+    if (skill.source === "builtin") return S.t("skills.type_builtin");
+    return skill.global ? S.t("skills.type_global") : S.t("skills.type_own");
+  }
+
+  function renderSkillList() {
+    if (!els.skillList) return;
+    els.skillList.replaceChildren();
+    if (!state.skills.length) {
+      els.skillList.append(S.el("p", { class: "muted", text: S.t("skills.none") }));
+      return;
+    }
+    const table = S.el("table");
+    table.append(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: S.t("skills.name") }),
+      S.el("th", { text: S.t("settings.key") }),
+      S.el("th", { text: S.t("settings.kind") }),
+      S.el("th", { text: "" })
+    )));
+    const body = S.el("tbody");
+    state.skills.forEach(function (skill) {
+      const actions = S.el("div", { class: "row" });
+      if (skill.editable) {
+        actions.append(S.el("button", {
+          class: "button ghost", type: "button", text: S.t("common.edit"),
+          onClick: function () { startEditSkill(skill); },
+        }));
+        actions.append(S.el("button", {
+          class: "button danger", type: "button", text: S.t("common.delete"),
+          onClick: function () { deleteSkill(skill); },
+        }));
+      }
+      body.append(S.el("tr", {},
+        S.el("td", {}, S.el("strong", { text: skill.title }), S.el("div", { class: "muted", text: skill.description || "" })),
+        S.el("td", {}, S.el("code", { text: skill.key })),
+        S.el("td", {}, S.el("span", { class: skill.global ? "badge badge-ok" : "badge", text: skillTypeLabel(skill) })),
+        S.el("td", {}, actions)
+      ));
+    });
+    table.append(body);
+    els.skillList.append(table);
+  }
+
+  function startEditSkill(skill) {
+    state.editingSkillKey = skill.key;
+    els.skillKey.value = skill.key;
+    els.skillKey.disabled = true;
+    els.skillTitle.value = skill.title || "";
+    els.skillDesc.value = skill.description || "";
+    els.skillInstr.value = skill.instruction || "";
+    els.skillGlobal.checked = !!skill.global;
+    els.skillHint.textContent = S.t("skills.edit_title");
+    els.skillCancel.classList.remove("hidden");
+    els.skillSubmit.textContent = S.t("settings.update");
+    if (els.skillsModal) els.skillsModal.querySelector(".modal-card").scrollTop = 0;
+  }
+
+  function resetSkillForm() {
+    state.editingSkillKey = "";
+    if (els.skillKey) els.skillKey.disabled = false;
+    if (els.skillsForm) els.skillsForm.reset();
+    if (els.skillHint) els.skillHint.textContent = "";
+    if (els.skillCancel) els.skillCancel.classList.add("hidden");
+    if (els.skillSubmit) els.skillSubmit.textContent = S.t("skills.submit");
+  }
+
+  async function deleteSkill(skill) {
+    if (!window.confirm(S.t("skills.confirm_delete").replace("{title}", skill.title))) return;
+    try {
+      await S.api("/api/chat/skills/" + encodeURIComponent(skill.key), { method: "DELETE" });
+      S.toast(S.t("skills.deleted"), "ok");
+      await loadSkills();
+      if (state.editingSkillKey === skill.key) resetSkillForm();
+      renderSkillList();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function submitSkill(event) {
+    event.preventDefault();
+    const payload = {
+      title: els.skillTitle.value.trim(),
+      description: els.skillDesc.value.trim(),
+      instruction: els.skillInstr.value,
+      is_global: !!(els.skillGlobal && els.skillGlobal.checked),
+    };
+    if (!payload.title || payload.instruction.trim().length < 3) {
+      els.skillHint.textContent = S.t("skills.required");
+      return;
+    }
+    try {
+      if (state.editingSkillKey) {
+        await S.jsonPost(
+          "/api/chat/skills/" + encodeURIComponent(state.editingSkillKey),
+          payload,
+          "PATCH"
+        );
+        S.toast(S.t("skills.updated"), "ok");
+      } else {
+        payload.key = els.skillKey.value.trim();
+        if (!payload.key) {
+          els.skillHint.textContent = S.t("skills.required");
+          return;
+        }
+        await S.jsonPost("/api/chat/skills", payload);
+        S.toast(S.t("skills.created"), "ok");
+      }
+      resetSkillForm();
+      await loadSkills();
+      renderSkillList();
+    } catch (error) {
+      els.skillHint.textContent = error.message;
     }
   }
 

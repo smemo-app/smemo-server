@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}">
+<html lang="{{ lang }}" data-theme="{{ theme }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -18,7 +18,6 @@
       <nav class="nav">
         <a href="/" class="nav-link">{{ t("nav.recordings") }}</a>
         <a href="/chat" class="nav-link" id="chat-link">{{ t("nav.chat") }}</a>
-        <a href="/skills" class="nav-link" id="skills-link">{{ t("nav.skills") }}</a>
         <a href="/dashboard" class="nav-link hidden" id="dashboard-link">{{ t("nav.dashboard") }}</a>
         <a href="/people" class="nav-link hidden" id="people-link">{{ t("nav.people") }}</a>
         <a href="/users" class="nav-link hidden" id="users-link">{{ t("nav.account") }}</a>
@@ -37,6 +36,11 @@
         {% if page != "login" %}
         <a href="/login" class="nav-link hidden" id="login-link">{{ t("nav.login") }}</a>
         {% endif %}
+        <select id="theme-select" class="lang-select" title="{{ t('theme.label') }}" aria-label="{{ t('theme.label') }}">
+          <option value="system"{% if theme == 'system' %} selected{% endif %}>{{ t("theme.system") }}</option>
+          <option value="light"{% if theme == 'light' %} selected{% endif %}>{{ t("theme.light") }}</option>
+          <option value="dark"{% if theme == 'dark' %} selected{% endif %}>{{ t("theme.dark") }}</option>
+        </select>
         <select id="lang-select" class="lang-select" title="{{ t('lang.label') }}" aria-label="{{ t('lang.label') }}">
           <option value="de"{% if lang == 'de' %} selected{% endif %}>🇩🇪 Deutsch</option>
           <option value="en"{% if lang == 'en' %} selected{% endif %}>🇬🇧 English</option>

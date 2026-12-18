@@ -114,7 +114,13 @@
       return;
     }
     try {
-      await S.jsonPost("/api/chat/skills", payload);
+      if (editingKey) {
+        await S.jsonPost(
+          "/api/chat/skills/" + encodeURIComponent(editingKey), payload, "PATCH"
+        );
+      } else {
+        await S.jsonPost("/api/chat/skills", payload);
+      }
       S.toast(S.t("common.saved"), "ok");
       resetForm();
       load();

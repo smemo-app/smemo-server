@@ -16,6 +16,9 @@
   const totpEnableForm = document.getElementById("totp-enable-form");
   const totpDisableForm = document.getElementById("totp-disable-form");
   const loginHistory = document.getElementById("login-history");
+  const webauthnStatus = document.getElementById("webauthn-status");
+  const webauthnAdd = document.getElementById("webauthn-add");
+  const webauthnList = document.getElementById("webauthn-list");
   let me = null;
 
   function formatTime(value) {
@@ -33,6 +36,7 @@
     const last = me.last_login ? String(me.last_login).replace("T", " ").slice(0, 16) : "–";
     info.textContent = (me.username || "?") + " · " + role + " · " + S.t("users.last_login_prefix") + " " + last;
     await loadSecurity();
+    await loadWebauthn();
     await loadLogins();
     if (me.role === "admin") {
       adminPanel.classList.remove("hidden");
@@ -159,6 +163,168 @@
     }
   });
 
+  // -- Hardware-Schlüssel (FIDO2/WebAuthn) ----------------------------------
+  function b64urlToBytes(value) {
+    const text = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+    const pad = text.length % 4 ? "=".repeat(4 - (text.length % 4)) : "";
+    const binary = window.atob(text + pad);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  }
+
+  function bytesToB64url(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let index = 0; index < bytes.length; index += 1) {
+      binary += String.fromCharCode(bytes[index]);
+    }
+    return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function publicKeyToJson(credential) {
+    const response = credential.response || {};
+    const result = {
+      id: credential.id,
+      rawId: bytesToB64url(credential.rawId),
+      type: credential.type || "public-key",
+      response: {},
+    };
+    ["clientDataJSON", "attestationObject", "authenticatorData", "signature"].forEach(function (name) {
+      if (response[name]) result.response[name] = bytesToB64url(response[name]);
+    });
+    if (response.userHandle) result.response.userHandle = bytesToB64url(response.userHandle);
+    return result;
+  }
+
+  function creationOptions(publicKey) {
+    const options = {
+      challenge: b64urlToBytes(publicKey.challenge),
+      rp: publicKey.rp,
+      user: {
+        id: b64urlToBytes(publicKey.user.id),
+        name: publicKey.user.name,
+        displayName: publicKey.user.displayName || publicKey.user.name,
+      },
+      pubKeyCredParams: publicKey.pubKeyCredParams,
+      timeout: publicKey.timeout || 60000,
+    };
+    if (publicKey.authenticatorSelection) {
+      options.authenticatorSelection = publicKey.authenticatorSelection;
+    }
+    if (publicKey.excludeCredentials) {
+      options.excludeCredentials = publicKey.excludeCredentials.map(function (item) {
+        const descriptor = { type: item.type || "public-key", id: b64urlToBytes(item.id) };
+        if (item.transports) descriptor.transports = item.transports;
+        return descriptor;
+      });
+    }
+    if (publicKey.attestation) options.attestation = publicKey.attestation;
+    return options;
+  }
+
+  function supportsWebauthn() {
+    return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+  }
+
+  async function loadWebauthn() {
+    if (!webauthnStatus) return;
+    try {
+      const data = await S.api("/api/auth/webauthn");
+      renderWebauthn(data);
+    } catch (error) {
+      webauthnStatus.textContent = error.message;
+    }
+  }
+
+  function renderWebauthn(data) {
+    const items = (data && data.credentials) || [];
+    webauthnStatus.textContent = items.length
+      ? S.t("users.hardware") + ": " + items.length
+      : S.t("users.hardware_none");
+    if (webauthnAdd) webauthnAdd.disabled = !supportsWebauthn();
+    webauthnList.replaceChildren();
+    if (!items.length) return;
+    const table = S.el("table");
+    table.appendChild(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: S.t("users.hardware") }),
+      S.el("th", { text: S.t("users.hardware_registered") }),
+      S.el("th", { text: S.t("users.hardware_last_used") }),
+      S.el("th", { text: "" })
+    )));
+    const body = S.el("tbody");
+    items.forEach(function (item) {
+      body.appendChild(S.el("tr", {},
+        S.el("td", { text: item.label || "–" }),
+        S.el("td", { text: formatTime(item.created_at) }),
+        S.el("td", { text: formatTime(item.last_used_at) }),
+        S.el("td", {}, S.el("div", { class: "row" },
+          S.el("button", {
+            class: "button ghost", type: "button", text: S.t("users.hardware_rename"),
+            onclick: function () { renameWebauthn(item); },
+          }),
+          S.el("button", {
+            class: "button danger", type: "button", text: S.t("common.delete"),
+            onclick: function () { removeWebauthn(item); },
+          })
+        ))
+      ));
+    });
+    table.appendChild(body);
+    webauthnList.appendChild(table);
+  }
+
+  if (webauthnAdd) webauthnAdd.addEventListener("click", async function () {
+    if (!supportsWebauthn()) {
+      S.toast(S.t("users.hardware_unsupported"), "error");
+      return;
+    }
+    const label = window.prompt(S.t("users.hardware_name_prompt"), "");
+    if (label === null) return;
+    try {
+      const started = await S.api("/api/auth/webauthn/register/begin", { method: "POST" });
+      const publicKey = (started.options && started.options.publicKey) || {};
+      const credential = await navigator.credentials.create({ publicKey: creationOptions(publicKey) });
+      await S.jsonPost("/api/auth/webauthn/register/finish", {
+        challenge_id: started.challenge_id,
+        credential: publicKeyToJson(credential),
+        label: (label || "").trim(),
+      });
+      S.toast(S.t("users.hardware_added"), "ok");
+      await loadWebauthn();
+    } catch (error) {
+      const message = error && error.name === "NotAllowedError"
+        ? S.t("users.hardware_cancelled")
+        : (error && error.message) || S.t("users.hardware_cancelled");
+      S.toast(message, "error");
+    }
+  });
+
+  async function renameWebauthn(item) {
+    const label = window.prompt(S.t("users.hardware_name_prompt"), item.label || "");
+    if (label === null || !label.trim()) return;
+    try {
+      await S.jsonPost("/api/auth/webauthn/" + encodeURIComponent(item.id), { label: label.trim() }, "PATCH");
+      S.toast(S.t("users.hardware_renamed"), "ok");
+      await loadWebauthn();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  async function removeWebauthn(item) {
+    if (!window.confirm(S.t("users.hardware_confirm_remove").replace("{label}", item.label || ""))) return;
+    try {
+      await S.api("/api/auth/webauthn/" + encodeURIComponent(item.id), { method: "DELETE" });
+      S.toast(S.t("users.hardware_removed"), "ok");
+      await loadWebauthn();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
   async function loadLogins() {
     try {
       const data = await S.api("/api/auth/logins?limit=100");
@@ -176,8 +342,10 @@
       totp: S.t("users.method_totp"),
       token: S.t("users.method_token"),
       register: S.t("users.method_register"),
+      webauthn: S.t("users.method_webauthn"),
       "admin-password-reset": S.t("users.method_admin_password_reset"),
       "admin-totp-reset": S.t("users.method_admin_totp_reset"),
+      "admin-webauthn-reset": S.t("users.method_admin_webauthn_reset"),
     };
     return labels[method] || method || "–";
   }
@@ -294,6 +462,10 @@
           class: "button ghost", type: "button", text: S.t("users.reset_2fa"),
           onclick: function () { resetTotp(user); },
         }) : null,
+        user.webauthn_count ? S.el("button", {
+          class: "button ghost", type: "button", text: S.t("users.reset_hardware"),
+          onclick: function () { resetHardware(user); },
+        }) : null,
         S.el("button", {
           class: "button danger", type: "button", text: S.t("common.delete"),
           disabled: isSelf ? "disabled" : null,
@@ -311,7 +483,11 @@
         S.el("td", {}, S.el("span", {
           class: user.totp_enabled ? "badge badge-ok" : "badge",
           text: user.totp_enabled ? S.t("users.totp_on") : S.t("users.totp_off"),
-        })),
+        }), user.webauthn_count ? S.el("span", {
+          class: "badge badge-ok", style: "margin-left:6px",
+          text: "🔑 " + user.webauthn_count,
+          title: S.t("users.hardware"),
+        }) : null),
         S.el("td", { text: (user.last_login || "").replace("T", " ").slice(0, 16) || "–" }),
         S.el("td", {}, actions)
       ));
@@ -357,6 +533,27 @@
       await S.api("/api/users/" + user.id + "/totp", {
         method: "DELETE",
         headers: { "X-Smemo-Reason": (reason.trim() || "2FA-Reset") },
+      });
+      S.toast(S.t("users.reset_done"), "ok");
+      await loadUsers();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  async function resetHardware(user) {
+    if (!window.confirm(
+      S.t("users.confirm_reset_hardware").replace("{username}", user.username) + " " + S.t("users.reset_hardware_extra")
+    )) return;
+    const reason = window.prompt(
+      S.t("users.reset_reason"),
+      S.t("users.device_lost")
+    );
+    if (reason === null) return;
+    try {
+      await S.api("/api/users/" + user.id + "/webauthn", {
+        method: "DELETE",
+        headers: { "X-Smemo-Reason": (reason.trim() || "Hardware-Reset") },
       });
       S.toast(S.t("users.reset_done"), "ok");
       await loadUsers();

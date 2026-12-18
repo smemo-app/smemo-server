@@ -14,6 +14,7 @@
         data-failed="{{ t('login.generic_failed') }}"
         data-required="{{ t('login.required') }}"
         data-totp="{{ t('login.totp_required') }}"
+        data-webauthn="{{ t('login.webauthn_error') }}"
         data-submitting="{{ t('login.submitting') }}"
         data-unavailable="{{ t('login.status_failed') }}">
     <label id="username-field">{{ t("login.username") }}
@@ -26,7 +27,9 @@
       <input type="text" id="totp-input" inputmode="numeric" autocomplete="one-time-code"
              maxlength="6" placeholder="123456" />
     </label>
+    <p class="muted hidden" id="webauthn-hint">{{ t("login.webauthn_hint") }}</p>
     <button type="submit" class="button primary">{{ t("login.submit") }}</button>
+    <button type="button" class="button ghost" id="passkey-login" title="{{ t('login.passkey_hint') }}">🔑 {{ t("login.passkey") }}</button>
   </form>
 
   <p class="error-line hidden" id="login-error" role="alert"></p>

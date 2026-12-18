@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -26,6 +27,7 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 from . import repository as repo
 from . import totp as totp_util
+from . import webauthn as webauthn_util
 from .config import Settings
 from .crypto import CryptoError, Keyring
 from .db import Database
@@ -57,6 +59,14 @@ class AuthError(RuntimeError):
 
 class TotpRequired(AuthError):
     """Passwort korrekt, aber der 2FA-Code fehlt (kein Fehlversuch)."""
+
+
+class WebAuthnRequired(AuthError):
+    """Passwort korrekt, aber ein Hardware-Schlüssel fehlt (kein Fehlversuch)."""
+
+    def __init__(self, user_id: str) -> None:
+        super().__init__("Hardware-Schlüssel erforderlich.")
+        self.user_id = str(user_id)
 
 
 def hash_password(password: str) -> str:
@@ -259,7 +269,14 @@ class AuthService:
         return public_user(user)
 
     def list_users(self) -> list[dict[str, Any]]:
-        return [public_user(user) for user in repo.list_users(self.db)]
+        users: list[dict[str, Any]] = []
+        for user in repo.list_users(self.db):
+            item = public_user(user)
+            item["webauthn_count"] = repo.count_webauthn_credentials(
+                self.db, str(user["id"])
+            )
+            users.append(item)
+        return users
 
     def set_password(self, user_id: str, password: str, *, must_change: bool = False) -> None:
         clean = validate_password(password)
@@ -366,22 +383,33 @@ class AuthService:
             self._note_failed_attempt(user)
             raise AuthError("Benutzername oder Passwort falsch.")
 
-        if bool(user.get("totp_enabled")):
-            code = str(totp_code or "").strip()
-            if not code:
-                # Passwort war korrekt: ein noch fehlender Code darf das Konto
-                # nicht sperren (sonst sperren sich Nutzer beim ersten Versuch
-                # selbst, weil das 2FA-Feld erst nach der Fehlermeldung erscheint).
-                repo.update_user(
-                    self.db,
-                    str(user["id"]),
-                    failed_attempts=0,
-                    locked_until=None,
-                )
-                raise TotpRequired("2FA-Code erforderlich.")
+        # Zweiter Faktor: TOTP (falls aktiviert) **oder** Hardware-Schlüssel
+        # (falls registriert). So bleiben auch Clients ohne WebAuthn (PC/Mobile)
+        # nutzbar, solange TOTP gesetzt ist.
+        totp_enabled = bool(user.get("totp_enabled"))
+        has_webauthn = repo.count_webauthn_credentials(self.db, str(user["id"])) > 0
+        code = str(totp_code or "").strip()
+        if totp_enabled and code:
             if not totp_util.verify(self._totp_secret(user), code):
                 self._note_failed_attempt(user)
                 raise AuthError("2FA-Code ist ungültig.")
+        elif has_webauthn:
+            # Passwort (ggf. + kein TOTP-Code) korrekt – Hardware-Schlüssel ist
+            # der nächste Schritt (kein Fehlversuch).
+            repo.update_user(
+                self.db, str(user["id"]), failed_attempts=0, locked_until=None
+            )
+            raise WebAuthnRequired(str(user["id"]))
+        elif totp_enabled:
+            # Passwort war korrekt: ein fehlender Code darf das Konto nicht
+            # sperren (das 2FA-Feld erscheint erst nach der Fehlermeldung).
+            repo.update_user(
+                self.db,
+                str(user["id"]),
+                failed_attempts=0,
+                locked_until=None,
+            )
+            raise TotpRequired("2FA-Code erforderlich.")
 
         if password_needs_rehash(str(user["password_hash"])):
             repo.update_user(self.db, str(user["id"]), password_hash=hash_password(password))
@@ -495,6 +523,259 @@ class AuthService:
         logger.warning("2FA durch Admin zurückgesetzt: %s", user.get("username"))
         return public_user(repo.get_user(self.db, user_id) or {})
 
+    # -- Hardware-Schlüssel (FIDO2/WebAuthn) --------------------------------
+    @staticmethod
+    def _webauthn_public(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row.get("id")),
+            "label": str(row.get("label") or ""),
+            "transports": str(row.get("transports") or ""),
+            "created_at": str(row.get("created_at") or ""),
+            "last_used_at": str(row.get("last_used_at") or ""),
+        }
+
+    def list_webauthn(self, user_id: str) -> dict[str, Any]:
+        rows = repo.list_webauthn_credentials(self.db, user_id)
+        return {
+            "enabled": bool(rows),
+            "credentials": [self._webauthn_public(row) for row in rows],
+        }
+
+    def start_webauthn_registration(
+        self, user_id: str, username: str, rp_id: str
+    ) -> dict[str, Any]:
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        rows = repo.list_webauthn_credentials(self.db, user_id)
+        server = webauthn_util.build_server(rp_id)
+        options, state = webauthn_util.register_begin(
+            server, {"id": user_id, "username": username}, webauthn_util.credentials_from_rows(rows)
+        )
+        repo.purge_expired_webauthn_challenges(self.db, utcnow().isoformat(timespec="seconds"))
+        challenge_id = repo.create_webauthn_challenge(
+            self.db,
+            user_id=user_id,
+            purpose="register",
+            state=state,
+            ttl_seconds=webauthn_util.CHALLENGE_TTL,
+        )
+        return {"challenge_id": challenge_id, "options": options}
+
+    def finish_webauthn_registration(
+        self,
+        user_id: str,
+        challenge_id: str,
+        response: dict[str, Any],
+        label: str,
+        rp_id: str,
+    ) -> dict[str, Any]:
+        state = self._consume_webauthn_challenge(challenge_id, "register", user_id=user_id)
+        server = webauthn_util.build_server(rp_id)
+        credential = webauthn_util.register_complete(server, state, response)
+        row = webauthn_util.credential_to_row(credential)
+        existing = repo.get_webauthn_credential_by_credential_id(
+            self.db, row["credential_id"]
+        )
+        if existing is not None:
+            raise AuthError("Dieser Hardware-Schlüssel ist bereits registriert.")
+        created = repo.create_webauthn_credential(
+            self.db,
+            user_id=user_id,
+            credential_id=row["credential_id"],
+            public_key=row["public_key"],
+            aaguid=row["aaguid"],
+            label=label or "Hardware-Schlüssel",
+        )
+        logger.info("Hardware-Schlüssel registriert: %s", user_id)
+        return self._webauthn_public(created)
+
+    def begin_webauthn_login(self, user_id: str, rp_id: str) -> dict[str, Any]:
+        rows = repo.list_webauthn_credentials(self.db, user_id)
+        if not rows:
+            raise AuthError("Kein Hardware-Schlüssel registriert.")
+        server = webauthn_util.build_server(rp_id)
+        options, state = webauthn_util.authenticate_begin(
+            server, webauthn_util.credentials_from_rows(rows)
+        )
+        repo.purge_expired_webauthn_challenges(self.db, utcnow().isoformat(timespec="seconds"))
+        challenge_id = repo.create_webauthn_challenge(
+            self.db,
+            user_id=user_id,
+            purpose="login",
+            state=state,
+            ttl_seconds=webauthn_util.CHALLENGE_TTL,
+        )
+        return {"challenge_id": challenge_id, "options": options}
+
+    def finish_webauthn_login(
+        self, challenge_id: str, response: dict[str, Any], rp_id: str
+    ) -> tuple[dict[str, Any], str, str]:
+        state = self._consume_webauthn_challenge(challenge_id, "login")
+        challenge_user = str(state.pop("_user_id", "") or "")
+        user = repo.get_user(self.db, challenge_user)
+        if user is None or not bool(user.get("is_active", 1)):
+            raise AuthError("Anmeldung fehlgeschlagen.")
+        user_id = str(user["id"])
+        rows = repo.list_webauthn_credentials(self.db, user_id)
+        server = webauthn_util.build_server(rp_id)
+        try:
+            credential, counter = webauthn_util.authenticate_complete(
+                server, state, webauthn_util.credentials_from_rows(rows), response
+            )
+        except webauthn_util.WebAuthnError as exc:
+            raise AuthError(str(exc)) from exc
+        row = repo.get_webauthn_credential_by_credential_id(
+            self.db, webauthn_util.credential_to_row(credential)["credential_id"]
+        )
+        if row is None or str(row.get("user_id")) != user_id:
+            raise AuthError("Unbekannter Hardware-Schlüssel.")
+        previous = int(row.get("sign_count") or 0)
+        # Zähler steigt normalerweise; 0 = Authenticator zählt nicht.
+        if previous and counter and counter <= previous:
+            logger.warning("WebAuthn-Zähler nicht monoton – möglicher Replay: %s", user_id)
+            raise AuthError("Hardware-Schlüssel ungültig (Sicherheitszähler).")
+        repo.update_webauthn_credential(
+            self.db,
+            str(row["id"]),
+            sign_count=counter or previous,
+            last_used_at=utcnow().isoformat(timespec="seconds"),
+        )
+        repo.update_user(
+            self.db,
+            user_id,
+            failed_attempts=0,
+            locked_until=None,
+            last_login=utcnow().isoformat(timespec="seconds"),
+        )
+        token, csrf = self._start_session(user_id)
+        fresh = repo.get_user(self.db, user_id) or user
+        return public_user(fresh), token, csrf
+
+    # -- Passwortloser Login (Passkeys) -------------------------------------
+    def begin_passwordless_login(self, username: str, rp_id: str) -> dict[str, Any]:
+        """Passkey-Anmeldung starten – mit oder ohne Benutzernamen.
+
+        Ohne (oder mit unbekanntem) Benutzernamen werden **Discoverable
+        Credentials** angeboten (das Gerät zeigt die Kontoauswahl). Mit bekanntem
+        Benutzernamen werden nur dessen Schlüssel zugelassen.
+        """
+        name = (username or "").strip()
+        user_id = ""
+        credentials = None
+        if name:
+            user = repo.get_user_by_name(self.db, name)
+            if user is not None:
+                user_id = str(user["id"])
+                credentials = webauthn_util.credentials_from_rows(
+                    repo.list_webauthn_credentials(self.db, user_id)
+                )
+        server = webauthn_util.build_server(rp_id)
+        options, state = webauthn_util.authenticate_begin_passwordless(server, credentials)
+        repo.purge_expired_webauthn_challenges(self.db, utcnow().isoformat(timespec="seconds"))
+        challenge_id = repo.create_webauthn_challenge(
+            self.db,
+            user_id=user_id,
+            purpose="passwordless",
+            state=state,
+            ttl_seconds=webauthn_util.CHALLENGE_TTL,
+        )
+        return {"challenge_id": challenge_id, "options": options}
+
+    def finish_passwordless_login(
+        self, challenge_id: str, response: dict[str, Any], rp_id: str
+    ) -> tuple[dict[str, Any], str, str]:
+        state = self._consume_webauthn_challenge(challenge_id, "passwordless")
+        hint = str(state.pop("_user_id", "") or "")
+        if hint:
+            rows = repo.list_webauthn_credentials(self.db, hint)
+        else:
+            rows = repo.list_all_webauthn_credentials(self.db)
+        server = webauthn_util.build_server(rp_id)
+        try:
+            credential, counter = webauthn_util.authenticate_complete(
+                server, state, webauthn_util.credentials_from_rows(rows), response
+            )
+        except webauthn_util.WebAuthnError as exc:
+            raise AuthError(str(exc)) from exc
+        row = repo.get_webauthn_credential_by_credential_id(
+            self.db, webauthn_util.credential_to_row(credential)["credential_id"]
+        )
+        if row is None:
+            raise AuthError("Unbekannter Passkey.")
+        user_id = str(row.get("user_id") or "")
+        if hint and user_id != hint:
+            raise AuthError("Passkey passt nicht zum Konto.")
+        user = repo.get_user(self.db, user_id)
+        if user is None or not bool(user.get("is_active", 1)):
+            raise AuthError("Anmeldung fehlgeschlagen.")
+        previous = int(row.get("sign_count") or 0)
+        if previous and counter and counter <= previous:
+            logger.warning("WebAuthn-Zähler nicht monoton – möglicher Replay: %s", user_id)
+            raise AuthError("Passkey ungültig (Sicherheitszähler).")
+        repo.update_webauthn_credential(
+            self.db,
+            str(row["id"]),
+            sign_count=counter or previous,
+            last_used_at=utcnow().isoformat(timespec="seconds"),
+        )
+        repo.update_user(
+            self.db,
+            user_id,
+            failed_attempts=0,
+            locked_until=None,
+            last_login=utcnow().isoformat(timespec="seconds"),
+        )
+        token, csrf = self._start_session(user_id)
+        return public_user(user), token, csrf
+
+    def _consume_webauthn_challenge(
+        self, challenge_id: str, purpose: str, *, user_id: str | None = None
+    ) -> dict[str, Any]:
+        """Challenge laden, prüfen und einmalig verbrauchen (löscht sie)."""
+        challenge = repo.get_webauthn_challenge(self.db, challenge_id)
+        if challenge is None or str(challenge.get("purpose")) != purpose:
+            raise AuthError("Die Anfrage ist abgelaufen – bitte erneut versuchen.")
+        if user_id is not None and str(challenge.get("user_id") or "") != str(user_id):
+            raise AuthError("Die Anfrage passt nicht zum Konto.")
+        if str(challenge.get("expires_at") or "") < utcnow().isoformat(timespec="seconds"):
+            repo.delete_webauthn_challenge(self.db, challenge_id)
+            raise AuthError("Die Anfrage ist abgelaufen – bitte erneut versuchen.")
+        # Einmalig: sofort löschen (schützt vor Wiederverwendung).
+        repo.delete_webauthn_challenge(self.db, challenge_id)
+        try:
+            state = json.loads(str(challenge.get("state") or "{}"))
+        except ValueError as exc:
+            raise AuthError("Ungültige Anfrage.") from exc
+        if purpose in {"login", "passwordless"}:
+            state["_user_id"] = str(challenge.get("user_id") or "")
+        return state
+
+    def delete_webauthn_credential(self, user_id: str, identifier: str) -> None:
+        row = repo.get_webauthn_credential(self.db, identifier)
+        if row is None or str(row.get("user_id")) != str(user_id):
+            raise AuthError("Hardware-Schlüssel nicht gefunden.")
+        repo.delete_webauthn_credential(self.db, identifier)
+
+    def rename_webauthn_credential(self, user_id: str, identifier: str, label: str) -> dict[str, Any]:
+        row = repo.get_webauthn_credential(self.db, identifier)
+        if row is None or str(row.get("user_id")) != str(user_id):
+            raise AuthError("Hardware-Schlüssel nicht gefunden.")
+        repo.update_webauthn_credential(self.db, identifier, label=str(label or ""))
+        return self._webauthn_public(repo.get_webauthn_credential(self.db, identifier) or {})
+
+    def reset_webauthn(self, user_id: str) -> dict[str, Any]:
+        """Admin-Reset: alle Hardware-Schlüssel eines Kontos entfernen."""
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        removed = repo.delete_webauthn_credentials_for_user(self.db, user_id)
+        repo.delete_user_sessions(self.db, user_id)
+        logger.warning(
+            "Hardware-Schlüssel durch Admin zurückgesetzt: %s (%d)", user.get("username"), removed
+        )
+        return public_user(repo.get_user(self.db, user_id) or {})
+
     def _start_session(self, user_id: str) -> tuple[str, str]:
         now = utcnow()
         token = secrets.token_urlsafe(32)
@@ -568,6 +849,7 @@ __all__ = [
     "ROLE_USER",
     "SESSION_COOKIE",
     "TotpRequired",
+    "WebAuthnRequired",
     "hash_password",
     "password_needs_rehash",
     "public_user",

@@ -7,6 +7,8 @@
   const hint = document.getElementById("login-hint");
   const totpField = document.getElementById("totp-field");
   const totpInput = document.getElementById("totp-input");
+  const webauthnHint = document.getElementById("webauthn-hint");
+  const passkeyButton = document.getElementById("passkey-login");
 
   const params = new URLSearchParams(window.location.search);
   // Nach erfolgreicher Anmeldung niemals zurück auf /login (sonst wirkt der
@@ -54,12 +56,84 @@
     errorLine.textContent = "";
   }
 
-  async function configure() {
-    try {
-      await S.api("/api/auth/status");
-    } catch (error) {
-      hint.textContent = labels.unavailable + ": " + error.message;
+  // --- Hardware-Schlüssel (FIDO2/WebAuthn) ---------------------------------
+  function b64urlToBytes(value) {
+    const text = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+    const pad = text.length % 4 ? "=".repeat(4 - (text.length % 4)) : "";
+    const binary = window.atob(text + pad);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
     }
+    return bytes;
+  }
+
+  function bytesToB64url(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let index = 0; index < bytes.length; index += 1) {
+      binary += String.fromCharCode(bytes[index]);
+    }
+    return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function publicKeyToJson(credential) {
+    const response = credential.response || {};
+    const result = {
+      id: credential.id,
+      rawId: bytesToB64url(credential.rawId),
+      type: credential.type || "public-key",
+      response: {},
+    };
+    ["clientDataJSON", "attestationObject", "authenticatorData", "signature"].forEach(function (name) {
+      if (response[name]) result.response[name] = bytesToB64url(response[name]);
+    });
+    if (response.userHandle) result.response.userHandle = bytesToB64url(response.userHandle);
+    return result;
+  }
+
+  function requestOptions(publicKey) {
+    const options = {
+      challenge: b64urlToBytes(publicKey.challenge),
+      rpId: publicKey.rpId,
+      timeout: publicKey.timeout || 60000,
+    };
+    if (publicKey.userVerification) options.userVerification = publicKey.userVerification;
+    if (publicKey.allowCredentials) {
+      options.allowCredentials = publicKey.allowCredentials.map(function (item) {
+        const descriptor = { type: item.type || "public-key", id: b64urlToBytes(item.id) };
+        if (item.transports) descriptor.transports = item.transports;
+        return descriptor;
+      });
+    }
+    return options;
+  }
+
+  function finishLogin(user) {
+    if (user && user.must_change_password) {
+      window.location.href = "/users";
+      return;
+    }
+    window.location.href = next;
+  }
+
+  async function runWebAuthn(started) {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      throw new Error(labels.webauthn);
+    }
+    if (webauthnHint) webauthnHint.classList.remove("hidden");
+    const publicKey = (started.options && started.options.publicKey) || {};
+    let credential;
+    try {
+      credential = await navigator.credentials.get({ publicKey: requestOptions(publicKey) });
+    } catch (error) {
+      throw new Error(labels.webauthn);
+    }
+    const result = await S.jsonPost("/api/auth/login/webauthn", {
+      challenge_id: started.challenge_id,
+      credential: publicKeyToJson(credential),
+    });
+    finishLogin(result && result.user);
   }
 
   form.addEventListener("submit", async function (event) {
@@ -85,11 +159,11 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (response && response.user && response.user.must_change_password) {
-        window.location.href = "/users";
+      if (response && response.next === "webauthn") {
+        await runWebAuthn(response);
         return;
       }
-      window.location.href = next;
+      finishLogin(response && response.user);
     } catch (error) {
       showLoginError(error.message);
     } finally {
@@ -99,6 +173,57 @@
       }
     }
   });
+
+  async function configure() {
+    try {
+      await S.api("/api/auth/status");
+    } catch (error) {
+      hint.textContent = labels.unavailable + ": " + error.message;
+    }
+  }
+
+  if (passkeyButton) {
+    passkeyButton.addEventListener("click", async function () {
+      clearError();
+      if (!window.PublicKeyCredential || !navigator.credentials) {
+        showError(S.t("login.passkey_unsupported"));
+        return;
+      }
+      const username = document.getElementById("username-input").value.trim();
+      passkeyButton.disabled = true;
+      try {
+        const started = await S.api("/api/auth/webauthn/passwordless/begin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: username || null }),
+        });
+        if (started && started.multi_user === false) {
+          finishLogin({});
+          return;
+        }
+        const publicKey = (started.options && started.options.publicKey) || {};
+        let credential;
+        try {
+          credential = await navigator.credentials.get({ publicKey: requestOptions(publicKey) });
+        } catch (error) {
+          throw new Error(S.t("login.passkey_failed"));
+        }
+        const result = await S.jsonPost("/api/auth/webauthn/passwordless/finish", {
+          challenge_id: started.challenge_id,
+          credential: publicKeyToJson(credential),
+        });
+        finishLogin(result && result.user);
+      } catch (error) {
+        showError(
+          error && error.name === "NotAllowedError"
+            ? S.t("login.passkey_failed")
+            : error.message || S.t("login.passkey_failed")
+        );
+      } finally {
+        passkeyButton.disabled = false;
+      }
+    });
+  }
 
   configure();
 })();

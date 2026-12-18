@@ -23,3 +23,19 @@ def test_i18n_endpoint_and_switch(client) -> None:
     assert "Recordings" in page.text
     login = client.get("/login")
     assert "Sign in" in login.text
+
+
+def test_theme_cookie_and_route(client) -> None:
+    # Standard: system (folgt prefers-color-scheme), als data-theme am <html>.
+    default = client.get("/")
+    assert 'data-theme="system"' in default.text
+    # Cookie steuert das gerenderte Theme (kein Aufblitzen).
+    client.cookies.set("smemo_theme", "light")
+    assert 'data-theme="light"' in client.get("/").text
+    client.cookies.clear()
+    # Umschalt-Route setzt das Cookie; unbekannte Werte fallen auf system zurück.
+    switched = client.get("/theme/dark?next=/", follow_redirects=False)
+    assert switched.status_code == 303
+    assert "smemo_theme=dark" in switched.headers.get("set-cookie", "")
+    bad = client.get("/theme/neon", follow_redirects=False)
+    assert "smemo_theme=system" in bad.headers.get("set-cookie", "")

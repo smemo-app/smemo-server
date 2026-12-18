@@ -13,6 +13,9 @@
       <label class="inline-check"><input type="checkbox" id="chat-fav-only" /> {{ t("index.fav_only") }}</label>
       <ul class="chat-list" id="chat-list"></ul>
       <p class="muted hidden" id="chat-list-empty">{{ t("chat.list_empty") }}</p>
+      <div class="chat-sidebar-foot">
+        <button type="button" class="button ghost" id="chat-skills-open">⚙️ {{ t("skills.open") }}</button>
+      </div>
     </aside>
 
     <div class="chat-main">
@@ -61,6 +64,46 @@
           <p class="error-line hidden" id="chat-error"></p>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="skills-modal" role="dialog" aria-modal="true" aria-labelledby="skills-modal-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <strong id="skills-modal-title">{{ t("skills.open") }}</strong>
+        <button type="button" class="button ghost" id="skills-close">{{ t("common.close") }}</button>
+      </header>
+      <p class="muted">
+        {{ t("skills.hint") }}
+        <code>{{ '{{skill:key}}' }}</code>{{ t("skills.hint2") }}
+      </p>
+      <p class="muted">{{ t("skills.manage_hint") }}</p>
+      <form id="skills-form" class="form" autocomplete="off">
+        <div class="grid-3">
+          <label>{{ t("skills.key") }}
+            <input type="text" id="skill-key" pattern="[a-z0-9][a-z0-9_-]{1,39}" maxlength="40" placeholder="z. B. buzzwords" />
+          </label>
+          <label>{{ t("skills.name") }}
+            <input type="text" id="skill-title" maxlength="120" />
+          </label>
+          <label>{{ t("skills.description") }}
+            <input type="text" id="skill-description" maxlength="300" />
+          </label>
+        </div>
+        <label>{{ t("skills.instruction") }}
+          <textarea id="skill-instruction" rows="4" maxlength="20000"></textarea>
+        </label>
+        <div class="row wrap">
+          <label class="inline-check hidden" id="skill-global-wrap">
+            <input type="checkbox" id="skill-global" /> {{ t("skills.global") }}
+          </label>
+          <button type="submit" class="button primary" id="skill-submit">{{ t("skills.submit") }}</button>
+          <button type="button" class="button ghost hidden" id="skill-cancel">{{ t("common.cancel") }}</button>
+          <span class="muted" id="skill-hint"></span>
+        </div>
+      </form>
+      <div class="panel-head"><h2>{{ t("skills.list") }}</h2></div>
+      <div id="skill-list" class="table-wrap"><p class="muted">{{ t("common.loading") }}</p></div>
     </div>
   </div>
 </section>

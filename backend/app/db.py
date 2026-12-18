@@ -146,6 +146,34 @@ CREATE TABLE IF NOT EXISTS login_events (
 CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_login_events_at ON login_events(at);
 
+-- Hardware-Schlüssel (FIDO2/WebAuthn) je Benutzer. Der Public Key ist kein
+-- Geheimnis; die Beschriftung wird pro Owner versiegelt.
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id            TEXT PRIMARY KEY,
+    user_id       TEXT NOT NULL,
+    owner_id      TEXT NOT NULL DEFAULT '',
+    credential_id TEXT NOT NULL UNIQUE,
+    public_key    TEXT NOT NULL,
+    aaguid        TEXT NOT NULL DEFAULT '',
+    sign_count    INTEGER NOT NULL DEFAULT 0,
+    transports    TEXT NOT NULL DEFAULT '',
+    label         TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    last_used_at  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_webauthn_credentials_user ON webauthn_credentials(user_id);
+
+-- Kurzlebige WebAuthn-Challenges (Registration/Login), JSON-encoded state.
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL DEFAULT '',
+    purpose    TEXT NOT NULL DEFAULT '',
+    state      TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
+
 -- Schlüssel-Hierarchie (Envelope-Verschlüsselung pro Owner/Objekt)
 CREATE TABLE IF NOT EXISTS keyrings (
     owner_id     TEXT PRIMARY KEY,

@@ -38,6 +38,8 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "folders": ("name",),
     "chat_messages": ("content", "reasoning", "attachments", "sources"),
     "custom_chat_skills": ("title", "description", "instruction"),
+    # Hardwareschlüssel: nur die Beschriftung (Gerätename) ist sensibel.
+    "webauthn_credentials": ("label",),
     # Farbige Tags (Plan 02): Bezeichnung versiegelt, Farbe nicht sensibel.
     "tags": ("label",),
     # Globale Personen (Plan 06): Name/Notiz versiegelt, kein Audio.

@@ -26,10 +26,10 @@
   let pollTimer = null;
   let searchTimer = null;
   // Datei-Baum: Ordner + Aufnahmen zusammen. Ordner sind standardmäßig offen;
-  // ``collapsed`` merkt sich nur die zugeklappten (bleibt beim Neuladen erhalten).
+  // der zugeklappte Zustand liegt im Cookie ``smemo_collapse`` (bleibt beim
+  // Neuladen und in neuen Sitzungen erhalten) – siehe ``S.getCollapse``.
   let folders = [];
   let sessions = [];
-  let collapsed = new Set();
   let selectedFolder = "";
   let dragSessionId = "";
 
@@ -366,7 +366,8 @@
   }
 
   function folderNode(folder, depth, map, byFolder, force) {
-    const open = force || !collapsed.has(folder.id);
+    const collapseKey = "folder:" + folder.id;
+    const open = force || !S.getCollapse(collapseKey);
     const wrap = S.el("div", { class: "tree-node" });
     const row = S.el("div", {
       class: "tree-row folder-row" + (selectedFolder === folder.id ? " selected" : ""),
@@ -378,7 +379,7 @@
       text: open ? "\u25be" : "\u25b8",
       onclick: function (event) {
         event.stopPropagation();
-        if (collapsed.has(folder.id)) collapsed.delete(folder.id); else collapsed.add(folder.id);
+        S.setCollapse(collapseKey, open);
         renderTree();
       },
     }));
@@ -411,7 +412,8 @@
   }
 
   function rootNode(items, force) {
-    const open = force || !collapsed.has("");
+    const collapseKey = "folder:root";
+    const open = force || !S.getCollapse(collapseKey);
     const wrap = S.el("div", { class: "tree-node" });
     const row = S.el("div", { class: "tree-row folder-row" });
     indent(row, 0);
@@ -421,7 +423,7 @@
       text: open ? "\u25be" : "\u25b8",
       onclick: function (event) {
         event.stopPropagation();
-        if (collapsed.has("")) collapsed.delete(""); else collapsed.add("");
+        S.setCollapse(collapseKey, open);
         renderTree();
       },
     }));
@@ -565,7 +567,7 @@
     try {
       const data = await S.jsonPost("/api/folders", { name: name.trim(), parent_id: parentId });
       if (data && data.folder) {
-        collapsed.delete(data.folder.id);
+        S.setCollapse("folder:" + data.folder.id, false);
         selectedFolder = data.folder.id;
       }
       S.toast(S.t("index.folder_created"), "ok");
@@ -722,6 +724,12 @@
     const analyze = document.getElementById("batch-analyze");
     const exportBtn = document.getElementById("batch-export");
     const remove = document.getElementById("batch-delete");
+    const selectAll = document.getElementById("batch-select-all");
+    if (selectAll) selectAll.addEventListener("click", function () {
+      sessions.forEach(function (session) { selected.add(session.id); });
+      renderTree();
+      updateBatchCount();
+    });
     if (reprocess) reprocess.addEventListener("click", function () {
       runBatch("/api/batch/reprocess", {}, function (data) { return data.started.length + " eingeplant."; });
     });

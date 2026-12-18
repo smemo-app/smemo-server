@@ -123,6 +123,24 @@ async def reset_user_totp(
     return {"ok": True, "user": user}
 
 
+@router.delete("/{user_id}/webauthn")
+async def reset_user_webauthn(
+    request: Request,
+    user_id: str,
+    _admin: None = Depends(require_admin),
+) -> dict:
+    """Admin-Reset der Hardware-Schlüssel (Gerät verloren)."""
+    ctx = context(request)
+    _require_enabled(request)
+    try:
+        user = ctx.auth.reset_webauthn(user_id)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Hardware-Schlüssel zurückgesetzt"
+    _log_admin_change(request, user, method="admin-webauthn-reset", reason=reason)
+    return {"ok": True, "user": user}
+
+
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
     request: Request,

@@ -18,6 +18,7 @@ from ..config import __version__ as app_version
 from ..i18n import DEFAULT_LANGUAGE, LANGUAGE_COOKIE, make_translator, normalize_language
 from ..security import extract_session_token
 from ..storage import is_valid_session_id
+from ..uiprefs import DEFAULT_THEME, THEME_COOKIE, THEME_COOKIE_MAX_AGE, normalize_theme
 from .deps import context, current_user, is_admin
 
 router = APIRouter(tags=["ui"])
@@ -44,10 +45,12 @@ def _templates(request: Request) -> Jinja2Templates:
 def _base_context(request: Request, page: str, **extra: object) -> dict:
     ctx = context(request)
     lang = str(getattr(request.state, "lang", DEFAULT_LANGUAGE))
+    theme = str(getattr(request.state, "theme", DEFAULT_THEME))
     return {
         "request": request,
         "page": page,
         "lang": lang,
+        "theme": theme,
         "t": make_translator(lang),
         "app_name": "Smemo",
         "app_version": app_version,
@@ -92,6 +95,20 @@ async def set_language(request: Request, code: str, next: str = "/") -> Redirect
         LANGUAGE_COOKIE,
         normalize_language(code),
         max_age=31536000,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@router.get("/theme/{code}")
+async def set_theme(request: Request, code: str, next: str = "/") -> RedirectResponse:
+    """Farbschema setzen (Cookie) und zurück zur vorherigen Seite."""
+    response = RedirectResponse(url=_safe_next(next), status_code=303)
+    response.set_cookie(
+        THEME_COOKIE,
+        normalize_theme(code),
+        max_age=THEME_COOKIE_MAX_AGE,
         samesite="lax",
         path="/",
     )

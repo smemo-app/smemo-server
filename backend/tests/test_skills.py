@@ -82,6 +82,34 @@ def test_builtin_key_is_reserved(skills_client: TestClient) -> None:
     assert response.status_code == 400
 
 
+def test_skill_update(skills_client: TestClient) -> None:
+    skills_client.post(
+        "/api/chat/skills",
+        json={"key": "buzz", "title": "Buzzwords", "instruction": "Keine Buzzwords."},
+    )
+    patched = skills_client.patch(
+        "/api/chat/skills/buzz",
+        json={"title": "Neu", "description": "Anders", "instruction": "Bitte ganz anders."},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["skill"]["title"] == "Neu"
+
+    listing = skills_client.get("/api/chat/skills").json()["skills"]
+    custom = [s for s in listing if s["key"] == "buzz"][0]
+    assert custom["title"] == "Neu"
+    assert custom["instruction"] == "Bitte ganz anders."
+
+    # Unbekannte und eingebaute Skills lassen sich nicht ändern.
+    assert skills_client.patch(
+        "/api/chat/skills/gibtsnicht",
+        json={"title": "X", "instruction": "egal egal"},
+    ).status_code == 400
+    assert skills_client.patch(
+        "/api/chat/skills/concise",
+        json={"title": "X", "instruction": "egal egal"},
+    ).status_code == 400
+
+
 def test_global_skill_requires_admin_and_is_visible(users_client: TestClient) -> None:
     users_client.post(
         "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
@@ -113,3 +141,35 @@ def test_global_skill_requires_admin_and_is_visible(users_client: TestClient) ->
     # Annas Liste enthält den globalen Skill.
     keys = {s["key"] for s in users_client.get("/api/chat/skills").json()["skills"]}
     assert "globby" in keys
+
+
+def test_patch_foreign_skill_forbidden(users_client: TestClient) -> None:
+    users_client.post(
+        "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+    )
+    csrf = {"X-CSRF-Token": users_client.cookies.get("smemo_csrf") or ""}
+    users_client.post(
+        "/api/users",
+        json={"username": "anna", "password": USER_PASSWORD, "role": "user"},
+        headers=csrf,
+    )
+    # Admin legt einen persönlichen Skill an (nicht global).
+    created = users_client.post(
+        "/api/chat/skills",
+        json={"key": "adminskill", "title": "Admin", "instruction": "Nur für Admin."},
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+
+    users_client.post("/api/auth/logout")
+    users_client.post("/api/auth/login", json={"username": "anna", "password": USER_PASSWORD})
+    anna_csrf = {"X-CSRF-Token": users_client.cookies.get("smemo_csrf") or ""}
+    # Anna sieht den fremden Skill nicht und darf ihn nicht ändern.
+    keys = {s["key"] for s in users_client.get("/api/chat/skills").json()["skills"]}
+    assert "adminskill" not in keys
+    denied = users_client.patch(
+        "/api/chat/skills/adminskill",
+        json={"title": "Geklaut", "instruction": "Böse Änderung."},
+        headers=anna_csrf,
+    )
+    assert denied.status_code == 403

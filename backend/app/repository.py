@@ -8,16 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import re
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from .crypto.errors import CryptoError
 from .db import Database
 from .db_crypto import sealed_columns
-from .utils import utcnow_iso
+from .utils import utcnow, utcnow_iso
 
 logger = logging.getLogger(__name__)
 
@@ -1332,8 +1334,191 @@ def get_custom_chat_skill(db: Database, key: str) -> dict[str, Any] | None:
     )
 
 
+def update_custom_chat_skill(
+    db: Database,
+    *,
+    key: str,
+    title: str,
+    description: str,
+    instruction: str,
+    is_global: bool,
+) -> dict[str, Any] | None:
+    """Eigenen Skill ändern (Besitzer bleibt erhalten, damit die Entschlüsselung passt)."""
+    row = db.query_one("SELECT owner_id FROM custom_chat_skills WHERE key = ?", (key,))
+    if row is None:
+        return None
+    owner_id = str(row.get("owner_id") or "") or None
+    db.execute(
+        """
+        UPDATE custom_chat_skills
+        SET title = ?, description = ?, instruction = ?, is_global = ?
+        WHERE key = ?
+        """,
+        (
+            _seal(db, "custom_chat_skills", "title", title, owner_id=owner_id),
+            _seal(db, "custom_chat_skills", "description", description, owner_id=owner_id),
+            _seal(db, "custom_chat_skills", "instruction", instruction, owner_id=owner_id),
+            int(bool(is_global)),
+            key,
+        ),
+    )
+    return get_custom_chat_skill(db, key)
+
+
 def delete_custom_chat_skill(db: Database, key: str) -> None:
     db.execute("DELETE FROM custom_chat_skills WHERE key = ?", (key,))
+
+
+# --- Hardware-Schlüssel (FIDO2/WebAuthn) ------------------------------------
+WEBAUTHN_CREDENTIAL_FIELDS = {"sign_count", "last_used_at", "label", "transports"}
+
+
+def create_webauthn_credential(
+    db: Database,
+    *,
+    user_id: str,
+    credential_id: str,
+    public_key: str,
+    aaguid: str = "",
+    sign_count: int = 0,
+    transports: str = "",
+    label: str = "",
+    credential_pk: str | None = None,
+) -> dict[str, Any]:
+    identifier = credential_pk or new_id()
+    now = utcnow_iso()
+    db.execute(
+        """
+        INSERT INTO webauthn_credentials (id, user_id, owner_id, credential_id,
+            public_key, aaguid, sign_count, transports, label, created_at, last_used_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            identifier,
+            str(user_id),
+            str(user_id),
+            str(credential_id),
+            str(public_key),
+            str(aaguid or ""),
+            int(sign_count or 0),
+            str(transports or ""),
+            _seal(db, "webauthn_credentials", "label", str(label or ""), owner_id=str(user_id)),
+            now,
+            "",
+        ),
+    )
+    return get_webauthn_credential(db, identifier) or {}
+
+
+def get_webauthn_credential(db: Database, identifier: str) -> dict[str, Any] | None:
+    return _open_row(
+        db, "webauthn_credentials",
+        db.query_one("SELECT * FROM webauthn_credentials WHERE id = ?", (str(identifier),)),
+    )
+
+
+def get_webauthn_credential_by_credential_id(
+    db: Database, credential_id: str
+) -> dict[str, Any] | None:
+    return _open_row(
+        db, "webauthn_credentials",
+        db.query_one(
+            "SELECT * FROM webauthn_credentials WHERE credential_id = ?", (str(credential_id),)
+        ),
+    )
+
+
+def list_webauthn_credentials(db: Database, user_id: str) -> list[dict[str, Any]]:
+    rows = db.query(
+        "SELECT * FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at",
+        (str(user_id),),
+    )
+    return _open_rows(db, "webauthn_credentials", rows)
+
+
+def list_all_webauthn_credentials(db: Database) -> list[dict[str, Any]]:
+    """Alle Schlüssel (für den passwortlosen Login ohne Benutzernamen)."""
+    rows = db.query("SELECT * FROM webauthn_credentials ORDER BY created_at")
+    return _open_rows(db, "webauthn_credentials", rows)
+
+
+def count_webauthn_credentials(db: Database, user_id: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM webauthn_credentials WHERE user_id = ?",
+        (str(user_id),),
+    )
+    return int((row or {}).get("total") or 0)
+
+
+def update_webauthn_credential(db: Database, identifier: str, **fields: Any) -> None:
+    updates = {key: value for key, value in fields.items() if key in WEBAUTHN_CREDENTIAL_FIELDS}
+    if not updates:
+        return
+    owner = str((db.query_one(
+        "SELECT user_id FROM webauthn_credentials WHERE id = ?", (str(identifier),)
+    ) or {}).get("user_id") or "")
+    updates = _seal_fields(db, "webauthn_credentials", updates, owner_id=owner or None)
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(
+        f"UPDATE webauthn_credentials SET {assignments} WHERE id = ?",
+        (*updates.values(), str(identifier)),
+    )
+
+
+def delete_webauthn_credential(db: Database, identifier: str) -> None:
+    db.execute("DELETE FROM webauthn_credentials WHERE id = ?", (str(identifier),))
+
+
+def delete_webauthn_credentials_for_user(db: Database, user_id: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM webauthn_credentials WHERE user_id = ?", (str(user_id),)
+    )
+    db.execute("DELETE FROM webauthn_credentials WHERE user_id = ?", (str(user_id),))
+    return int((row or {}).get("total") or 0)
+
+
+def create_webauthn_challenge(
+    db: Database,
+    *,
+    user_id: str,
+    purpose: str,
+    state: dict[str, Any],
+    ttl_seconds: int = 300,
+    challenge_pk: str | None = None,
+) -> str:
+    identifier = challenge_pk or new_id()
+    now = utcnow()
+    db.execute(
+        """
+        INSERT INTO webauthn_challenges (id, user_id, purpose, state, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            identifier,
+            str(user_id or ""),
+            str(purpose),
+            json.dumps(state, separators=(",", ":")),
+            now.isoformat(timespec="seconds"),
+            (now + timedelta(seconds=int(ttl_seconds))).isoformat(timespec="seconds"),
+        ),
+    )
+    return identifier
+
+
+def get_webauthn_challenge(db: Database, identifier: str) -> dict[str, Any] | None:
+    return db.query_one("SELECT * FROM webauthn_challenges WHERE id = ?", (str(identifier),))
+
+
+def delete_webauthn_challenge(db: Database, identifier: str) -> None:
+    db.execute("DELETE FROM webauthn_challenges WHERE id = ?", (str(identifier),))
+
+
+def purge_expired_webauthn_challenges(db: Database, now_iso: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM webauthn_challenges WHERE expires_at < ?", (str(now_iso),)
+    )
+    db.execute("DELETE FROM webauthn_challenges WHERE expires_at < ?", (str(now_iso),))
+    return int((row or {}).get("total") or 0)
 
 
 # --- Farbige Tags (Plan 02) -------------------------------------------------

@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
+from .. import webauthn as webauthn_util
 from ..audio import ffmpeg_available
 from ..auth import (
     CSRF_COOKIE,
@@ -24,6 +25,7 @@ from ..auth import (
     SESSION_COOKIE,
     AuthError,
     TotpRequired,
+    WebAuthnRequired,
 )
 from ..clientinfo import describe_client, ip_scope
 from ..config import __version__ as app_version
@@ -108,6 +110,27 @@ class TotpDisableRequest(BaseModel):
 
     password: str = Field(min_length=1, max_length=256)
     code: str | None = Field(default=None, max_length=16)
+
+
+class WebAuthnCredentialPayload(BaseModel):
+    """Browser-Antwort (``PublicKeyCredential``-JSON) für eine Zeremonie."""
+
+    challenge_id: str = Field(min_length=1, max_length=128)
+    credential: dict = Field(default_factory=dict)
+
+
+class WebAuthnRegisterFinish(WebAuthnCredentialPayload):
+    label: str = Field(default="", max_length=80)
+
+
+class WebAuthnRename(BaseModel):
+    label: str = Field(default="", max_length=80)
+
+
+class PasswordlessBegin(BaseModel):
+    """Passwortloser Login: Benutzername ist optional (Discoverable Credential)."""
+
+    username: str | None = Field(default=None, max_length=64)
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -302,9 +325,35 @@ async def login(request: Request, payload: LoginRequest) -> Response:
         return JSONResponse({"ok": True, "multi_user": False})
     # Fehlversuche je Client-IP begrenzen (ergänzt die Kontosperre am Konto).
     _check_auth_limit(request, "login")
+    rp_id = webauthn_util.rp_id_from(settings.public_origin_url, request)
     try:
         user, token, csrf = ctx.auth.login(
             payload.username or "", payload.password or "", totp_code=payload.totp
+        )
+    except WebAuthnRequired as exc:
+        # Passwort korrekt – nächster Schritt ist der Hardware-Schlüssel
+        # (kein Fehlversuch, keine Sperre).
+        try:
+            started = ctx.auth.begin_webauthn_login(exc.user_id, rp_id)
+        except AuthError as inner:
+            _log_login(
+                request,
+                username=payload.username or "",
+                success=False,
+                method="webauthn",
+                reason=str(inner),
+            )
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, detail=GENERIC_LOGIN_FAILED
+            ) from inner
+        return JSONResponse(
+            {
+                "ok": False,
+                "next": "webauthn",
+                "multi_user": True,
+                "challenge_id": started["challenge_id"],
+                "options": started["options"],
+            }
         )
     except AuthError as exc:
         reason = str(exc)
@@ -359,6 +408,99 @@ async def logout(request: Request) -> Response:
             logger.debug("Sitzung konnte nicht widerrufen werden", exc_info=True)
     response = JSONResponse({"ok": True})
     _clear_auth_cookies(response)
+    return response
+
+
+@public_router.post("/auth/login/webauthn")
+async def login_webauthn(request: Request, payload: WebAuthnCredentialPayload) -> Response:
+    """Zweiter Faktor: Hardware-Schlüssel prüfen und Sitzung anlegen."""
+    ctx = context(request)
+    settings = ctx.settings
+    if not settings.multi_user:
+        return JSONResponse({"ok": True, "multi_user": False})
+    _check_auth_limit(request, "login")
+    rp_id = webauthn_util.rp_id_from(settings.public_origin_url, request)
+    try:
+        user, token, csrf = ctx.auth.finish_webauthn_login(
+            payload.challenge_id, payload.credential, rp_id
+        )
+    except AuthError as exc:
+        _register_auth_failure(request, "login")
+        _log_login(request, success=False, method="webauthn", reason=str(exc))
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, detail=GENERIC_LOGIN_FAILED
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
+        logger.exception("WebAuthn-Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
+        _register_auth_failure(request, "login")
+        _log_login(request, success=False, method="webauthn", reason="Serverfehler")
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=SERVER_ERROR_LOGIN
+        ) from exc
+    _reset_auth_limit(request, "login")
+    _log_login(request, user=user, success=True, method="webauthn")
+    response = JSONResponse(
+        {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
+    )
+    _set_auth_cookies(response, request, token, csrf)
+    return response
+
+
+@public_router.post("/auth/webauthn/passwordless/begin")
+async def passwordless_begin(request: Request, payload: PasswordlessBegin) -> dict:
+    """Passwortlosen Login starten (Passkey)."""
+    ctx = context(request)
+    if not ctx.settings.multi_user:
+        return {"ok": True, "multi_user": False}
+    _check_auth_limit(request, "login")
+    rp_id = webauthn_util.rp_id_from(ctx.settings.public_origin_url, request)
+    try:
+        started = ctx.auth.begin_passwordless_login(payload.username or "", rp_id)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {
+        "challenge_id": started["challenge_id"],
+        "options": started["options"],
+    }
+
+
+@public_router.post("/auth/webauthn/passwordless/finish")
+async def passwordless_finish(
+    request: Request, payload: WebAuthnCredentialPayload
+) -> Response:
+    """Passwortlosen Login abschließen und Sitzung anlegen."""
+    ctx = context(request)
+    if not ctx.settings.multi_user:
+        return JSONResponse({"ok": True, "multi_user": False})
+    _check_auth_limit(request, "login")
+    rp_id = webauthn_util.rp_id_from(ctx.settings.public_origin_url, request)
+    try:
+        user, token, csrf = ctx.auth.finish_passwordless_login(
+            payload.challenge_id, payload.credential, rp_id
+        )
+    except AuthError as exc:
+        _register_auth_failure(request, "login")
+        _log_login(request, success=False, method="passkey", reason=str(exc))
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, detail=GENERIC_LOGIN_FAILED
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
+        logger.exception("Passkey-Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
+        _register_auth_failure(request, "login")
+        _log_login(request, success=False, method="passkey", reason="Serverfehler")
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=SERVER_ERROR_LOGIN
+        ) from exc
+    _reset_auth_limit(request, "login")
+    _log_login(request, user=user, success=True, method="passkey")
+    response = JSONResponse(
+        {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
+    )
+    _set_auth_cookies(response, request, token, csrf)
     return response
 
 
@@ -462,6 +604,71 @@ async def totp_disable(request: Request, payload: TotpDisableRequest) -> dict:
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return {"ok": True, **result}
+
+
+# -- Hardware-Schlüssel (FIDO2/WebAuthn, eigenes Konto) ----------------------
+@router.get("/auth/webauthn")
+async def webauthn_status(request: Request) -> dict:
+    """Registrierte Hardware-Schlüssel des eigenen Kontos."""
+    user = _account_user(request)
+    return context(request).auth.list_webauthn(str(user["id"]))
+
+
+@router.post("/auth/webauthn/register/begin")
+async def webauthn_register_begin(request: Request) -> dict:
+    """Registrierung starten (Options + Challenge für den Browser)."""
+    user = _account_user(request)
+    ctx = context(request)
+    rp_id = webauthn_util.rp_id_from(ctx.settings.public_origin_url, request)
+    try:
+        return ctx.auth.start_webauthn_registration(
+            str(user["id"]), str(user.get("username") or ""), rp_id
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/auth/webauthn/register/finish")
+async def webauthn_register_finish(
+    request: Request, payload: WebAuthnRegisterFinish
+) -> dict:
+    """Registrierung abschließen (Antwort prüfen und Schlüssel speichern)."""
+    user = _account_user(request)
+    ctx = context(request)
+    rp_id = webauthn_util.rp_id_from(ctx.settings.public_origin_url, request)
+    try:
+        credential = ctx.auth.finish_webauthn_registration(
+            str(user["id"]), payload.challenge_id, payload.credential, payload.label, rp_id
+        )
+    except (AuthError, webauthn_util.WebAuthnError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, "credential": credential}
+
+
+@router.patch("/auth/webauthn/{identifier}")
+async def webauthn_rename(
+    request: Request, identifier: str, payload: WebAuthnRename
+) -> dict:
+    """Hardware-Schlüssel umbenennen."""
+    user = _account_user(request)
+    try:
+        credential = context(request).auth.rename_webauthn_credential(
+            str(user["id"]), identifier, payload.label
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, "credential": credential}
+
+
+@router.delete("/auth/webauthn/{identifier}", status_code=status.HTTP_204_NO_CONTENT)
+async def webauthn_delete(request: Request, identifier: str) -> Response:
+    """Hardware-Schlüssel entfernen."""
+    user = _account_user(request)
+    try:
+        context(request).auth.delete_webauthn_credential(str(user["id"]), identifier)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/system/info")
