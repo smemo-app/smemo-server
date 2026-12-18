@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -31,6 +32,19 @@ class ChatMessage:
 
 
 @dataclass(slots=True)
+class ChatChunk:
+    """Ein Streaming-Stück einer Antwort.
+
+    ``reasoning`` enthält den „Denk“-Text von Reasoning-Modellen (falls der
+    Provider so etwas liefert und das Modell es ausgibt), ``content`` den
+    sichtbaren Antworttext.
+    """
+
+    content: str = ""
+    reasoning: str = ""
+
+
+@dataclass(slots=True)
 class LLMStatus:
     name: str
     available: bool
@@ -57,7 +71,24 @@ class LLMClient(Protocol):
     ) -> str:
         """Liefert die komplette Antwort (nicht gestreamt) als Text."""
 
+    def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+    ) -> AsyncIterator[ChatChunk]:
+        """Liefert die Antwort stückweise (inkl. Reasoning, falls vorhanden)."""
+
     async def aclose(self) -> None: ...
 
 
-__all__ = ["ChatImage", "ChatMessage", "LLMClient", "LLMError", "LLMStatus"]
+__all__ = [
+    "ChatChunk",
+    "ChatImage",
+    "ChatMessage",
+    "LLMClient",
+    "LLMError",
+    "LLMStatus",
+]

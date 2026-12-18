@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
@@ -85,7 +86,7 @@ def _validate_provider(request: Request, provider: str | None) -> str:
     return value
 
 
-def _chat_dict(request: Request, row: dict[str, Any]) -> dict[str, Any]:
+def _chat_dict(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(row.get("id")),
         "title": str(row.get("title") or DEFAULT_TITLE),
@@ -120,6 +121,7 @@ def _message_dict(chat_id: str, row: dict[str, Any]) -> dict[str, Any]:
         "id": str(row.get("id")),
         "role": str(row.get("role") or "user"),
         "content": str(row.get("content") or ""),
+        "reasoning": str(row.get("reasoning") or ""),
         "provider": str(row.get("provider") or ""),
         "model": str(row.get("model") or ""),
         "status": str(row.get("status") or "complete"),
@@ -142,6 +144,34 @@ def _attachment_dict(row: dict[str, Any]) -> dict[str, Any]:
         "created_at": str(row.get("created_at") or ""),
         "url": f"/api/chats/{chat_id}/attachments/{attachment_id}",
     }
+
+
+def _sse(payload: dict[str, Any]) -> str:
+    """Ein Ereignis als Server-Sent-Event formatieren."""
+    return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+
+
+def _serialize_event(chat_id: str, event: dict[str, Any]) -> dict[str, Any]:
+    """Service-Ereignis in die Client-Repräsentation übersetzen."""
+    kind = str(event.get("type") or "")
+    if kind == "thinking":
+        return {"type": "thinking", "delta": str(event.get("delta") or "")}
+    if kind == "content":
+        return {"type": "content", "delta": str(event.get("delta") or "")}
+    if kind == "done":
+        return {
+            "type": "done",
+            "chat": _chat_dict(event.get("chat") or {}),
+            "message": _message_dict(chat_id, event.get("message") or {}),
+        }
+    if kind == "error":
+        message = event.get("message")
+        return {
+            "type": "error",
+            "error": str(event.get("error") or ""),
+            "message": _message_dict(chat_id, message) if message else None,
+        }
+    return {"type": "user", "message": _message_dict(chat_id, event.get("message") or {})}
 
 
 # --- Modelle und Skills -----------------------------------------------------
@@ -229,7 +259,7 @@ async def list_chats(request: Request, search: str = "") -> dict:
     user_id = None if (user is None or is_admin(user)) else str(user.get("id") or "")
     rows = repo.list_chats(ctx.db, user_id=user_id)
     needle = search.strip().lower()
-    chats = [_chat_dict(request, row) for row in rows]
+    chats = [_chat_dict(row) for row in rows]
     if needle:
         chats = [
             item
@@ -251,7 +281,7 @@ async def create_chat(request: Request, payload: ChatCreate) -> dict:
         skills=dump_skills(payload.skills),
         user_id=session_owner_id(request),
     )
-    return {"chat": _chat_dict(request, chat)}
+    return {"chat": _chat_dict(chat)}
 
 
 @router.get("/chats/{chat_id}")
@@ -259,7 +289,7 @@ async def get_chat(request: Request, chat_id: str) -> dict:
     chat = _require_chat(request, chat_id)
     messages = repo.list_chat_messages(context(request).db, chat_id)
     return {
-        "chat": _chat_dict(request, chat),
+        "chat": _chat_dict(chat),
         "messages": [_message_dict(chat_id, row) for row in messages],
     }
 
@@ -277,7 +307,7 @@ async def update_chat(request: Request, chat_id: str, payload: ChatUpdate) -> di
     if payload.skills is not None:
         fields["skills"] = dump_skills(payload.skills)
     repo.update_chat(context(request).db, chat_id, **fields)
-    return {"chat": _chat_dict(request, _require_chat(request, chat_id))}
+    return {"chat": _chat_dict(_require_chat(request, chat_id))}
 
 
 @router.delete("/chats/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -307,10 +337,40 @@ async def send_message(request: Request, chat_id: str, payload: MessageCreate) -
     except LLMError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return {
-        "chat": _chat_dict(request, result.get("chat") or {}),
+        "chat": _chat_dict(result.get("chat") or {}),
         "user_message": _message_dict(chat_id, result.get("user_message") or {}),
         "assistant_message": _message_dict(chat_id, result.get("assistant_message") or {}),
     }
+
+
+@router.post("/chats/{chat_id}/messages/stream")
+async def stream_message(
+    request: Request, chat_id: str, payload: MessageCreate
+) -> StreamingResponse:
+    """Antwort als Server-Sent-Events streamen (optimistische UI, „Denken“)."""
+    _require_chat(request, chat_id)
+    ctx = context(request)
+
+    async def event_source():
+        try:
+            async for event in ctx.chat.stream_send(
+                chat_id,
+                content=payload.content,
+                provider=payload.provider or None,
+                model=payload.model or None,
+                attachment_ids=payload.attachments,
+            ):
+                yield _sse(_serialize_event(chat_id, event))
+        except KeyError as exc:
+            yield _sse({"type": "error", "error": str(exc), "message": None})
+        except LLMError as exc:
+            yield _sse({"type": "error", "error": str(exc), "message": None})
+
+    return StreamingResponse(
+        event_source(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/chats/{chat_id}/attachments", status_code=status.HTTP_201_CREATED)

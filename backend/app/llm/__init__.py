@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..config import Settings
-from .base import ChatImage, ChatMessage, LLMClient, LLMError, LLMStatus
+from .base import ChatChunk, ChatImage, ChatMessage, LLMClient, LLMError, LLMStatus
 from .catalog import (
     CAPABILITY_LABELS,
     CAPABILITY_ORDER,
@@ -29,6 +29,7 @@ def build_llm(settings: Settings) -> LLMClient:
 __all__ = [
     "CAPABILITY_LABELS",
     "CAPABILITY_ORDER",
+    "ChatChunk",
     "ChatImage",
     "ChatMessage",
     "LLMClient",

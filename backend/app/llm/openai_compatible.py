@@ -8,10 +8,13 @@ geloggt.
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
+
 import httpx
 
 from ..config import Settings
-from .base import ChatMessage, LLMError, LLMStatus
+from .base import ChatChunk, ChatMessage, LLMError, LLMStatus
 from .catalog import model_capabilities
 from .guard import is_local_llm_url
 
@@ -115,6 +118,79 @@ class OpenAICompatibleClient:
     async def capabilities(self, model: str | None = None) -> list[str]:
         """Fähigkeiten heuristisch aus dem Modellnamen ableiten (kein Probelauf)."""
         return model_capabilities("openai", (model or self.default_model or "").strip())
+
+    async def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+    ) -> AsyncIterator[ChatChunk]:
+        """Antwort stückweise über ``/chat/completions`` (``stream: true``).
+
+        ``num_ctx`` wird hier nicht unterstützt (nicht Teil des OpenAI-Protokolls).
+        Reasoning liefern manche Provider als ``delta.reasoning_content`` oder
+        ``delta.reasoning``.
+        """
+        allowed, reason = self._guard()
+        if not allowed:
+            raise LLMError(reason)
+        selected = (model or self.default_model).strip()
+        if not selected:
+            raise LLMError(
+                f"Kein Modell für Provider '{self.name}' konfiguriert "
+                "(SMEMO_REMOTE_LLM_MODEL oder im Template angeben)."
+            )
+        payload: dict[str, object] = {
+            "model": selected,
+            "messages": [_message_payload(item) for item in messages],
+            "stream": True,
+            "temperature": (
+                self.settings.ollama_temperature if temperature is None else temperature
+            ),
+        }
+        try:
+            async with self._client.stream(
+                "POST",
+                "/chat/completions",
+                json=payload,
+                headers=self._headers(),
+                timeout=httpx.Timeout(self.settings.remote_llm_timeout_seconds, connect=10.0),
+            ) as response:
+                if response.status_code in (401, 403):
+                    raise LLMError(
+                        f"Provider '{self.name}': API-Key fehlt oder ist ungültig "
+                        "(SMEMO_REMOTE_LLM_API_KEY)."
+                    )
+                if response.status_code >= 400:
+                    detail = (await response.aread()).decode("utf-8", "replace")[:400]
+                    raise LLMError(
+                        f"Provider '{self.name}' meldet {response.status_code}: {detail}"
+                    )
+                async for line in response.aiter_lines():
+                    text = line.strip()
+                    if not text or not text.startswith("data:"):
+                        continue
+                    data_text = text[len("data:") :].strip()
+                    if data_text == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(data_text)
+                    except ValueError:
+                        continue
+                    choices = data.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    content = delta.get("content") or ""
+                    if reasoning or content:
+                        yield ChatChunk(content=content, reasoning=reasoning)
+        except httpx.HTTPError as exc:
+            raise LLMError(
+                f"Provider '{self.name}' nicht erreichbar: {exc.__class__.__name__}: {exc}"
+            ) from exc
 
     # -- Chat ----------------------------------------------------------------
     async def chat(

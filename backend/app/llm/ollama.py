@@ -7,12 +7,12 @@ Ollama-Server (Default: Container ``smemo-ollama`` bzw. ``127.0.0.1:11434``).
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 
 import httpx
 
 from ..config import Settings
-from .base import ChatMessage, LLMError, LLMStatus
+from .base import ChatChunk, ChatMessage, LLMError, LLMStatus
 from .catalog import model_capabilities
 from .guard import is_local_llm_url
 
@@ -159,6 +159,68 @@ class OllamaClient:
         if not content.strip():
             raise LLMError("Ollama lieferte eine leere Antwort.")
         return content.strip()
+
+    async def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+    ) -> AsyncIterator[ChatChunk]:
+        """Antwort stückweise über ``/api/chat`` (``stream: true``) liefern.
+
+        Reasoning-Modelle melden ihren Denktext in ``message.thinking`` (ältere
+        Versionen ``message.reasoning``); dieser wird als ``ChatChunk.reasoning``
+        durchgereicht.
+        """
+        allowed, reason = self._guard()
+        if not allowed:
+            raise LLMError(reason)
+        payload = {
+            "model": model or self.settings.ollama_model,
+            "messages": [_message_payload(message) for message in messages],
+            "stream": True,
+            "options": {
+                "temperature": (
+                    self.settings.ollama_temperature if temperature is None else temperature
+                ),
+                "num_ctx": self.settings.ollama_num_ctx if num_ctx is None else num_ctx,
+            },
+        }
+        try:
+            async with self._client.stream(
+                "POST",
+                "/api/chat",
+                json=payload,
+                timeout=httpx.Timeout(self.settings.ollama_timeout_seconds, connect=10.0),
+            ) as response:
+                if response.status_code >= 400:
+                    detail = (await response.aread()).decode("utf-8", "replace")[:500].strip()
+                    raise LLMError(f"Ollama-Fehler {response.status_code}: {detail}")
+                async for line in response.aiter_lines():
+                    text = line.strip()
+                    if not text:
+                        continue
+                    try:
+                        data = json.loads(text)
+                    except ValueError:
+                        continue
+                    if data.get("error"):
+                        raise LLMError(str(data["error"]))
+                    message = data.get("message") or {}
+                    reasoning = (
+                        message.get("thinking") or message.get("reasoning") or ""
+                    )
+                    content = message.get("content") or ""
+                    if reasoning or content:
+                        yield ChatChunk(content=content, reasoning=reasoning)
+                    if data.get("done"):
+                        break
+        except httpx.HTTPError as exc:
+            raise LLMError(
+                f"Ollama nicht erreichbar: {exc.__class__.__name__}: {exc}"
+            ) from exc
 
     async def pull_model(
         self, name: str, *, progress: Callable[[dict], None] | None = None

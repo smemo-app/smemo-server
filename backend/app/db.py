@@ -227,6 +227,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     role        TEXT NOT NULL,
     content     TEXT NOT NULL DEFAULT '',
+    reasoning   TEXT NOT NULL DEFAULT '',
     provider    TEXT NOT NULL DEFAULT '',
     model       TEXT NOT NULL DEFAULT '',
     status      TEXT NOT NULL DEFAULT 'complete',
@@ -377,6 +378,13 @@ class Database:
         profile_columns = {row["name"] for row in self.query("PRAGMA table_info(voice_profiles)")}
         if "user_id" not in profile_columns:
             self.execute("ALTER TABLE voice_profiles ADD COLUMN user_id TEXT")
+
+        # Chat-Nachrichten: Reasoning-Text („Denken“) nachrüsten.
+        message_columns = {row["name"] for row in self.query("PRAGMA table_info(chat_messages)")}
+        if message_columns and "reasoning" not in message_columns:
+            self.execute(
+                "ALTER TABLE chat_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT ''"
+            )
 
         # Indizes auf Migrations-Spalten erst hier anlegen: ältere Datenbanken
         # kennen ``user_id`` noch nicht, ``CREATE INDEX`` würde sonst mit

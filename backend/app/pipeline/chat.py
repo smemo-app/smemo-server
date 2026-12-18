@@ -15,6 +15,7 @@ import asyncio
 import base64
 import json
 import logging
+from collections.abc import AsyncIterator
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -192,6 +193,131 @@ class ChatService:
             "chat": repo.get_chat(self.db, chat_id),
             "user_message": user_message,
             "assistant_message": assistant,
+        }
+
+    # -- Streaming -----------------------------------------------------------
+    async def stream_send(
+        self,
+        chat_id: str,
+        *,
+        content: str,
+        provider: str | None = None,
+        model: str | None = None,
+        attachment_ids: list[str] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Wie :meth:`send`, liefert die Antwort aber stückweise (Events).
+
+        Ereignisse: ``user`` (gespeicherte Nutzernachricht), ``thinking`` (Delta
+        des Denktexts), ``content`` (Antwort-Delta), ``done``/``error``. Der
+        Denktext wird mitgespeichert, damit er im UI ein-/ausblendbar bleibt.
+        """
+        chat = repo.get_chat(self.db, chat_id)
+        if chat is None:
+            raise KeyError("Chat nicht gefunden.")
+
+        text = (content or "").strip()
+        attachment_ids = [str(item) for item in (attachment_ids or []) if str(item).strip()]
+        if not text and not attachment_ids:
+            raise LLMError("Bitte eine Nachricht eingeben.")
+
+        provider_name = self.llm.resolve_name(provider or chat.get("provider") or None)
+        self._guard_provider(provider_name)
+        active_model = (model or chat.get("model") or "").strip() or self.llm.default_model(
+            provider_name
+        )
+
+        attachments = self._load_attachments(chat_id, attachment_ids)
+        images = [item for item in attachments if item.get("kind") == "image"]
+        if images:
+            caps = await self.llm.capabilities(provider_name, active_model)
+            if "vision" not in caps:
+                raise LLMError(
+                    f"Das Modell '{active_model}' kann keine Bilder verarbeiten. "
+                    "Bitte ein Modell mit Bildverständnis wählen."
+                )
+            if len(images) > MAX_IMAGES:
+                raise LLMError(f"Höchstens {MAX_IMAGES} Bilder je Nachricht.")
+
+        history = repo.list_chat_messages(self.db, chat_id)
+        system_prompt = self._system_prompt(chat)
+        user_message = repo.add_chat_message(
+            self.db,
+            chat_id=chat_id,
+            role="user",
+            content=text,
+            provider=provider_name,
+            model=active_model,
+            attachments=json.dumps(self._attachment_meta(attachments), ensure_ascii=False),
+        )
+        if attachments:
+            repo.attach_files_to_message(
+                self.db,
+                chat_id=chat_id,
+                message_id=str(user_message["id"]),
+                attachment_ids=[str(item["id"]) for item in attachments],
+            )
+        yield {"type": "user", "message": user_message}
+
+        messages = self._build_messages(system_prompt, history, text, images)
+        reasoning_parts: list[str] = []
+        content_parts: list[str] = []
+        try:
+            async for chunk in self.llm.chat_stream(
+                messages, provider=provider_name, model=active_model
+            ):
+                if chunk.reasoning:
+                    reasoning_parts.append(chunk.reasoning)
+                    yield {"type": "thinking", "delta": chunk.reasoning}
+                if chunk.content:
+                    content_parts.append(chunk.content)
+                    yield {"type": "content", "delta": chunk.content}
+        except LLMError as exc:
+            assistant = repo.add_chat_message(
+                self.db,
+                chat_id=chat_id,
+                role="assistant",
+                content="".join(content_parts),
+                reasoning="".join(reasoning_parts),
+                provider=provider_name,
+                model=active_model,
+                status="failed",
+                error=str(exc),
+            )
+            repo.touch_chat(self.db, chat_id)
+            logger.warning("Chat %s: Streaming fehlgeschlagen: %s", chat_id, exc)
+            yield {"type": "error", "error": str(exc), "message": assistant}
+            return
+        except BaseException:
+            # Verbindungsabbruch/Abbruch: Teilergebnis dennoch sichern.
+            if content_parts or reasoning_parts:
+                repo.add_chat_message(
+                    self.db,
+                    chat_id=chat_id,
+                    role="assistant",
+                    content="".join(content_parts),
+                    reasoning="".join(reasoning_parts),
+                    provider=provider_name,
+                    model=active_model,
+                )
+                repo.touch_chat(self.db, chat_id)
+            raise
+
+        assistant = repo.add_chat_message(
+            self.db,
+            chat_id=chat_id,
+            role="assistant",
+            content="".join(content_parts),
+            reasoning="".join(reasoning_parts),
+            provider=provider_name,
+            model=active_model,
+        )
+        self._maybe_title(chat, text, images)
+        repo.update_chat(self.db, chat_id, provider=provider_name, model=active_model)
+        repo.touch_chat(self.db, chat_id)
+        yield {
+            "type": "done",
+            "chat": repo.get_chat(self.db, chat_id),
+            "message": assistant,
         }
 
     # -- Helfer --------------------------------------------------------------

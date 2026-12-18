@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -140,3 +141,51 @@ def test_catalog_capability_detection() -> None:
         "text",
         "vision",
     ]
+
+
+def _stream_events(client, chat_id: str, content: str) -> list[dict]:
+    with client.stream(
+        "POST", f"/api/chats/{chat_id}/messages/stream", json={"content": content}
+    ) as response:
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/event-stream")
+        return [
+            json.loads(line[len("data: ") :])
+            for line in response.iter_lines()
+            if line.startswith("data: ")
+        ]
+
+
+def test_stream_message_yields_events_and_persists_reasoning(client) -> None:
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    events = _stream_events(client, chat_id, "Hallo")
+
+    types = [event["type"] for event in events]
+    assert types[0] == "user"
+    assert "thinking" in types
+    assert "content" in types
+    assert types[-1] == "done"
+
+    detail = client.get(f"/api/chats/{chat_id}").json()
+    assert len(detail["messages"]) == 2
+    assistant = detail["messages"][-1]
+    assert assistant["role"] == "assistant"
+    assert assistant["content"]
+    assert assistant["reasoning"]  # Denktext bleibt gespeichert (ein-/ausblendbar)
+
+
+def test_reasoning_is_sealed_in_db(client, settings) -> None:
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    _stream_events(client, chat_id, "Hallo")
+
+    connection = sqlite3.connect(str(settings.db_path))
+    try:
+        row = connection.execute(
+            "SELECT reasoning FROM chat_messages WHERE role = 'assistant'"
+        ).fetchone()
+    finally:
+        connection.close()
+    assert row is not None
+    assert "überlege" not in (row[0] or "")
+    assert (row[0] or "").startswith("{")
+

@@ -14,7 +14,15 @@
     search: "",
     searchTimer: null,
     busy: false,
+    streaming: false,
+    renderQueued: false,
   };
+
+  const THINKING_KEY = "smemo.chat.showThinking";
+
+  function showThinking() {
+    return !!(els.showThinking && els.showThinking.checked);
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -46,6 +54,14 @@
     els.caps = $("chat-caps");
     els.skills = $("chat-skills");
     els.error = $("chat-error");
+    els.showThinking = $("chat-show-thinking");
+
+    // „Denken anzeigen“ ist eine reine Anzeige-Einstellung (localStorage).
+    try {
+      els.showThinking.checked = window.localStorage.getItem(THINKING_KEY) === "1";
+    } catch (error) {
+      els.showThinking.checked = false;
+    }
 
     bindEvents();
     loadModels()
@@ -75,6 +91,15 @@
       if (file) uploadAttachment(file);
     });
     els.send.addEventListener("click", send);
+    els.showThinking.addEventListener("change", function () {
+      try {
+        window.localStorage.setItem(THINKING_KEY, els.showThinking.checked ? "1" : "0");
+      } catch (error) {
+        /* localStorage kann blockiert sein – dann gilt nur die Sitzung. */
+      }
+      // Sichtbarkeit von vergangenem und laufendem Denktext sofort anwenden.
+      renderMessages();
+    });
     els.input.addEventListener("keydown", function (event) {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         event.preventDefault();
@@ -247,6 +272,12 @@
   function renderMessage(message) {
     const isUser = message.role === "user";
     const bubble = S.el("div", { class: "chat-bubble " + (isUser ? "user" : "assistant") });
+
+    // „Denken“ nur zeigen, wenn eingeschaltet (wirkt für vergangene und neue).
+    if (!isUser && message.reasoning && showThinking()) {
+      bubble.append(renderReasoning(message.reasoning, message.status === "streaming"));
+    }
+
     const body = S.el("div", { class: "chat-bubble-body" });
     if (isUser) {
       body.classList.add("plain");
@@ -254,6 +285,14 @@
     } else if (message.status === "failed") {
       body.classList.add("plain");
       body.textContent = "⚠️ " + (message.error || "Antwort fehlgeschlagen.");
+    } else if (message.status === "streaming") {
+      body.classList.add("plain");
+      if (message.content) {
+        body.textContent = message.content;
+        body.append(S.el("span", { class: "chat-cursor", text: "▍" }));
+      } else {
+        body.append(S.el("span", { class: "chat-typing", text: "denkt nach …" }));
+      }
     } else {
       body.append(S.renderMarkdown(message.content || ""));
     }
@@ -271,6 +310,16 @@
       bubble.append(S.el("span", { class: "chat-bubble-model muted", text: message.model }));
     }
     return bubble;
+  }
+
+  function renderReasoning(text, streaming) {
+    const details = S.el("details", {
+      class: "chat-thinking" + (streaming ? " streaming" : ""),
+      open: streaming ? "" : null,
+    });
+    details.append(S.el("summary", { text: streaming ? "Denkt nach …" : "Denken" }));
+    details.append(S.el("pre", { class: "chat-thinking-text", text: text }));
+    return details;
   }
 
   function renderAttachment(attachment) {
@@ -455,45 +504,161 @@
     });
   }
 
-  // --- Senden ---------------------------------------------------------------
+  // --- Senden (optimistisch + Streaming) ------------------------------------
+  function scheduleRender() {
+    if (state.renderQueued) return;
+    state.renderQueued = true;
+    requestAnimationFrame(function () {
+      state.renderQueued = false;
+      renderMessages();
+    });
+  }
+
+  function csrfToken() {
+    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  // POST mit Server-Sent-Events: liest den Antwortstrom und ruft ``onEvent``
+  // für jedes Ereignis auf. (S.api parst JSON und ist für SSE nicht geeignet.)
+  async function streamChat(path, payload, onEvent) {
+    const headers = { "Content-Type": "application/json" };
+    const token = csrfToken();
+    if (token) headers["X-CSRF-Token"] = token;
+    const response = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers,
+      body: JSON.stringify(payload),
+    });
+    if (response.status === 401) {
+      window.location.href =
+        "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+      throw new Error("Anmeldung erforderlich");
+    }
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(function () {
+        return {};
+      });
+      throw new Error((data && data.detail) || "Serverfehler (" + response.status + ").");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      buffer += decoder.decode(step.value, { stream: true });
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+        const chunk = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const line = chunk.split("\n").find(function (item) {
+          return item.indexOf("data: ") === 0;
+        });
+        if (!line) continue;
+        try {
+          onEvent(JSON.parse(line.slice(6)));
+        } catch (error) {
+          /* unvollständige/ungültige Zeile ignorieren */
+        }
+      }
+    }
+  }
+
+  function replaceMessage(target, replacement) {
+    const index = state.messages.indexOf(target);
+    if (index === -1 || !replacement) return;
+    state.messages[index] = replacement;
+  }
+
   async function send() {
     if (!state.current || state.busy) return;
     const content = els.input.value.trim();
-    if (!content && !state.pending.length) {
+    const pending = state.pending.slice();
+    if (!content && !pending.length) {
       showError(new Error("Bitte eine Nachricht eingeben."));
       return;
     }
     const selected = currentModel();
+    const chatId = state.current.id;
+    clearError();
+
+    // Optimistisch: eigene Nachricht sofort, Antwort als „denkt nach …“.
+    const optimistic = {
+      id: "pending-user",
+      role: "user",
+      content: content,
+      reasoning: "",
+      status: "complete",
+      error: "",
+      created_at: "",
+      attachments: pending.map(function (item) {
+        return item;
+      }),
+    };
+    const placeholder = {
+      id: "pending-assistant",
+      role: "assistant",
+      content: "",
+      reasoning: "",
+      status: "streaming",
+      error: "",
+      model: selected.model,
+      created_at: "",
+      attachments: [],
+    };
+    state.messages.push(optimistic, placeholder);
+    state.pending = [];
+    els.input.value = "";
+    els.input.style.height = "auto";
+    renderPending();
     state.busy = true;
     els.send.disabled = true;
-    els.send.textContent = "Sendet …";
-    clearError();
+    els.send.textContent = "Antwortet …";
+    renderMessages();
+
     try {
-      const data = await S.jsonPost(
-        "/api/chats/" + encodeURIComponent(state.current.id) + "/messages",
+      await streamChat(
+        "/api/chats/" + encodeURIComponent(chatId) + "/messages/stream",
         {
           content: content,
           provider: selected.provider,
           model: selected.model,
-          attachments: state.pending.map(function (item) {
+          attachments: pending.map(function (item) {
             return item.id;
           }),
+        },
+        function (event) {
+          if (event.type === "user") {
+            optimistic.id = event.message.id;
+            optimistic.attachments = event.message.attachments || [];
+          } else if (event.type === "thinking") {
+            placeholder.reasoning += event.delta;
+          } else if (event.type === "content") {
+            placeholder.content += event.delta;
+          } else if (event.type === "done") {
+            replaceMessage(placeholder, event.message);
+            state.current = event.chat || state.current;
+          } else if (event.type === "error") {
+            placeholder.status = "failed";
+            placeholder.error = event.error || "Antwort fehlgeschlagen.";
+            if (event.message) replaceMessage(placeholder, event.message);
+          }
+          scheduleRender();
         }
       );
-      state.messages.push(data.user_message, data.assistant_message);
-      state.pending = [];
-      els.input.value = "";
-      els.input.style.height = "auto";
-      renderPending();
-      renderMessages();
-      renderChatMeta();
-      await loadChats();
     } catch (error) {
+      placeholder.status = "failed";
+      placeholder.error = error.message || String(error);
       showError(error);
     } finally {
       state.busy = false;
       els.send.disabled = false;
       els.send.textContent = "Senden";
+      renderMessages();
+      renderChatMeta();
+      loadChats();
     }
   }
 

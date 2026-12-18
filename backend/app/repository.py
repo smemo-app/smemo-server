@@ -916,6 +916,7 @@ def add_chat_message(
     chat_id: str,
     role: str,
     content: str = "",
+    reasoning: str = "",
     provider: str = "",
     model: str = "",
     status: str = "complete",
@@ -927,15 +928,16 @@ def add_chat_message(
     owner = chat_owner(db, chat_id)
     db.execute(
         """
-        INSERT INTO chat_messages (id, chat_id, role, content, provider, model, status,
-                                   error, attachments, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO chat_messages (id, chat_id, role, content, reasoning, provider, model,
+                                   status, error, attachments, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
             chat_id,
             role,
             _seal(db, "chat_messages", "content", content, owner_id=owner),
+            _seal(db, "chat_messages", "reasoning", reasoning, owner_id=owner),
             provider,
             model,
             status,
@@ -971,15 +973,17 @@ def finish_chat_message(
     *,
     status: str,
     content: str = "",
+    reasoning: str = "",
     error: str = "",
 ) -> None:
     row = db.query_one("SELECT chat_id FROM chat_messages WHERE id = ?", (message_id,))
     owner = chat_owner(db, str((row or {}).get("chat_id") or "") or None)
     db.execute(
-        "UPDATE chat_messages SET status = ?, content = ?, error = ? WHERE id = ?",
+        "UPDATE chat_messages SET status = ?, content = ?, reasoning = ?, error = ? WHERE id = ?",
         (
             status,
             _seal(db, "chat_messages", "content", content, owner_id=owner),
+            _seal(db, "chat_messages", "reasoning", reasoning, owner_id=owner),
             str(error or "")[:2000],
             message_id,
         ),

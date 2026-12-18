@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from .base import ChatMessage, LLMStatus
+from collections.abc import AsyncIterator
+
+from .base import ChatChunk, ChatMessage, LLMStatus
 
 
 class MockLLM:
@@ -18,14 +20,7 @@ class MockLLM:
     async def capabilities(self, model: str | None = None) -> list[str]:
         return ["text"]
 
-    async def chat(
-        self,
-        messages: list[ChatMessage],
-        *,
-        model: str | None = None,
-        temperature: float | None = None,
-        num_ctx: int | None = None,
-    ) -> str:
+    def _reply(self, messages: list[ChatMessage]) -> str:
         prompt = messages[-1].content if messages else ""
         excerpt = " ".join(prompt.split())[:200]
         return (
@@ -40,6 +35,30 @@ class MockLLM:
             "- [ ] `SMEMO_OLLAMA_MODEL` auf das vorhandene Modell setzen.\n\n"
             f"### Prompt-Auszug\n{excerpt}\n"
         )
+
+    async def chat(
+        self,
+        messages: list[ChatMessage],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+    ) -> str:
+        return self._reply(messages)
+
+    async def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        model: str | None = None,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+    ) -> AsyncIterator[ChatChunk]:
+        """Demo-Streaming: erst ein „Denk“-Text, dann die Antwort in Häppchen."""
+        yield ChatChunk(reasoning="(Demo) Ich überlege kurz … ")
+        reply = self._reply(messages)
+        for start in range(0, len(reply), 40):
+            yield ChatChunk(content=reply[start : start + 40])
 
     async def aclose(self) -> None:
         return None

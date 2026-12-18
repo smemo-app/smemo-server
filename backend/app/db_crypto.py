@@ -34,7 +34,7 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "custom_prompts": ("title", "description", "body"),
     # Chats werden wie Audios/Auswertungen verschlüsselt (Titel, Inhalte, Anhänge).
     "chats": ("title",),
-    "chat_messages": ("content", "attachments"),
+    "chat_messages": ("content", "reasoning", "attachments"),
     "custom_chat_skills": ("title", "description", "instruction"),
     # 2FA-Secret wird mit dem User-KEK versiegelt (kein Klartext in der DB).
     "users": ("totp_secret",),

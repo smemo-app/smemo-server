@@ -11,11 +11,11 @@ starken Remote-Modell laufen und die Aufgabenliste mit dem lokalen Modell.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from ..config import Settings
-from .base import ChatMessage, LLMClient, LLMError, LLMStatus
+from .base import ChatChunk, ChatMessage, LLMClient, LLMError, LLMStatus
 from .catalog import annotate_models, model_capabilities, suggested_models
 from .mock import MockLLM
 from .ollama import OllamaClient
@@ -152,6 +152,23 @@ class LLMRouter:
     ) -> str:
         client = self.get(provider)
         return await client.chat(
+            messages,
+            model=(model or "").strip() or None,
+            temperature=temperature,
+            num_ctx=num_ctx,
+        )
+
+    def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
+        num_ctx: int | None = None,
+    ) -> AsyncIterator[ChatChunk]:
+        client = self.get(provider)
+        return client.chat_stream(
             messages,
             model=(model or "").strip() or None,
             temperature=temperature,
