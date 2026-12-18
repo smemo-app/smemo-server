@@ -204,23 +204,26 @@ _DOC_RELS = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="{_W_NS}">
 <w:docDefaults><w:rPrDefault><w:rPr>
-<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/>
+<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:color w:val="1F2933"/>
 </w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>
-<w:spacing w:after="120" w:line="276" w:lineRule="auto"/>
+<w:spacing w:after="140" w:line="276" w:lineRule="auto"/>
 </w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
 <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/>
-<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/></w:pPr>
-<w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
+<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="200" w:before="60"/></w:pPr>
+<w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="1F3A5F"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Meta"><w:name w:val="Meta"/>
+<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr>
+<w:rPr><w:color w:val="6B7280"/><w:sz w:val="18"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/>
-<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="280" w:after="120"/>
-<w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style>
+<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="320" w:after="120"/>
+<w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/><w:color w:val="2E5B9A"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/>
-<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="100"/>
-<w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
+<w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="260" w:after="100"/>
+<w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/><w:color w:val="3A4A5F"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/>
 <w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="200" w:after="80"/>
-<w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style>
+<w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/><w:color w:val="4A5568"/></w:rPr></w:style>
 </w:styles>"""
 
 
@@ -238,6 +241,8 @@ def _w_paragraph(block: Block) -> str:
         style = '<w:pStyle w:val="Title"/>'
     elif block.kind == "heading":
         style = f'<w:pStyle w:val="Heading{min(3, max(1, block.level))}"/>'
+    elif block.kind == "meta":
+        style = '<w:pStyle w:val="Meta"/>'
     elif block.kind == "bullet":
         indent = '<w:ind w:left="360" w:hanging="180"/>'
         prefix = "• "
@@ -338,7 +343,7 @@ def _pdf_literal(text: str) -> str:
 
 
 def _pdf_from_blocks(blocks: list[Block]) -> bytes:
-    """Rendert Dokument-Blöcke als PDF (A4, Helvetica, automatischer Umbruch)."""
+    """Rendert Dokument-Blöcke als PDF (A4, Helvetica, Farben, Seitenfuß)."""
     pages: list[list[str]] = []
     ops: list[str] = []
     y = _PAGE_HEIGHT - _MARGIN
@@ -350,16 +355,24 @@ def _pdf_from_blocks(blocks: list[Block]) -> bytes:
         y = _PAGE_HEIGHT - _MARGIN
 
     def write(
-        text: str, size: float, bold: bool, *, x: float = _MARGIN, gap: float = 0.0
+        text: str,
+        size: float,
+        bold: bool,
+        *,
+        color: tuple[float, float, float] = (0.12, 0.16, 0.21),
+        x: float = _MARGIN,
+        gap: float = 0.0,
     ) -> None:
         nonlocal y
         leading = size * 1.45
+        red, green, blue = color
         for index, line in enumerate(_wrap_pdf(text, size, bold, _PAGE_WIDTH - _MARGIN - x)):
             if index == 0 and gap:
                 y -= gap
             if y - leading < _MARGIN:
                 flush()
             font = "F2" if bold else "F1"
+            ops.append(f"{red:.3f} {green:.3f} {blue:.3f} rg")
             ops.append(
                 f"BT /{font} {size:.1f} Tf 1 0 0 1 {x:.2f} {y:.2f} "
                 f"Tm ({_pdf_literal(line)}) Tj ET"
@@ -368,29 +381,44 @@ def _pdf_from_blocks(blocks: list[Block]) -> bytes:
 
     for block in blocks:
         if block.kind == "title":
-            write(block.text, 18.0, True)
-            y -= 6
+            write(block.text, 20.0, True, color=(0.12, 0.23, 0.37))
+            y -= 4
+            ops.append("0.36 0.62 1.0 RG 1.2 w")
+            ops.append(f"{_MARGIN:.2f} {y:.2f} m {_PAGE_WIDTH - _MARGIN:.2f} {y:.2f} l S")
+            y -= 16
         elif block.kind == "heading":
-            y -= 8
-            write(block.text, 13.5 if block.level <= 1 else 12.0, True)
+            y -= 10
+            write(
+                block.text,
+                14.0 if block.level <= 1 else 12.0,
+                True,
+                color=(0.18, 0.36, 0.60),
+            )
             y -= 2
         elif block.kind == "meta":
-            write(block.text, 9.5, False)
+            write(block.text, 9.5, False, color=(0.42, 0.45, 0.50))
         elif block.kind in {"bullet", "number"}:
-            prefix = "•  " if block.kind == "bullet" else ""
-            write(prefix + block.text, 11.0, False, x=_MARGIN + 14)
+            prefix = "\u2022  " if block.kind == "bullet" else ""
+            write(prefix + block.text, 11.0, False, x=_MARGIN + 16)
         elif block.kind == "rule":
             if y - 16 < _MARGIN:
                 flush()
-            ops.append(
-                f"{_MARGIN:.2f} {y:.2f} m {_PAGE_WIDTH - _MARGIN:.2f} {y:.2f} l S"
-            )
-            y -= 18
+            ops.append("0.82 0.84 0.86 RG 0.6 w")
+            ops.append(f"{_MARGIN:.2f} {y:.2f} m {_PAGE_WIDTH - _MARGIN:.2f} {y:.2f} l S")
+            y -= 16
         else:
             write(block.text, 11.0, False)
             y -= 2
     if ops or not pages:
         pages.append(ops)
+
+    total = len(pages)
+    for index, page in enumerate(pages):
+        footer = f"Smemo \u00b7 Seite {index + 1} von {total}"
+        page.append("0.50 0.53 0.56 rg")
+        page.append(
+            f"BT /F1 8 Tf 1 0 0 1 {_MARGIN:.2f} 30 Tm ({_pdf_literal(footer)}) Tj ET"
+        )
     return _pdf_objects(["\n".join(page) for page in pages])
 
 
