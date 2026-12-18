@@ -16,6 +16,9 @@
   const filterFav = document.getElementById("filter-fav");
   const filterSort = document.getElementById("filter-sort");
   const filterCount = document.getElementById("filter-count");
+  const batchCount = document.getElementById("batch-count");
+  const batchTemplate = document.getElementById("batch-template");
+  const selected = new Set();
   let pollTimer = null;
   let searchTimer = null;
 
@@ -122,7 +125,17 @@
       return;
     }
     const table = S.el("table");
+    const selectAll = S.el("input", {
+      type: "checkbox", title: "Alle auswählen",
+      onChange: function () {
+        if (selectAll.checked) sessions.forEach(function (s) { selected.add(s.id); });
+        else selected.clear();
+        renderSessions(sessions);
+        updateBatchCount();
+      },
+    });
     const header = S.el("tr", {},
+      S.el("th", {}, selectAll),
       S.el("th", { text: "Titel" }),
       S.el("th", { text: "Status" }),
       S.el("th", { text: "Dauer" }),
@@ -151,6 +164,13 @@
         })
       );
       body.appendChild(S.el("tr", {},
+        S.el("td", {}, S.el("input", {
+          type: "checkbox", checked: selected.has(session.id) ? "checked" : null,
+          onChange: function (event) {
+            if (event.target.checked) selected.add(session.id); else selected.delete(session.id);
+            updateBatchCount();
+          },
+        })),
         S.el("td", {},
           S.el("div", { class: "row" }, starButton(session), link),
           session.error ? S.el("div", { class: "error-line", text: session.error }) : null,
@@ -280,5 +300,78 @@
   }
 
   document.getElementById("refresh-button").addEventListener("click", load);
+
+  function updateBatchCount() {
+    if (batchCount) batchCount.textContent = selected.size + " ausgewählt";
+  }
+
+  async function runBatch(path, payload, okMessage) {
+    const ids = Array.from(selected);
+    if (!ids.length) { S.toast("Keine Aufnahmen ausgewählt.", "error"); return; }
+    try {
+      const data = await S.jsonPost(path, Object.assign({ ids: ids }, payload || {}));
+      S.toast(okMessage(data), "ok");
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
+  function csrfHeader() {
+    const match = document.cookie.match(/(?:^|;\s*)smemo_csrf=([^;]+)/);
+    return match ? { "X-CSRF-Token": decodeURIComponent(match[1]) } : {};
+  }
+
+  async function exportZip() {
+    const ids = Array.from(selected);
+    if (!ids.length) { S.toast("Keine Aufnahmen ausgewählt.", "error"); return; }
+    try {
+      const headers = Object.assign({ "Content-Type": "application/json" }, csrfHeader());
+      const response = await fetch("/api/sessions/export", {
+        method: "POST", credentials: "same-origin", headers: headers,
+        body: JSON.stringify({ ids: ids }),
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(function () { return {}; });
+        throw new Error(detail.detail || "Export fehlgeschlagen.");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "smemo-export.zip";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
+  (function initBatch() {
+    const reprocess = document.getElementById("batch-reprocess");
+    const analyze = document.getElementById("batch-analyze");
+    const exportBtn = document.getElementById("batch-export");
+    const remove = document.getElementById("batch-delete");
+    if (reprocess) reprocess.addEventListener("click", function () {
+      runBatch("/api/batch/reprocess", {}, function (data) { return data.started.length + " eingeplant."; });
+    });
+    if (analyze) analyze.addEventListener("click", function () {
+      const key = batchTemplate ? batchTemplate.value : "";
+      if (!key) { S.toast("Bitte eine Auswertung wählen.", "error"); return; }
+      runBatch("/api/batch/analyze", { template_key: key }, function (data) { return data.created.length + " gestartet."; });
+    });
+    if (exportBtn) exportBtn.addEventListener("click", exportZip);
+    if (remove) remove.addEventListener("click", function () {
+      if (!window.confirm("Ausgewählte Aufnahmen inkl. Audio löschen?")) return;
+      runBatch("/api/batch/delete", {}, function (data) { return data.deleted.length + " gelöscht."; });
+    });
+    if (batchTemplate) {
+      S.api("/api/prompts").then(function (data) {
+        (data.prompts || []).forEach(function (prompt) {
+          batchTemplate.appendChild(S.el("option", { value: prompt.key, text: prompt.title }));
+        });
+      }).catch(function () { /* optional */ });
+    }
+    updateBatchCount();
+  })();
+
   initFilters();
 })();

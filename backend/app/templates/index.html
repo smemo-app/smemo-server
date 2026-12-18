@@ -87,6 +87,14 @@
     <button type="button" class="button ghost" id="filter-reset">Zurücksetzen</button>
     <span class="muted" id="filter-count"></span>
   </div>
+  <div class="row wrap batch-bar" id="batch-bar">
+    <span class="muted" id="batch-count">0 ausgewählt</span>
+    <button type="button" class="button ghost" id="batch-reprocess">Neu verarbeiten</button>
+    <select id="batch-template" class="speaker-select" title="Auswertung (Prompt)"></select>
+    <button type="button" class="button ghost" id="batch-analyze">Auswerten</button>
+    <button type="button" class="button ghost" id="batch-export">Export (ZIP)</button>
+    <button type="button" class="button danger" id="batch-delete">Löschen</button>
+  </div>
   <div id="session-table" class="table-wrap">
     <p class="muted">Lade Aufnahmen …</p>
   </div>

@@ -22,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from .api import (
     routes_analysis,
+    routes_batch,
     routes_capture,
     routes_chat,
     routes_profiles,
@@ -422,6 +423,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_analysis.router, dependencies=protected)
     app.include_router(routes_chat.router, dependencies=protected)
     app.include_router(routes_tags.router, dependencies=protected)
+    app.include_router(routes_batch.router, dependencies=protected)
     app.include_router(routes_profiles.router, dependencies=protected)
     app.include_router(routes_users.router, dependencies=protected)
     app.include_router(routes_system.router, dependencies=protected)

@@ -583,6 +583,10 @@ button.nav-link:hover { color: var(--text); }
 .tag-input-row { display: flex; gap: 6px; align-items: center; }
 .tag-input-row input[type="color"] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
 
+/* --- Batch-Aktionen (Plan 04) -------------------------------------------- */
+.batch-bar { gap: 8px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.batch-bar .button { padding: 6px 12px; font-size: 13px; }
+
 @media (max-width: 720px) {
   .chat-layout { grid-template-columns: 1fr; }
   .chat-messages { max-height: none; }
