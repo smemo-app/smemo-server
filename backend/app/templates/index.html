@@ -77,6 +77,20 @@
   </div>
 </section>
 
+<section class="panel" id="folder-panel">
+  <div class="panel-head">
+    <h2>{{ t("index.folder_panel_title") }}</h2>
+    <div class="row wrap">
+      <button type="button" class="button ghost" id="folder-new">{{ t("index.folder_new") }}</button>
+      <button type="button" class="button ghost" id="folder-rename">{{ t("common.rename") }}</button>
+      <button type="button" class="button danger" id="folder-delete">{{ t("common.delete") }}</button>
+    </div>
+  </div>
+  <div class="folder-tree" id="folder-tree">
+    <p class="muted">{{ t("common.loading") }}</p>
+  </div>
+</section>
+
 <section class="panel">
   <div class="panel-head">
     <h2>{{ t("index.recordings") }}</h2>
@@ -113,6 +127,12 @@
     <button type="button" class="button ghost" id="batch-analyze">{{ t("index.analyze") }}</button>
     <button type="button" class="button ghost" id="batch-export">{{ t("index.export") }}</button>
     <button type="button" class="button danger" id="batch-delete">{{ t("common.delete") }}</button>
+    <span class="row wrap hidden" id="batch-move-group">
+      <label class="inline-check">{{ t("index.folder_move_to") }}
+        <select id="batch-move-target" class="speaker-select"></select>
+      </label>
+      <button type="button" class="button ghost" id="batch-move">{{ t("index.folder_move") }}</button>
+    </span>
   </div>
   <div id="session-table" class="table-wrap">
     <p class="muted">{{ t("common.loading") }}</p>

@@ -422,19 +422,9 @@
     initModule();
   }
 
-  function tagStyle(color) {
-    const value = String(color || "#5b9dff");
-    const hex = value.replace("#", "");
-    let r = 91, g = 157, b = 255;
-    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
-      r = parseInt(hex.slice(0, 2), 16);
-      g = parseInt(hex.slice(2, 4), 16);
-      b = parseInt(hex.slice(4, 6), 16);
-    }
-    // Wahrgenommene Helligkeit -> schwarze oder weiße Schrift (hoher Kontrast).
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    const text = luminance > 0.6 ? "#0b1220" : "#ffffff";
-    return "background:" + value + ";color:" + text;
+  function tagStyle() {
+    // Tags haben keine Farbe mehr – die Darstellung kommt aus der CSS-Klasse .tag.
+    return "";
   }
 
   window.Smemo = {

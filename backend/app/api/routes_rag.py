@@ -47,6 +47,7 @@ async def rag_sources(request: Request) -> dict:
                 "id": session["id"],
                 "title": session.get("title") or "",
                 "created_at": session.get("created_at") or "",
+                "folder_id": session.get("folder_id") or None,
                 "indexed": str(session["id"]) in indexed,
             }
             for session in sessions

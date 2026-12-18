@@ -70,8 +70,8 @@
     </div>
     <div class="tag-editor" id="tag-editor"></div>
     <div class="tag-input-row" style="margin-top: 8px">
-      <input type="text" id="tag-input" placeholder="{{ t('session.tag_add') }}" maxlength="50" />
-      <input type="color" id="tag-color" value="#5b9dff" title="{{ t('session.color') }}" />
+      <input type="text" id="tag-input" list="tag-suggestions" placeholder="{{ t('session.tag_add') }}" maxlength="50" autocomplete="off" />
+      <datalist id="tag-suggestions"></datalist>
       <button type="button" class="button" id="tag-add">{{ t("common.add") }}</button>
     </div>
     <label style="margin-top: 12px">{{ t("session.notes") }}

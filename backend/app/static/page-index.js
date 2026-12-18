@@ -18,9 +18,17 @@
   const filterCount = document.getElementById("filter-count");
   const batchCount = document.getElementById("batch-count");
   const batchTemplate = document.getElementById("batch-template");
+  const batchMoveGroup = document.getElementById("batch-move-group");
+  const batchMoveTarget = document.getElementById("batch-move-target");
+  const batchMoveButton = document.getElementById("batch-move");
+  const folderTree = document.getElementById("folder-tree");
   const selected = new Set();
   let pollTimer = null;
   let searchTimer = null;
+  // Ordner-Verwaltung: flache Liste vom Server, Filter "", "root" oder Ordner-ID.
+  let folders = [];
+  let folderFilter = "";
+  let dragSessionId = "";
 
   function setFile(file) {
     if (!file) return;
@@ -186,7 +194,7 @@
     const wrap = S.el("span", { class: "tag-chips" });
     (tags || []).forEach(function (tag) {
       wrap.appendChild(S.el("span", {
-        class: "tag", style: S.tagStyle(tag.color), title: tag.label, text: tag.label,
+        class: "tag", title: tag.label, text: tag.label,
       }));
     });
     return wrap;
@@ -225,6 +233,20 @@
       const actions = S.el("div", { class: "row" },
         S.el("a", { class: "button ghost", href: "/sessions/" + session.id, text: S.t("common.open") }),
         S.el("button", {
+          class: "button ghost",
+          type: "button",
+          text: S.t("common.rename"),
+          onclick: async function () {
+            const next = window.prompt(S.t("index.rename_prompt"), session.title || "");
+            if (next === null || !next.trim() || next.trim() === session.title) return;
+            try {
+              await S.jsonPost("/api/sessions/" + session.id, { title: next.trim() }, "PATCH");
+              S.toast(S.t("index.renamed"), "ok");
+              await reloadAll();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        }),
+        S.el("button", {
           class: "button danger",
           type: "button",
           text: S.t("common.delete"),
@@ -238,7 +260,7 @@
           },
         })
       );
-      body.appendChild(S.el("tr", {},
+      const row = S.el("tr", { draggable: "true" },
         S.el("td", {}, S.el("input", {
           type: "checkbox", checked: selected.has(session.id) ? "checked" : null,
           onChange: function (event) {
@@ -256,7 +278,20 @@
         S.el("td", { text: String(session.segment_count || 0) }),
         S.el("td", { text: (session.created_at || "").replace("T", " ").slice(0, 16) }),
         S.el("td", {}, actions)
-      ));
+      );
+      row.addEventListener("dragstart", function (event) {
+        dragSessionId = session.id;
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", session.id);
+        }
+        row.classList.add("dragging");
+      });
+      row.addEventListener("dragend", function () {
+        dragSessionId = "";
+        row.classList.remove("dragging");
+      });
+      body.appendChild(row);
     });
     table.appendChild(body);
     tableWrap.appendChild(table);
@@ -302,6 +337,183 @@
     activeTable.appendChild(table);
   }
 
+  // --- Ordner (Dateiverwaltung) --------------------------------------------
+  function foldersByParent() {
+    const map = new Map();
+    folders.forEach(function (folder) {
+      const key = folder.parent_id || "";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(folder);
+    });
+    map.forEach(function (list) {
+      list.sort(function (a, b) {
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      });
+    });
+    return map;
+  }
+
+  function flattenFolders() {
+    const map = foldersByParent();
+    const out = [];
+    function walk(parentKey, depth) {
+      (map.get(parentKey) || []).forEach(function (folder) {
+        out.push({ folder: folder, depth: depth });
+        walk(folder.id, depth + 1);
+      });
+    }
+    walk("", 0);
+    return out;
+  }
+
+  function folderEntry(label, value, depth) {
+    const item = S.el("button", {
+      type: "button",
+      class: "folder-item" + (folderFilter === value ? " selected" : ""),
+      style: "padding-left:" + (8 + depth * 14) + "px",
+      text: label,
+    });
+    item.dataset.folder = value;
+    item.addEventListener("click", function () {
+      // Erneutes Klicken auf denselben Ordner hebt den Filter auf.
+      if (folderFilter === value && value !== "") folderFilter = "";
+      else folderFilter = value;
+      renderFolderTree();
+      load();
+    });
+    item.addEventListener("dragover", function (event) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      item.classList.add("drop-target");
+    });
+    item.addEventListener("dragleave", function () {
+      item.classList.remove("drop-target");
+    });
+    item.addEventListener("drop", function (event) {
+      event.preventDefault();
+      item.classList.remove("drop-target");
+      const dragged = event.dataTransfer ? event.dataTransfer.getData("text/plain") : dragSessionId;
+      moveToFolder(dragged, value);
+    });
+    return item;
+  }
+
+  function renderFolderTree() {
+    if (!folderTree) return;
+    folderTree.replaceChildren();
+    folderTree.appendChild(folderEntry(S.t("index.folder_all"), "", 0));
+    folderTree.appendChild(folderEntry(S.t("index.folder_root"), "root", 0));
+    const map = foldersByParent();
+    const roots = map.get("") || [];
+    if (!roots.length) {
+      folderTree.appendChild(S.el("p", { class: "muted", text: S.t("index.folder_empty") }));
+    }
+    function append(folder, depth) {
+      folderTree.appendChild(folderEntry(folder.name || "", folder.id, depth));
+      (map.get(folder.id) || []).forEach(function (child) {
+        append(child, depth + 1);
+      });
+    }
+    roots.forEach(function (folder) {
+      append(folder, 1);
+    });
+  }
+
+  function populateMoveTargets() {
+    if (!batchMoveTarget) return;
+    const previous = batchMoveTarget.value;
+    batchMoveTarget.replaceChildren();
+    batchMoveTarget.appendChild(S.el("option", { value: "", text: S.t("index.folder_root") }));
+    flattenFolders().forEach(function (entry) {
+      batchMoveTarget.appendChild(S.el("option", {
+        value: entry.folder.id,
+        text: "\u00a0\u00a0".repeat(entry.depth) + (entry.folder.name || ""),
+      }));
+    });
+    if (previous) batchMoveTarget.value = previous;
+  }
+
+  async function loadFolders() {
+    try {
+      const data = await S.api("/api/folders");
+      folders = data.folders || [];
+    } catch (error) {
+      folders = [];
+    }
+    renderFolderTree();
+    populateMoveTargets();
+  }
+
+  async function reloadAll() {
+    await loadFolders();
+    load();
+  }
+
+  async function moveToFolder(draggedId, folderValue) {
+    let ids;
+    if (draggedId && selected.has(draggedId)) ids = Array.from(selected);
+    else if (draggedId) ids = [draggedId];
+    else ids = Array.from(selected);
+    if (!ids.length) return;
+    const folderId = folderValue && folderValue !== "root" ? folderValue : null;
+    try {
+      const data = await S.jsonPost("/api/sessions/move", { ids: ids, folder_id: folderId });
+      S.toast(S.t("index.folder_moved").replace("{count}", data.moved), "ok");
+      await reloadAll();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  async function createFolder() {
+    const parentId = folderFilter && folderFilter !== "root" ? folderFilter : null;
+    const name = window.prompt(S.t("index.folder_new_prompt"), "");
+    if (name === null || !name.trim()) return;
+    try {
+      await S.jsonPost("/api/folders", { name: name.trim(), parent_id: parentId });
+      S.toast(S.t("index.folder_created"), "ok");
+      await reloadAll();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  async function renameFolder() {
+    if (!folderFilter || folderFilter === "root") {
+      S.toast(S.t("index.folder_select_hint"), "error");
+      return;
+    }
+    const folder = folders.find(function (item) { return item.id === folderFilter; });
+    if (!folder) return;
+    const name = window.prompt(S.t("index.folder_rename_prompt"), folder.name || "");
+    if (name === null || !name.trim() || name.trim() === folder.name) return;
+    try {
+      await S.jsonPost(
+        "/api/folders/" + encodeURIComponent(folder.id), { name: name.trim() }, "PATCH"
+      );
+      S.toast(S.t("index.folder_renamed"), "ok");
+      await reloadAll();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  async function deleteFolder() {
+    if (!folderFilter || folderFilter === "root") {
+      S.toast(S.t("index.folder_select_hint"), "error");
+      return;
+    }
+    if (!window.confirm(S.t("index.folder_confirm_delete"))) return;
+    try {
+      await S.api("/api/folders/" + encodeURIComponent(folderFilter), { method: "DELETE" });
+      folderFilter = "";
+      S.toast(S.t("index.folder_deleted"), "ok");
+      await reloadAll();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
   function currentQuery() {
     const params = new URLSearchParams();
     const q = filterQ ? filterQ.value.trim() : "";
@@ -315,6 +527,7 @@
       params.set("sort", parts[0] || "created_at");
       params.set("direction", parts[1] || "desc");
     }
+    if (folderFilter) params.set("folder", folderFilter);
     const text = params.toString();
     return text ? "?" + text : "";
   }
@@ -352,6 +565,7 @@
         /* Tag-Liste ist optional */
       }
     }
+    await loadFolders();
     load();
   }
 
@@ -374,10 +588,18 @@
     });
   }
 
-  document.getElementById("refresh-button").addEventListener("click", load);
+  document.getElementById("refresh-button").addEventListener("click", reloadAll);
+
+  const folderNewButton = document.getElementById("folder-new");
+  const folderRenameButton = document.getElementById("folder-rename");
+  const folderDeleteButton = document.getElementById("folder-delete");
+  if (folderNewButton) folderNewButton.addEventListener("click", createFolder);
+  if (folderRenameButton) folderRenameButton.addEventListener("click", renameFolder);
+  if (folderDeleteButton) folderDeleteButton.addEventListener("click", deleteFolder);
 
   function updateBatchCount() {
     if (batchCount) batchCount.textContent = selected.size + " " + S.t("index.selected");
+    if (batchMoveGroup) batchMoveGroup.classList.toggle("hidden", selected.size === 0);
   }
 
   async function runBatch(path, payload, okMessage) {
@@ -434,6 +656,11 @@
       runBatch("/api/batch/analyze", { template_key: key }, function (data) { return data.created.length + " gestartet."; });
     });
     if (exportBtn) exportBtn.addEventListener("click", exportZip);
+    if (batchMoveButton) batchMoveButton.addEventListener("click", function () {
+      const ids = Array.from(selected);
+      if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
+      moveToFolder("", batchMoveTarget ? batchMoveTarget.value : "");
+    });
     if (remove) remove.addEventListener("click", function () {
       if (!window.confirm(S.t("index.confirm_batch_delete"))) return;
       runBatch("/api/batch/delete", {}, function (data) { return data.deleted.length + " " + S.t("index.batch_deleted"); });

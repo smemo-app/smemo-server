@@ -906,6 +906,31 @@ In der Übersichtsliste gibt es zusätzlich einen Mini-Balken je Aufnahme.
 * API: `GET /api/sessions?q=…&created_from=…&created_to=…&sort=…&direction=…`
   – Sortier-/Datumsangaben werden serverseitig validiert (Whitelist, kein SQL-Injection-Risiko).
 
+### Ordner & Dateiverwaltung
+
+Aufnahmen lassen sich in **Ordner** (auch verschachtelt) einsortieren – Ordner sind
+reine Metadaten, die Audiodateien bleiben im Storage:
+
+* **Ordner erstellen** (optional in einem bestehenden Ordner = verschachtelt),
+  **umbenennen**, **löschen** (Unterordner und Aufnahmen wandern in den Elternordner).
+* **Dateien umbenennen**: Titel einer Aufnahme in der Liste ändern (PATCH).
+* **Verschieben** per Mehrfachauswahl („Verschieben nach …“) **oder per Drag & Drop**
+  einer Aufnahme (bzw. der Auswahl) auf einen Ordner.
+* **Filter**: `GET /api/sessions?folder=<id>` (ein Ordner), `folder=root` (ohne Ordner),
+  ohne `folder` (alle).
+* API: `GET/POST /api/folders`, `PATCH/DELETE /api/folders/{id}`,
+  `POST /api/sessions/move` (`{ids:[…], folder_id}`). Ordner und Aufnahmen sind pro
+  Konto getrennt; Zyklen (Ordner in eigenen Unterordner) werden abgelehnt.
+
+### Tags & Chat-Kontext
+
+* **Tags** haben keine Farbe mehr (neutrale Chips). In der Aufnahme-Ansicht schlägt
+  die Eingabe nur die **eigenen** Tags des Kontos vor (`GET /api/tags`).
+* **Chat-Kontext wählen** (`/chat` → „Kontext wählen“) zeigt oben die **letzten N**
+  Aufnahmen (Standard 5, pro Benutzer einstellbar über
+  `PATCH /api/auth/preferences` `{context_latest_limit}`) und darunter den
+  **Ordnerbaum** mit Auswahlkästchen.
+
 ## 4g. Zugriff von außen (LAN/Internet) & TLS-Zertifikate
 
 **Standardmäßig kein Außenzugriff.** API (8080) und Ollama (11434) sind nur an

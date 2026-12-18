@@ -573,6 +573,9 @@ button.nav-link:hover { color: var(--text); }
   font-size: 11px;
   font-weight: 600;
   line-height: 1.6;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
 }
 .star-button {
   border: none;
@@ -588,7 +591,6 @@ button.nav-link:hover { color: var(--text); }
 .tag-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tag-editor .tag { cursor: pointer; }
 .tag-input-row { display: flex; gap: 6px; align-items: center; }
-.tag-input-row input[type="color"] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
 
 /* --- Batch-Aktionen (Plan 04) -------------------------------------------- */
 .batch-bar { gap: 8px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
@@ -646,3 +648,46 @@ button.nav-link:hover { color: var(--text); }
 .volume-control { display: inline-flex; align-items: center; gap: 6px; }
 .volume-control input[type="range"] { width: 110px; accent-color: var(--accent); cursor: pointer; }
 .volume-value { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* --- Ordner (Dateiverwaltung) -------------------------------------------- */
+.folder-tree { display: flex; flex-direction: column; gap: 2px; }
+.folder-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.folder-item:hover { background: var(--panel-2); }
+.folder-item.selected {
+  background: rgba(91, 157, 255, 0.16);
+  border-color: rgba(91, 157, 255, 0.4);
+}
+.folder-item.drop-target {
+  border-color: var(--accent);
+  background: rgba(91, 157, 255, 0.12);
+}
+tbody tr.dragging { opacity: 0.5; }
+#batch-move-target { max-width: 220px; }
+
+/* --- Chat-Kontext-Baum (Ordner + „Letzte N") ----------------------------- */
+.context-limit-row { display: flex; align-items: center; gap: 8px; }
+.context-limit-input { width: 68px; }
+.context-section-title {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.context-tree { display: flex; flex-direction: column; gap: 2px; }
+.context-folder { display: flex; flex-direction: column; gap: 2px; }
+.context-folder-label { font-size: 12px; color: var(--muted); }
+.chat-context-picker .inline-check { font-size: 13px; }

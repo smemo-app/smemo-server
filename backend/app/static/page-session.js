@@ -991,11 +991,22 @@
   if (!root || !editor) return;
   const sessionId = root.dataset.sessionId;
   const tagInput = document.getElementById("tag-input");
-  const tagColor = document.getElementById("tag-color");
+  const tagSuggestions = document.getElementById("tag-suggestions");
   const tagAdd = document.getElementById("tag-add");
   const favBox = document.getElementById("session-favorite");
   const notesBox = document.getElementById("session-notes");
   let currentTags = [];
+
+  async function loadTagSuggestions() {
+    if (!tagSuggestions) return;
+    try {
+      const data = await S.api("/api/tags");
+      tagSuggestions.replaceChildren();
+      (data.tags || []).forEach(function (tag) {
+        tagSuggestions.appendChild(S.el("option", { value: tag.label }));
+      });
+    } catch (error) { /* Vorschläge sind optional */ }
+  }
 
   function renderTags() {
     editor.replaceChildren();
@@ -1005,7 +1016,7 @@
     }
     currentTags.forEach(function (tag, index) {
       editor.appendChild(S.el("span", {
-        class: "tag", style: S.tagStyle(tag.color),
+        class: "tag",
       }, tag.label, S.el("button", {
         type: "button", class: "chat-chip-remove", text: "×", title: S.t("session.tag_remove"),
         onclick: function () { currentTags.splice(index, 1); renderTags(); saveTags(); },
@@ -1024,11 +1035,12 @@
       const label = tagInput.value.trim();
       if (!label) return;
       if (!currentTags.some(function (t) { return t.label.toLowerCase() === label.toLowerCase(); })) {
-        currentTags.push({ label: label, color: tagColor.value });
+        currentTags.push({ label: label });
       }
       tagInput.value = "";
       renderTags();
       saveTags();
+      loadTagSuggestions();
     });
   }
   if (tagInput) tagInput.addEventListener("keydown", function (event) {
@@ -1050,12 +1062,13 @@
   (async function loadOrg() {
     try {
       const data = await S.api("/api/sessions/" + sessionId);
-      currentTags = (data.tags || []).map(function (t) { return { label: t.label, color: t.color }; });
+      currentTags = (data.tags || []).map(function (t) { return { label: t.label }; });
       renderTags();
       if (favBox) favBox.checked = !!(data.session && data.session.favorite);
       if (notesBox) notesBox.value = (data.session && data.session.notes) || "";
     } catch (error) { /* Organisation ist optional */ }
   })();
+  loadTagSuggestions();
 })();
 
 /* „Im Chat fragen" (Plan 03): neuer Chat mit dieser Aufnahme als Kontext. */

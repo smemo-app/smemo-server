@@ -15,6 +15,11 @@
     searchTimer: null,
     busy: false,
     renderQueued: false,
+    // Kontext-Auswahl (Aufnahmen): Quelle, Ordner und „letzte N“-Grenze.
+    contextData: null,
+    contextFolders: [],
+    contextLimit: 5,
+    contextChecked: null,
   };
 
   function $(id) {
@@ -143,7 +148,7 @@
   function tagChips(tags) {
     const wrap = S.el("span", { class: "tag-chips" });
     (tags || []).forEach(function (tag) {
-      wrap.append(S.el("span", { class: "tag", style: S.tagStyle(tag.color), text: tag.label }));
+      wrap.append(S.el("span", { class: "tag", text: tag.label }));
     });
     return wrap;
   }
@@ -317,34 +322,175 @@
     }
     try {
       const data = await S.api("/api/rag/sources");
-      const current = new Set(state.current.context_session_ids || []);
-      els.contextPicker.replaceChildren();
-      if (!data.retrieval) {
-        els.contextPicker.append(S.el("p", { class: "muted", text: S.t("chat.fulltext_context") }));
-      }
-      if (!(data.sources || []).length) {
-        els.contextPicker.append(S.el("p", { class: "muted", text: S.t("chat.no_recordings") }));
-      } else {
-        data.sources.forEach(function (source) {
-          const check = S.el("input", { type: "checkbox", checked: current.has(source.id) ? "checked" : null });
-          check.dataset.id = source.id;
-          els.contextPicker.append(
-            S.el("label", { class: "inline-check" }, check,
-              (source.title || source.id) + (source.indexed ? "" : " " + S.t("chat.not_indexed")))
-          );
-        });
-        els.contextPicker.append(
-          S.el("button", { type: "button", class: "button primary", text: S.t("chat.apply"), onClick: applyContext })
-        );
-      }
+      let folders = [];
+      try {
+        const folderData = await S.api("/api/folders");
+        folders = folderData.folders || [];
+      } catch (error) { folders = []; }
+      let limit = 5;
+      try {
+        const me = await S.api("/api/auth/me");
+        const user = me && me.user ? me.user : {};
+        const parsed = Number(user.context_latest_limit);
+        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) limit = parsed;
+      } catch (error) { limit = 5; }
+      state.contextData = data;
+      state.contextFolders = folders;
+      state.contextLimit = limit;
+      state.contextChecked = null;
+      renderContextPicker();
       els.contextPicker.classList.remove("hidden");
     } catch (error) { showError(error); }
   }
 
-  async function applyContext() {
+  // Aktuell angehakte Quellen (für das erneute Rendern nach Änderung von N).
+  function collectContextChecked() {
     const ids = Array.prototype.slice
       .call(els.contextPicker.querySelectorAll("input[type=checkbox]:checked"))
       .map(function (checkbox) { return checkbox.dataset.id; });
+    return new Set(ids);
+  }
+
+  // Hält doppelt gelistete Quellen (Letzte N + Ordner) synchron.
+  function syncContextCheckbox(id, checked) {
+    Array.prototype.forEach.call(
+      els.contextPicker.querySelectorAll("input[type=checkbox]"),
+      function (box) {
+        if (box.dataset.id === id) box.checked = checked;
+      }
+    );
+  }
+
+  function contextSourceLabel(source, current, depth) {
+    const check = S.el("input", { type: "checkbox", checked: current.has(source.id) ? "checked" : null });
+    check.dataset.id = source.id;
+    check.addEventListener("change", function (event) {
+      syncContextCheckbox(source.id, event.target.checked);
+    });
+    return S.el("label", {
+      class: "inline-check",
+      style: "padding-left:" + (depth * 14) + "px",
+    }, check, (source.title || source.id) + (source.indexed ? "" : " " + S.t("chat.not_indexed")));
+  }
+
+  function appendContextFolder(folder, depth, map, byFolder, current, container) {
+    const group = S.el("div", { class: "context-folder" });
+    group.append(S.el("div", {
+      class: "context-folder-label",
+      style: "padding-left:" + (depth * 14) + "px",
+      text: folder.name || "",
+    }));
+    (byFolder.get(folder.id) || []).forEach(function (source) {
+      group.append(contextSourceLabel(source, current, depth + 1));
+    });
+    (map.get(folder.id) || []).forEach(function (child) {
+      appendContextFolder(child, depth + 1, map, byFolder, current, group);
+    });
+    container.append(group);
+  }
+
+  function renderContextPicker() {
+    if (!els.contextPicker || !state.current) return;
+    const data = state.contextData || {};
+    const folders = state.contextFolders || [];
+    const current = state.contextChecked || new Set(state.current.context_session_ids || []);
+    els.contextPicker.replaceChildren();
+    if (!data.retrieval) {
+      els.contextPicker.append(S.el("p", { class: "muted", text: S.t("chat.fulltext_context") }));
+    }
+    const sources = data.sources || [];
+    if (!sources.length) {
+      els.contextPicker.append(S.el("p", { class: "muted", text: S.t("chat.no_recordings") }));
+      return;
+    }
+
+    // Grenze N (1–50) ändern.
+    const limitInput = S.el("input", {
+      type: "number", min: "1", max: "50", class: "context-limit-input",
+      value: String(state.contextLimit),
+    });
+    limitInput.addEventListener("change", onContextLimitChange);
+    els.contextPicker.append(
+      S.el("div", { class: "context-limit-row" },
+        S.el("label", { class: "inline-check" }, S.t("chat.context_latest_label"), limitInput))
+    );
+
+    // Oben: die N neuesten Aufnahmen (created_at absteigend).
+    const sorted = sources.slice().sort(function (a, b) {
+      return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    });
+    els.contextPicker.append(S.el("div", {
+      class: "context-section-title",
+      text: S.t("chat.context_latest_title").replace("{count}", state.contextLimit),
+    }));
+    const latestTree = S.el("div", { class: "context-tree" });
+    sorted.slice(0, state.contextLimit).forEach(function (source) {
+      latestTree.append(contextSourceLabel(source, current, 0));
+    });
+    els.contextPicker.append(latestTree);
+
+    // Darunter: Ordnerbaum, danach Aufnahmen ohne Ordner.
+    const folderIds = new Set(folders.map(function (folder) { return folder.id; }));
+    const map = new Map();
+    folders.forEach(function (folder) {
+      const key = folder.parent_id || "";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(folder);
+    });
+    map.forEach(function (list) {
+      list.sort(function (a, b) { return String(a.name || "").localeCompare(String(b.name || "")); });
+    });
+    const byFolder = new Map();
+    const noFolder = [];
+    sources.forEach(function (source) {
+      const key = source.folder_id || "";
+      if (!key || !folderIds.has(key)) { noFolder.push(source); return; }
+      if (!byFolder.has(key)) byFolder.set(key, []);
+      byFolder.get(key).push(source);
+    });
+
+    els.contextPicker.append(S.el("div", { class: "context-section-title", text: S.t("chat.context_folders") }));
+    const tree = S.el("div", { class: "context-tree" });
+    (map.get("") || []).forEach(function (folder) {
+      appendContextFolder(folder, 0, map, byFolder, current, tree);
+    });
+    els.contextPicker.append(tree);
+
+    if (noFolder.length) {
+      els.contextPicker.append(S.el("div", { class: "context-section-title", text: S.t("chat.context_no_folder") }));
+      const rootTree = S.el("div", { class: "context-tree" });
+      noFolder.forEach(function (source) {
+        rootTree.append(contextSourceLabel(source, current, 0));
+      });
+      els.contextPicker.append(rootTree);
+    }
+
+    els.contextPicker.append(
+      S.el("button", { type: "button", class: "button primary", text: S.t("chat.apply"), onClick: applyContext })
+    );
+  }
+
+  async function onContextLimitChange(event) {
+    let value = parseInt(event.target.value, 10);
+    if (!Number.isFinite(value)) value = state.contextLimit;
+    value = Math.max(1, Math.min(50, value));
+    event.target.value = String(value);
+    const previous = state.contextLimit;
+    state.contextLimit = value;
+    try {
+      await S.jsonPost("/api/auth/preferences", { context_latest_limit: value }, "PATCH");
+      S.toast(S.t("chat.context_limit_saved"), "ok");
+    } catch (error) {
+      // Ohne Benutzerkonto (oder bei Fehlern) mit der bisherigen Grenze weiterarbeiten.
+      state.contextLimit = previous;
+      S.toast(S.t("chat.context_limit_failed"), "error");
+    }
+    state.contextChecked = collectContextChecked();
+    renderContextPicker();
+  }
+
+  async function applyContext() {
+    const ids = Array.from(collectContextChecked());
     try {
       const data = await S.jsonPost(
         "/api/chats/" + encodeURIComponent(state.current.id),
@@ -352,6 +498,7 @@
         "PATCH"
       );
       state.current = data.chat;
+      state.contextChecked = null;
       els.contextPicker.classList.add("hidden");
       renderContext();
     } catch (error) { showError(error); }
