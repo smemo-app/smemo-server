@@ -69,6 +69,14 @@ def test_login_page_has_no_registration_button(client: TestClient) -> None:
     assert "Konto erstellen" not in page.text
 
 
+def test_login_displays_logo_before_authentication(client: TestClient) -> None:
+    page = client.get("/login")
+    assert 'class="login-logo" src="/static/logo.png?' in page.text
+    assert 'id="login-form"' in page.text
+    logo = client.get("/static/logo.png")
+    assert logo.status_code == 200 and logo.headers["content-type"] == "image/png"
+
+
 def test_admin_creates_user_who_can_log_in(client: TestClient) -> None:
     csrf = _login_admin(client)
     created = client.post(

@@ -346,10 +346,16 @@ label.inline-check {
   transition: width 0.4s ease;
 }
 .error-line { color: var(--danger); font-size: 13px; white-space: pre-wrap; }
-.login-separator { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
-.register-cta { display: flex; flex-direction: column; gap: 8px; }
-.register-cta p { margin: 0; }
-.register-cta .button { justify-content: center; width: 100%; padding: 10px 14px; }
+.login-panel {
+  max-width: 440px;
+  margin: clamp(0px, 7vh - 32px, 64px) auto;
+  padding: clamp(20px, 5vw, 36px);
+}
+.login-heading { text-align: center; margin-bottom: 24px; }
+.login-logo { display: block; margin: 0 auto 12px; object-fit: contain; }
+.login-heading h1 { font-size: 24px; margin: 0; }
+.login-heading p { margin: 4px 0 0; }
+.login-panel .button { margin-top: 6px; justify-content: center; }
 button.nav-link { background: none; border: none; font: inherit; cursor: pointer; padding: 0; }
 button.nav-link:hover { color: var(--text); }
 

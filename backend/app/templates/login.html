@@ -3,9 +3,12 @@
 {% block scripts %}<script src="/static/page-login.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
-<section class="panel narrow">
-  <h1>{{ t("login.title") }}</h1>
-  <p class="muted" id="login-hint">{{ t("login.hint") }}</p>
+<section class="panel login-panel" aria-labelledby="login-title">
+  <header class="login-heading">
+    <img class="login-logo" src="/static/logo.png?v={{ asset_version }}" alt="Smemo" width="88" height="88" />
+    <h1 id="login-title">{{ t("login.title") }}</h1>
+    <p class="muted" id="login-hint">{{ t("login.hint") }}</p>
+  </header>
 
   <form id="login-form" class="form">
     <label id="username-field">{{ t("login.username") }}
@@ -21,6 +24,6 @@
     <button type="submit" class="button primary">{{ t("login.submit") }}</button>
   </form>
 
-  <p class="error-line hidden" id="login-error"></p>
+  <p class="error-line hidden" id="login-error" role="alert"></p>
 </section>
 {% endblock %}
