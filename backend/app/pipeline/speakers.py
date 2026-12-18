@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
+from itertools import accumulate
+from math import ceil, isfinite
 
 import numpy as np
 
 from ..engines.base import DiarizationTurn, TranscriptSegment
+from ..profiles import MIN_VOICE_SAMPLE_MS, normalize_voice
 
-OWNER_ROLE_LABEL = "microphone"
+PROFILE_MIN_MARGIN = 0.06
 
 
 def _overlap(start_a: float, end_a: float, start_b: float, end_b: float) -> float:
@@ -32,6 +36,19 @@ def merge_turns(turns: list[DiarizationTurn], max_gap: float = 0.35) -> list[Dia
     return merged
 
 
+def _distinct_turns(turns: list[DiarizationTurn]) -> list[DiarizationTurn]:
+    """Vereinigt je Stimme nur tatsächlich zusammenhängende Zeiten, ohne Lücken."""
+    valid = (t for t in turns if isfinite(t.start) and isfinite(t.end) and t.end > t.start)
+    merged: list[DiarizationTurn] = []
+    for turn in sorted(valid, key=lambda t: (t.speaker, t.start)):
+        if merged and merged[-1].speaker == turn.speaker and turn.start <= merged[-1].end:
+            previous = merged[-1]
+            merged[-1] = DiarizationTurn(previous.start, max(previous.end, turn.end), turn.speaker)
+        else:
+            merged.append(turn)
+    return sorted(merged, key=lambda t: t.start)
+
+
 def assign_speakers(
     segments: list[TranscriptSegment],
     turns: list[DiarizationTurn],
@@ -39,47 +56,36 @@ def assign_speakers(
     fallback: str = "S1",
     pad: float = 0.12,
 ) -> list[AssignedSegment]:
-    """Ordnet jedem Transkript-Segment den passenden Sprecher zu.
-
-    Verbesserte Heuristik gegen Überlappungs-Artefakte:
-
-    * Segment-Ränder werden um ``pad`` Sekunden gestutzt (Whisper hängt oft etwas
-      Stille/Übergang an), damit kurze Fremdwörter am Rand nicht übergewichtet werden.
-    * Bewertet wird der **Anteil** des Turns am Segment (nicht die absolute Dauer) –
-      dadurch gewinnt der tatsächlich dominante Sprecher.
-    * Deckt ein Turn das **Segment-Ende** ab (die zuletzt gesprochenen Wörter),
-      erhält er einen kleinen Bonus – so wird das übliche „letzte Wörter gehören dem
-      Nächsten“ korrekt zugeordnet.
-    """
-    if not turns:
+    """Summiert die Sprechzeit je Stimme und gewichtet das Segmentende leicht höher."""
+    merged = _distinct_turns(turns)
+    if not merged:
         return [AssignedSegment(segment=segment, speaker=fallback) for segment in segments]
 
-    merged = merge_turns(turns)
+    # Auch bei überlappenden Turns nur bereits vollständig beendete Bereiche überspringen.
+    latest_ends = list(accumulate((turn.end for turn in merged), max))
     assignments: list[AssignedSegment] = []
     for segment in segments:
-        start = segment.start + pad
-        end = max(start + 0.001, segment.end - pad)
-        span = end - start
-        best_speaker = fallback
-        best_score = 0.0
-        for turn in merged:
+        margin = min(max(0.0, pad), max(0.0, segment.end - segment.start) / 4)
+        start = segment.start + margin
+        end = segment.end - margin
+        scores: dict[str, float] = {}
+        for index in range(bisect_right(latest_ends, start), len(merged)):
+            turn = merged[index]
+            if turn.start >= end:
+                break
             overlap = _overlap(start, end, turn.start, turn.end)
-            if overlap <= 0.0:
-                continue
-            score = overlap / span
-            if turn.start <= end <= turn.end:
-                score += 0.15
-            if score > best_score:
-                best_score = score
-                best_speaker = turn.speaker
-        if best_score <= 0.0:
-            # Kein Overlap (z. B. Segment über eine Lücke): nächster Turn nach Mittelpunkt.
-            center = (segment.start + segment.end) / 2
-            best_speaker = min(
+            if overlap > 0:
+                bonus = 0.15 * (end - start) if turn.end >= end else 0.0
+                scores[turn.speaker] = scores.get(turn.speaker, 0.0) + overlap + bonus
+        if scores:
+            speaker = max(scores, key=scores.__getitem__)
+        else:
+            # Abstand der Zeitintervalle statt Abstand der Mittelpunkte.
+            speaker = min(
                 merged,
-                key=lambda turn: abs(((turn.start + turn.end) / 2) - center),
+                key=lambda t: max(0.0, t.start - segment.end, segment.start - t.end),
             ).speaker
-        assignments.append(AssignedSegment(segment=segment, speaker=best_speaker))
+        assignments.append(AssignedSegment(segment=segment, speaker=speaker))
     return assignments
 
 
@@ -110,59 +116,91 @@ def collect_cluster_audio(
     sample_rate: int,
     *,
     max_seconds: float = 18.0,
+    turns: list[DiarizationTurn] | None = None,
 ) -> dict[str, np.ndarray]:
-    """Sammelt je Sprecher die längsten Segmente als Audio (max. ``max_seconds``)."""
-    by_speaker: dict[str, list[AssignedSegment]] = {}
-    for assignment in assignments:
-        by_speaker.setdefault(assignment.speaker, []).append(assignment)
+    """Sammelt je Stimme die längsten Abschnitte ohne gleichzeitig sprechende Personen."""
+    if sample_rate <= 0 or not assignments or not samples.size or not isfinite(max_seconds) or max_seconds <= 0:
+        return {}
+    if turns is None:
+        turns = [
+            DiarizationTurn(item.segment.start, item.segment.end, item.speaker)
+            for item in assignments
+        ]
+
+    # Auch Stimmen ohne Textzuordnung schließen überlappende Bereiche aus.
+    intervals: dict[str, list[tuple[int, int]]] = {item.speaker: [] for item in assignments}
+    events = []
+    for turn in _distinct_turns(turns):
+        events.append((turn.start, True, turn.speaker))
+        events.append((turn.end, False, turn.speaker))
+    active: set[str] = set()
+    previous = 0.0
+    minimum = ceil(0.4 * sample_rate)
+    duration = samples.size / sample_rate
+    budget = samples.size if max_seconds >= duration else int(max_seconds * sample_rate)
+    for timestamp, entering, speaker in sorted(events):
+        if len(active) == 1 and timestamp > previous:
+            only = next(iter(active))
+            start = ceil(max(0.0, min(previous, duration)) * sample_rate)
+            end = samples.size if timestamp >= duration else int(max(0.0, timestamp) * sample_rate)
+            if only in intervals and end - start >= minimum:
+                intervals[only].append((start, end))
+        if entering:
+            active.add(speaker)
+        else:
+            active.remove(speaker)
+        previous = timestamp
 
     audio_by_speaker: dict[str, np.ndarray] = {}
-    for speaker, items in by_speaker.items():
+    for speaker, ranges in intervals.items():
+        remaining = budget
         chunks: list[np.ndarray] = []
-        collected = 0.0
-        for item in sorted(
-            items,
-            key=lambda entry: entry.segment.end - entry.segment.start,
-            reverse=True,
-        ):
-            start = max(0, int(item.segment.start * sample_rate))
-            end = min(samples.size, int(item.segment.end * sample_rate))
-            if end - start < int(0.4 * sample_rate):
-                continue
-            duration = (end - start) / sample_rate
-            if collected + duration > max_seconds and chunks:
+        for start, end in sorted(ranges, key=lambda pair: pair[1] - pair[0], reverse=True):
+            if remaining <= 0:
                 break
-            chunks.append(samples[start:end])
-            collected += duration
-            if collected >= max_seconds:
-                break
+            chunk = samples[start:min(end, start + remaining)]
+            chunks.append(chunk)
+            remaining -= chunk.size
         if chunks:
             audio_by_speaker[speaker] = np.concatenate(chunks)
     return audio_by_speaker
 
 
 def cosine_similarity(left: np.ndarray, right: np.ndarray) -> float:
-    left = np.asarray(left, dtype=np.float32).ravel()
-    right = np.asarray(right, dtype=np.float32).ravel()
-    if left.size == 0 or right.size != left.size:
+    left = normalize_voice(left)
+    right = normalize_voice(right)
+    if left is None or right is None or left.size != right.size:
         return 0.0
-    denominator = float(np.linalg.norm(left) * np.linalg.norm(right))
-    if denominator == 0.0:
-        return 0.0
-    return float(np.dot(left, right) / denominator)
+    return float(np.dot(left, right))
 
 
 def best_profile_match(
     embedding: np.ndarray,
     profiles: list[dict],
     threshold: float,
+    *,
+    sample_ms: int | None = None,
+    include_suggestions: bool = False,
 ) -> dict | None:
-    """Findet das ähnlichste Voice-Profil über der Schwelle."""
-    best: dict | None = None
+    """Prüft auch den Abstand zum Zweiten, selbst knapp unter der Schwelle."""
+    voice = normalize_voice(embedding)
+    if voice is None or not isfinite(threshold):
+        return None
+    ranked = []
     for profile in profiles:
-        score = cosine_similarity(embedding, profile["embedding"])
-        if score < threshold:
+        candidate = normalize_voice(profile["embedding"])
+        if candidate is None or candidate.size != voice.size:
             continue
-        if best is None or score > best["score"]:
-            best = {"id": profile["id"], "name": profile["name"], "score": score}
-    return best
+        ranked.append((float(np.dot(voice, candidate)), profile))
+    ranked.sort(key=lambda entry: entry[0], reverse=True)
+    if not ranked or ranked[0][0] < threshold:
+        return None
+    score, best = ranked[0]
+    margin = score - ranked[1][0] if len(ranked) > 1 else float("inf")
+    if margin <= 1e-6:  # Bei Gleichstand keinen beliebigen Namen vorschlagen.
+        return None
+    short = sample_ms is not None and sample_ms < MIN_VOICE_SAMPLE_MS
+    suggestion = short or margin < PROFILE_MIN_MARGIN
+    if suggestion and not include_suggestions:
+        return None
+    return {"id": best["id"], "name": best["name"], "score": score, "suggestion": suggestion}

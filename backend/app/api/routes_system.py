@@ -71,7 +71,11 @@ def _cuda_available() -> bool:
 def _profile_count(request: Request, ctx: AppContext) -> int:
     """Anzahl sichtbarer Voice-Profile (Admin sieht alle)."""
     user = current_user(request)
-    scope = None if (user is None or is_admin(user)) else str(user.get("id") or "")
+    if is_admin(user):
+        # Die Statistik benötigt keine entschlüsselten Namen anderer Konten.
+        row = ctx.db.query_one("SELECT COUNT(*) AS total FROM voice_profiles")
+        return int(row["total"])
+    scope = None if user is None else str(user.get("id") or "")
     return len(repo.list_profiles(ctx.db, user_id=scope))
 
 

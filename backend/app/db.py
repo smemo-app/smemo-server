@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS speaker_clusters (
     label           TEXT NOT NULL,
     role            TEXT NOT NULL DEFAULT '',
     profile_id      TEXT,
+    suggested_profile_id TEXT,
+    voice_sample_ms INTEGER,
     person_id       TEXT,
     embedding_path  TEXT,
     segment_count   INTEGER NOT NULL DEFAULT 0,
@@ -538,6 +540,10 @@ class Database:
             self.execute("ALTER TABLE speaker_clusters ADD COLUMN role TEXT NOT NULL DEFAULT ''")
         if cluster_columns and "person_id" not in cluster_columns:
             self.execute("ALTER TABLE speaker_clusters ADD COLUMN person_id TEXT")
+        if cluster_columns and "suggested_profile_id" not in cluster_columns:
+            self.execute("ALTER TABLE speaker_clusters ADD COLUMN suggested_profile_id TEXT")
+        if cluster_columns and "voice_sample_ms" not in cluster_columns:
+            self.execute("ALTER TABLE speaker_clusters ADD COLUMN voice_sample_ms INTEGER")
 
         # Roh-Upload-Pfad je Track (Plan 20: Dekodierung im Hintergrund) nachrüsten.
         track_columns = {row["name"] for row in self.query("PRAGMA table_info(tracks)")}

@@ -20,7 +20,8 @@ from ..audio.decode import DecodeError
 from ..crypto import CryptoError
 from ..exporters import FORMATS, export_session
 from ..languages import label, normalize_language
-from ..profiles import remember_voice
+from ..pipeline.speaker_groups import combine_embeddings
+from ..profiles import MIN_VOICE_SAMPLE_MS, remember_voice, voice_sample_seconds
 from ..security import store_upload, validate_upload_name
 from ..storage import is_valid_session_id
 from .deps import (
@@ -474,23 +475,19 @@ async def patch_speaker(
             profile_id = str(existing_profile["id"])
         else:
             vector = None
-            if cluster.get("embedding_path"):
+            sample_seconds = voice_sample_seconds(cluster)
+            if cluster.get("embedding_path") and sample_seconds * 1000 >= MIN_VOICE_SAMPLE_MS:
                 try:
                     vector = ctx.storage.load_npy(cluster["embedding_path"])
                 except (OSError, ValueError, CryptoError):
                     vector = None
             if vector is not None:
-                duration_ms = sum(
-                    int(item.get("duration_ms") or 0)
-                    for item in repo.list_clusters(ctx.db, session_id)
-                    if item["cluster_key"] == cluster["cluster_key"]
-                )
                 profile = remember_voice(
                     ctx.db,
                     ctx.storage,
                     name=label,
                     vector=vector,
-                    sample_seconds=duration_ms / 1000.0,
+                    sample_seconds=sample_seconds,
                     user_id=session.get("user_id"),
                 )
                 if profile is not None:
@@ -504,7 +501,7 @@ async def patch_speaker(
                 repo.add_event(
                     ctx.db,
                     session_id,
-                    "Stimme konnte nicht gemerkt werden (kein Embedding vorhanden).",
+                    "Stimme konnte nicht gemerkt werden (keine geeignete Sprachprobe).",
                     "warning",
                 )
 
@@ -543,7 +540,7 @@ async def patch_segment(
 @router.post("/{session_id}/speakers/merge")
 async def merge_speakers(request: Request, session_id: str, payload: SpeakerMerge) -> dict:
     """Führt zwei erkannte Sprecher zu einer Person zusammen (gleiche Stimme)."""
-    session = _require_session(request, session_id)
+    _require_session(request, session_id)
     ctx = context(request)
     source = repo.get_cluster(ctx.db, payload.source_cluster_id)
     target = repo.get_cluster(ctx.db, payload.target_cluster_id)
@@ -564,6 +561,7 @@ async def merge_speakers(request: Request, session_id: str, payload: SpeakerMerg
 
     # Embeddings zusammenführen, damit die Person später wiedererkannt wird.
     vectors: list[np.ndarray] = []
+    sample_seconds = 0.0
     for candidate in (source, target):
         if not candidate.get("embedding_path"):
             continue
@@ -573,28 +571,19 @@ async def merge_speakers(request: Request, session_id: str, payload: SpeakerMerg
             continue
         if vector is not None:
             vectors.append(vector)
-    if vectors:
-        merged = np.mean(np.stack(vectors), axis=0)
-        norm = float(np.linalg.norm(merged))
-        if norm > 0:
-            target_path = ctx.storage.cluster_embedding_path(session_id, target["cluster_key"])
-            ctx.storage.save_npy(target_path, merged / norm)
-            ctx.db.execute(
-                "UPDATE speaker_clusters SET embedding_path = ? "
-                "WHERE session_id = ? AND cluster_key = ?",
-                (ctx.storage.relative(target_path), session_id, target["cluster_key"]),
-            )
-            if target.get("profile_id"):
-                profile = repo.get_owned_profile(ctx.db, target["profile_id"], session.get("user_id"))
-                if profile is not None:
-                    remember_voice(
-                        ctx.db,
-                        ctx.storage,
-                        name=profile["name"],
-                        vector=merged / norm,
-                        sample_seconds=float(profile.get("sample_seconds") or 0.0),
-                        user_id=session.get("user_id"),
-                    )
+            sample_seconds += voice_sample_seconds(candidate)
+    # Eine Korrektur in diesem Gespräch ist keine Freigabe zum Profiltraining.
+    merged = combine_embeddings(vectors)
+    path = None
+    if merged is not None:
+        target_path = ctx.storage.cluster_embedding_path(session_id, target["cluster_key"])
+        ctx.storage.save_npy(target_path, merged)
+        path = ctx.storage.relative(target_path)
+    ctx.db.execute(
+        "UPDATE speaker_clusters SET embedding_path = ?, voice_sample_ms = ?, "
+        "suggested_profile_id = NULL WHERE session_id = ? AND cluster_key = ?",
+        (path, round(sample_seconds * 1000) if path else 0, session_id, target["cluster_key"]),
+    )
 
     repo.add_event(
         ctx.db,

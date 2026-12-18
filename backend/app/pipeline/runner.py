@@ -27,6 +27,7 @@ from ..crypto import CryptoError
 from ..db import Database
 from ..engines import DiarizationTurn, EngineError, Engines, TranscriptSegment
 from ..languages import build_report, describe_report, normalize_language
+from ..profiles import normalize_voice
 from ..storage import Storage
 from ..utils import utcnow_iso
 from .analysis import AnalysisService
@@ -39,6 +40,7 @@ from .speaker_groups import (
     smooth_groups,
 )
 from .speakers import (
+    PROFILE_MIN_MARGIN,
     assign_speakers,
     best_profile_match,
     collect_cluster_audio,
@@ -386,8 +388,8 @@ class PipelineRunner:
         profiles: list[dict[str, Any]] = []
         for row in repo.list_profiles(self.db, user_id=scope):
             try:
-                embedding = self.storage.load_npy(row["embedding_path"])
-            except (OSError, ValueError, CryptoError) as exc:
+                embedding = normalize_voice(self.storage.load_npy(row["embedding_path"]))
+            except (OSError, ValueError, TypeError, CryptoError) as exc:
                 # Verschlüsselte Datei mit fremdem/fehlendem Master-Key: Profil
                 # überspringen, statt die ganze Session scheitern zu lassen.
                 logger.warning("Voice-Profil %s nicht lesbar: %s", row["id"], exc)
@@ -398,7 +400,7 @@ class PipelineRunner:
                 {
                     "id": row["id"],
                     "name": row["name"],
-                    "embedding": np.asarray(embedding, dtype=np.float32),
+                    "embedding": embedding,
                 }
             )
         return profiles
@@ -465,7 +467,9 @@ class PipelineRunner:
             audio_by_speaker: dict[str, np.ndarray] = {}
             if turns and samples is not None and embedding_ready:
                 try:
-                    audio_by_speaker = collect_cluster_audio(assignments, samples, SAMPLE_RATE)
+                    audio_by_speaker = collect_cluster_audio(
+                        assignments, samples, SAMPLE_RATE, turns=turns
+                    )
                 except ValueError:
                     audio_by_speaker = {}
 
@@ -474,7 +478,7 @@ class PipelineRunner:
                 audio = audio_by_speaker.get(key)
                 if audio is not None and audio.size > 0:
                     try:
-                        embedding = self.engines.embedding.embed(audio, SAMPLE_RATE)
+                        embedding = normalize_voice(self.engines.embedding.embed(audio, SAMPLE_RATE))
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("Embedding fehlgeschlagen (%s): %s", key, exc)
                 member_assignments = [
@@ -487,22 +491,19 @@ class PipelineRunner:
                         key=key,
                         assignments=member_assignments,
                         embedding=embedding,
+                        voice_sample_ms=int(audio.size * 1000 / SAMPLE_RATE) if audio is not None else 0,
                     )
                 )
 
-        groups = self._group_speakers(drafts)
+        groups = self._group_speakers(drafts, preserve_tracks=bool(track_hint and track_hint > 1))
+        matches = self._identify_speakers(groups, profiles)
 
         labels_used: set[str] = set()
         speaker_number = 0
-        for group in groups:
+        for group, match in zip(groups, matches, strict=True):
             group.key = f"S{len(labels_used) + 1}"
-            group.embedding = combine_embeddings([draft.embedding for draft in group.drafts])
-            match = None
-            if group.embedding is not None and profiles:
-                match = best_profile_match(
-                    group.embedding, profiles, self.settings.speaker_match_threshold
-                )
-            if match is not None:
+            suggested_id = match["id"] if match and match["suggestion"] else None
+            if match is not None and not match["suggestion"]:
                 base_label = str(match["name"])
                 profile_id: str | None = str(match["id"])
             elif group.is_owner:
@@ -537,6 +538,8 @@ class PipelineRunner:
                     cluster_key=group.key,
                     label=label,
                     profile_id=profile_id,
+                    suggested_profile_id=suggested_id,
+                    voice_sample_ms=group.voice_sample_ms,
                     embedding_path=embedding_path,
                     segment_count=len(draft.assignments),
                     duration_ms=draft.duration_ms,
@@ -589,12 +592,43 @@ class PipelineRunner:
 
         return _callback
 
-    def _group_speakers(self, drafts: list[ClusterDraft]) -> list[SpeakerGroup]:
+    def _identify_speakers(
+        self, groups: list[SpeakerGroup], profiles: list[dict[str, Any]]
+    ) -> list[dict | None]:
+        """Verhindert auch, dass zwei getrennte Stimmen denselben Namen bekommen."""
+        matches: list[dict | None] = []
+        claims: dict[str, list[dict]] = {}
+        for group in groups:
+            group.embedding = combine_embeddings([draft.embedding for draft in group.drafts])
+            match = None
+            if group.embedding is not None and profiles:
+                match = best_profile_match(
+                    group.embedding, profiles, self.settings.speaker_match_threshold,
+                    sample_ms=group.voice_sample_ms, include_suggestions=True,
+                )
+                if match and not match["suggestion"]:
+                    claims.setdefault(match["id"], []).append(match)
+            matches.append(match)
+        for candidates in claims.values():
+            if len(candidates) < 2:
+                continue
+            candidates.sort(key=lambda item: item["score"], reverse=True)
+            clear = candidates[0]["score"] - candidates[1]["score"] >= PROFILE_MIN_MARGIN
+            for item in candidates[1 if clear else 0:]:
+                item["suggestion"] = True
+        return matches
+
+    def _group_speakers(
+        self, drafts: list[ClusterDraft], *, preserve_tracks: bool = False
+    ) -> list[SpeakerGroup]:
         """Cluster zu Personen bündeln (gleiche Stimme) und kurze Cluster glätten."""
         if not drafts:
             return []
-        groups = merge_drafts(drafts, threshold=self.settings.speaker_merge_threshold)
-        groups = smooth_groups(groups, min_duration_ms=self.settings.min_speaker_segment_ms)
+        groups = merge_drafts(
+            drafts, threshold=self.settings.speaker_merge_threshold, preserve_tracks=preserve_tracks
+        )
+        if not preserve_tracks:
+            groups = smooth_groups(groups, min_duration_ms=self.settings.min_speaker_segment_ms)
         groups = [group for group in groups if group.assignments]
         groups.sort(key=lambda group: (group.first_start, -group.duration_ms))
         return groups
@@ -632,7 +666,7 @@ class PipelineRunner:
         num_speakers: int | None = None,
     ) -> tuple[list[DiarizationTurn], np.ndarray | None]:
         """Diarization je Spur; Fehler werden protokolliert, nicht fatal behandelt."""
-        if role not in DIARIZED_ROLES or len(segments) <= 1 or not diarization_ready:
+        if role not in DIARIZED_ROLES or not segments or not diarization_ready:
             return [], None
         try:
             samples = load_mono_16k(prepared.wav)

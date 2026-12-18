@@ -809,8 +809,8 @@ Auf der Session-Seite gibt es pro Abschnitt:
   Zeile; ein zweiter Klick auf **■** hält sofort an
 * **Sprecher-Auswahl** – ordnet den Abschnitt einer anderen Person zu, falls die
   Erkennung daneben lag (wird sofort in der DB gespeichert)
-* **Sprecher-Panel** – Name vergeben und mit **„Stimme merken“** als Stimmprofil
-  speichern: künftige Aufnahmen werden automatisch so benannt
+* **Sprecher-Panel** – Namen vergeben und bei Bedarf mit Zustimmung der Person
+  **„Stimme merken“** aktivieren. Eine einzelne Korrektur gilt nur für das Gespräch.
 * **Zusammenführen** – zwei fälschlich getrennte Sprecher zu einer Person machen
   (Segmente werden umgehängt, Embeddings gemittelt)
 
@@ -819,6 +819,15 @@ Stimme automatisch zusammengeführt (`SMEMO_SPEAKER_MERGE_THRESHOLD`, Default 0.
 und sehr kurze Cluster dem zeitlich nächsten Sprecher zugeschlagen
 (`SMEMO_MIN_SPEAKER_SEGMENT_MS`, Default 800 ms). Die Mikrofon-Spur wird dabei nie
 mit Remote-Spuren verschmolzen.
+
+Für den Abgleich nutzt Smemo pro Stimme und Spur bis zu 18 Sekunden ohne
+gleichzeitig sprechende Personen. Die automatische Benennung erfordert mindestens
+1,5 Sekunden verwertbare Sprache, die eingestellte Mindestähnlichkeit und
+mindestens 0,06 Vorsprung vor dem nächsten Profil. Bei knappem Abstand oder
+kürzeren Proben kannst du den Vorschlag prüfen. Bei Gleichstand bleibt die
+Stimme unbenannt. Mehrere ausdrücklich unter demselben Namen gespeicherte
+Proben fließen nach Dauer gewichtet in das Profil des jeweiligen Kontos ein.
+Die neuen Regeln gelten bei der nächsten Verarbeitung einer Aufnahme.
 
 Neben dem Player sitzt die **Spur-Auswahl**: „Alle Spuren (Mix)“ spielt Mikrofon und
 Systemaudio zusammen ab (Standard bei getrennten Aufnahmen), alternativ hörst du nur
@@ -836,6 +845,7 @@ für eine saubere Zuordnung:
 |---|---|
 | beim Aufnehmen | `.\scripts\record.ps1 -Speakers 3` bzw. `--speakers 3` im Client |
 | beim Upload | Feld **Sprecher (optional)** im Upload-Formular |
+| in der App | im Entwurf vor dem Hochladen **Anzahl der Stimmen** auswählen |
 | nachträglich | Zahl auf der Session-Seite eintragen → **Neu verarbeiten** |
 
 `0`/leer heißt automatisch. Bei getrennten Spuren (`split`) zählt die Mikrofon-Spur
@@ -847,9 +857,8 @@ als „Ich“: aus `3` werden für die System-Spur 2 erwartete Stimmen.
    System-Spur wird diarisiert.
 2. **Zahl vorgeben** (siehe oben) – verhindert, dass eine Stimme in zwei Sprecher
    zerfällt oder zwei Stimmen verschmelzen.
-3. **„Stimme merken“** im Sprecher-Panel: künftige Aufnahmen werden automatisch so
-   benannt (Cosine-Matching, `SMEMO_SPEAKER_MATCH_THRESHOLD`, Default 0.62 –
-   kleiner = großzügiger).
+3. **„Stimme merken“** im Sprecher-Panel aktivieren. Der Mindestwert für die
+   Kosinusähnlichkeit liegt bei 0,62 (`SMEMO_SPEAKER_MATCH_THRESHOLD`).
 4. **Zusammenführen**, wenn dieselbe Person zweimal auftaucht.
 5. **Abschnitte korrigieren** über die Sprecher-Auswahl je Zeile.
 6. **Schwellen justieren** bei kleinteiligen Ergebnissen:

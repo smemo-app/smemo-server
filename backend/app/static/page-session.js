@@ -469,6 +469,8 @@
         label: cluster.label,
         clusterId: cluster.id,
         profileId: cluster.profile_id,
+        suggestion: cluster.suggested_profile_id,
+        sampleMs: cluster.voice_sample_ms,
         duration: 0,
         segments: 0,
         hasEmbedding: false,
@@ -491,10 +493,33 @@
       container.appendChild(S.el("p", { class: "muted", text: S.t("session.no_speaker_profiles") }));
       return;
     }
+    const suggestions = speakers.some(s => s.suggestion)
+      ? S.api("/api/profiles").then(data => data.profiles || []).catch(() => [])
+      : null;
     speakers.forEach(function (speaker) {
       const input = S.el("input", { type: "text", value: speaker.label || "", maxlength: "80" });
       const remember = S.el("input", { type: "checkbox" });
-      remember.checked = Boolean(speaker.hasEmbedding) || Boolean(speaker.profileId);
+      remember.disabled = !speaker.hasEmbedding || (speaker.sampleMs != null && speaker.sampleMs < 1500);
+      let selected = speaker.profileId || null;
+      input.addEventListener("input", function () {
+        selected = null;
+        remember.checked = false;
+      });
+      const hint = S.el("button", { type: "button", class: "button ghost hidden" });
+      if (speaker.suggestion && suggestions) {
+        suggestions.then(function (profiles) {
+          const profile = profiles.find(p => p.id === speaker.suggestion);
+          if (!profile) return;
+          hint.textContent = S.t("session.voice_suggestion") + " " + profile.name;
+          hint.classList.remove("hidden");
+          hint.onclick = function () {
+            input.value = profile.name;
+            remember.checked = false;
+            selected = profile.id;
+            input.focus();
+          };
+        });
+      }
 
       const save = S.el("button", {
         class: "button primary", type: "button", text: S.t("session.save_name"),
@@ -502,11 +527,12 @@
           const name = input.value.trim();
           if (!name) { S.toast(S.t("session.name_required"), "error"); return; }
           try {
-            await S.jsonPost("/api/sessions/" + sessionId + "/speakers/" + speaker.clusterId,
-              { label: name, remember: remember.checked }, "PATCH");
-            S.toast(remember.checked
-              ? S.t("session.name_saved")
-              : S.t("session.name_saved_plain"), "ok");
+            const learn = remember.checked;
+            const updated = await S.jsonPost("/api/sessions/" + sessionId + "/speakers/" + speaker.clusterId,
+              { label: name, remember: learn, profile_id: learn ? null : selected }, "PATCH");
+            const saved = updated.clusters.find(c => c.id === speaker.clusterId);
+            if (learn && !saved?.profile_id) S.toast(S.t("session.voice_unavailable"), "error");
+            else S.toast(S.t(learn ? "session.name_saved" : "session.name_saved_plain"), "ok");
             load();
           } catch (error) { S.toast(error.message, "error"); }
         },
@@ -548,6 +574,7 @@
 
       container.appendChild(S.el("div", { class: "speaker-card" },
         input,
+        hint,
         S.el("label", { class: "inline-check" }, remember, S.el("span", { text: S.t("session.remember_voice") })),
         save,
         mergeSelect,
@@ -609,6 +636,34 @@
     if (container) container.classList.toggle("hidden", transcriptCollapsed);
   }
 
+  function sourceTimestamp() {
+    const match = /^#t=(\d+)$/.exec(window.location.hash);
+    const ms = match ? Number(match[1]) : null;
+    return Number.isSafeInteger(ms) ? ms : null;
+  }
+
+  let pendingJump = sourceTimestamp() !== null;
+  window.addEventListener("hashchange", function () {
+    pendingJump = sourceTimestamp() !== null;
+    if (lastData) renderTranscript(lastData);
+  });
+
+  function sourceSegment(segments, ms) {
+    if (ms === null) return null;
+    // Prefer the precise start, then the containing or closest speech interval.
+    let best = null;
+    let distance = Infinity;
+    for (const segment of segments) {
+      if (segment.start_ms === ms) return segment;
+      const gap = Math.max(segment.start_ms - ms, ms - (segment.end_ms ?? segment.start_ms), 0);
+      if (gap < distance || (gap === distance && segment.start_ms > best.start_ms)) {
+        best = segment;
+        distance = gap;
+      }
+    }
+    return segments.some(segment => segment.end_ms >= ms) ? best : null;
+  }
+
   function renderTranscript(data) {
     const container = document.getElementById("transcript");
     if (!container) return;
@@ -619,6 +674,12 @@
       container.appendChild(S.el("p", { class: "muted", text: "Noch kein Transkript vorhanden." }));
       updateTranscriptUi(0, 0);
       return;
+    }
+    const target = sourceSegment(segments, sourceTimestamp());
+    if (pendingJump && target) {
+      transcriptCollapsed = false;
+      transcriptQuery = "";
+      if (transcriptSearch) transcriptSearch.value = "";
     }
     const visible = segments.filter(segmentMatches);
     if (!visible.length) {
@@ -676,10 +737,21 @@
       });
 
       row.append(playButton, time, select, highlightedText(segment.text));
+      if (segment === target) row.classList.add("source-target");
       container.appendChild(row);
     });
     highlightPlaying();
     updateTranscriptUi(segments.length, visible.length);
+    if (pendingJump && target) {
+      pendingJump = false;
+      window.requestAnimationFrame(function () {
+        const row = container.querySelector(".source-target");
+        if (!row) return;
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+        row.scrollIntoView({ block: "center" });
+      });
+    }
   }
 
   function renderAnalyses(data) {

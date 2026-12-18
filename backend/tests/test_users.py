@@ -190,7 +190,13 @@ def test_settings_page_and_system_info_are_admin_only(users_client: TestClient) 
     # Navigationslinks sind standardmäßig versteckt und werden per JS für Admins gezeigt.
     assert 'id="settings-link"' in page.text
     assert 'class="nav-link hidden" id="settings-link"' in page.text
-    assert users_client.get("/api/system/info").status_code == 200
+    from app import repository as repo
+
+    repo.add_profile(users_client.app.state.context.db, name="Gast", embedding_path="", user_id="other")
+    info = users_client.get("/api/system/info")
+    assert info.status_code == 200
+    assert info.json()["profile_count"] == 1
+    assert users_client.get("/api/profiles").json()["profiles"] == []
 
 
 def test_api_requires_login(users_client: TestClient) -> None:

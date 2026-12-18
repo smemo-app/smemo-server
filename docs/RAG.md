@@ -36,8 +36,22 @@ eigenen Aufnahmen zurück. `full` verwendet unmittelbar deren Transkripte.
 ## Benutzung
 
 Im Gespräch „Im Chat fragen“ wählen oder im Chat über „Kontext wählen“ eigene
-Aufnahmen hinzufügen. Danach eine Frage zum Inhalt stellen. Quellenlinks in der
-mobilen App öffnen den passenden Transkriptabschnitt.
+Aufnahmen hinzufügen. Danach eine Frage zum Inhalt stellen. In der Web-App
+und auf dem Smartphone führt ein Verweis wie **[2]** zur markierten Stelle im
+Transkript. Der Ton startet dabei nicht automatisch.
+
+* **Zitierte Stellen** sind vom Modell in dieser Antwort referenzierte Ausschnitte.
+  Vergleiche bei wichtigen Aussagen das Zitat mit dem Original. Die Verknüpfung
+  bestätigt die Existenz der Stelle, ihre inhaltliche Aussage prüfst du selbst.
+* **Weitere Fundstellen** zeigen zusätzliche Treffer der semantischen Suche.
+  Das Modell hat sie als Kontext erhalten und in der Antwort nicht zitiert.
+* **Volltext** verteilt den verfügbaren Platz auf die gewählten Gespräche.
+  Ohne konkreten Verweis führt der Link zur Aufnahme. „Kontext gekürzt“ weist
+  auf die Zeichenbegrenzung hin.
+
+Die Nummerierung beginnt bei jeder Antwort neu. Auch bei späteren Aufrufen
+bleibt sie erhalten. Entfernte Quellen erhalten keine neuen Verknüpfungen.
+Ältere Antworten ohne Nummern zeigen ihre Quellen weiterhin als Kontext.
 
 Neue fertige Transkripte werden automatisch indexiert. Bestehende Aufnahmen werden
 bei Bedarf vor der ersten zugehörigen Chatfrage indexiert. Änderungen am Text,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
@@ -12,6 +11,7 @@ from .. import repository as repo
 from ..audio import SAMPLE_RATE, decode_to_wav16k, load_mono_16k
 from ..audio.decode import DecodeError
 from ..crypto import CryptoError
+from ..profiles import MIN_VOICE_SAMPLE_MS, normalize_voice, voice_sample_seconds
 from ..security import store_upload, validate_upload_name
 from .deps import context, current_user
 from .routes_sessions import _require_session
@@ -76,11 +76,11 @@ async def create_profile(
         except DecodeError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         samples = await asyncio.to_thread(load_mono_16k, wav)
-        vector = await asyncio.to_thread(ctx.engines.embedding.embed, samples, SAMPLE_RATE)
-        if vector is None:
+        vector = normalize_voice(await asyncio.to_thread(ctx.engines.embedding.embed, samples, SAMPLE_RATE))
+        if vector is None or samples.size * 1000 < MIN_VOICE_SAMPLE_MS * SAMPLE_RATE:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
-                detail="Kein Embedding berechnet – bitte längereren Sprachabschnitt verwenden.",
+                detail="Bitte eine deutliche Sprachprobe von mindestens 1,5 Sekunden verwenden.",
             )
         profile_id = repo.new_id()
         target = ctx.storage.profile_path(profile_id)
@@ -101,9 +101,8 @@ async def create_profile(
 @router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_profile(request: Request, profile_id: str) -> Response:
     ctx = context(request)
-    profile = repo.get_profile(ctx.db, profile_id)
-    scope = _profile_scope(request)
-    if profile is None or (scope is not None and str(profile.get("user_id") or "") != scope):
+    profile = repo.get_owned_profile(ctx.db, profile_id, _profile_scope(request))
+    if profile is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Profil nicht gefunden.")
     repo.delete_profile(ctx.db, profile_id)
     ctx.storage.delete_file(ctx.storage.resolve(profile["embedding_path"]))
@@ -121,13 +120,13 @@ async def enroll_cluster(
     if cluster is None or cluster["session_id"] != session_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Sprecher nicht gefunden.")
     embedding_path = cluster.get("embedding_path")
-    if not embedding_path:
+    if not embedding_path or voice_sample_seconds(cluster) * 1000 < MIN_VOICE_SAMPLE_MS:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            detail="Für diesen Sprecher liegt kein Embedding vor (Sprechererkennung inaktiv?).",
+            detail="Keine geeignete Sprachprobe von mindestens 1,5 Sekunden vorhanden.",
         )
     try:
-        vector = ctx.storage.load_npy(embedding_path)
+        vector = normalize_voice(ctx.storage.load_npy(embedding_path))
     except CryptoError as exc:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -147,7 +146,7 @@ async def enroll_cluster(
         ctx.db,
         name=payload.name.strip()[:80],
         embedding_path=ctx.storage.relative(target),
-        sample_seconds=float(cluster.get("duration_ms") or 0) / 1000.0,
+        sample_seconds=voice_sample_seconds(cluster),
         user_id=session.get("user_id"),
     )
     repo.update_cluster(

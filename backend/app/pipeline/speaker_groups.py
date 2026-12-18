@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..profiles import MIN_VOICE_SAMPLE_MS, normalize_voice
 from .speakers import AssignedSegment, cosine_similarity
 
 OWNER_ROLE = "microphone"
@@ -30,6 +31,7 @@ class ClusterDraft:
     key: str
     assignments: list[AssignedSegment]
     embedding: np.ndarray | None = None
+    voice_sample_ms: int | None = None
 
     @property
     def duration_ms(self) -> int:
@@ -66,6 +68,10 @@ class SpeakerGroup:
         return sum(draft.duration_ms for draft in self.drafts)
 
     @property
+    def voice_sample_ms(self) -> int:
+        return sum(draft.voice_sample_ms or 0 for draft in self.drafts if draft.embedding is not None)
+
+    @property
     def first_start(self) -> float:
         starts = [draft.first_start for draft in self.drafts if draft.assignments]
         return min(starts) if starts else float("inf")
@@ -81,59 +87,56 @@ class SpeakerGroup:
 
 def combine_embeddings(vectors: list[np.ndarray | None]) -> np.ndarray | None:
     """Mittelt Embeddings (L2-normalisiert); ``None``, wenn keins vorhanden ist."""
-    usable = [
-        np.asarray(vector, dtype=np.float32).ravel() for vector in vectors if vector is not None
-    ]
-    if not usable:
+    usable = [voice for vector in vectors if (voice := normalize_voice(vector)) is not None]
+    if not usable or len({v.size for v in usable}) != 1:
         return None
-    if len(usable) == 1:
-        vector = usable[0]
-    else:
-        sizes = {item.size for item in usable}
-        if len(sizes) != 1:
-            largest = max(sizes)
-            usable = [item for item in usable if item.size == largest]
-        vector = np.mean(np.stack(usable), axis=0).astype(np.float32)
-    norm = float(np.linalg.norm(vector))
-    return vector / norm if norm > 0 else None
+    return normalize_voice(np.mean(np.stack(usable), axis=0))
 
 
 def merge_drafts(
     drafts: list[ClusterDraft],
     *,
     threshold: float = 0.72,
+    preserve_tracks: bool = False,
 ) -> list[SpeakerGroup]:
-    """Führt Cluster mit ähnlicher Stimme zusammen (Union-Find, gierig)."""
+    """Verbinde zuerst die ähnlichsten Paare, sofern alle Gruppenmitglieder passen.
+
+    So verbindet eine Zwischenstimme A und C nicht allein über A≈B und B≈C.
+    Bei vorgegebener Sprecherzahl bleiben getrennte Stimmen einer Spur getrennt.
+    """
     usable = [draft for draft in drafts if draft.assignments]
-    parent = list(range(len(usable)))
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    def union(left: int, right: int) -> None:
-        root_left, root_right = find(left), find(right)
-        if root_left != root_right:
-            parent[root_right] = root_left
-
-    for left in range(len(usable)):
+    members = [{index} for index in range(len(usable))]
+    pairs = []
+    compatible = [set() for _ in usable]
+    for left, first in enumerate(usable):
+        if first.embedding is None:
+            continue
         for right in range(left + 1, len(usable)):
-            first, second = usable[left], usable[right]
-            # Mikrofon-Spur nie mit anderen Spuren mischen.
-            if first.is_owner != second.is_owner:
+            second = usable[right]
+            if second.embedding is None or first.is_owner != second.is_owner:
                 continue
-            if first.embedding is None or second.embedding is None:
+            if preserve_tracks and first.track_id == second.track_id:
                 continue
-            if cosine_similarity(first.embedding, second.embedding) >= threshold:
-                union(left, right)
+            if any(d.voice_sample_ms is not None and d.voice_sample_ms < MIN_VOICE_SAMPLE_MS
+                   for d in (first, second)):
+                continue
+            score = cosine_similarity(first.embedding, second.embedding)
+            if score >= threshold:
+                compatible[left].add(right)
+                compatible[right].add(left)
+                pairs.append((score, left, right))
 
-    buckets: dict[int, SpeakerGroup] = {}
-    for index, draft in enumerate(usable):
-        group = buckets.setdefault(find(index), SpeakerGroup())
-        group.drafts.append(draft)
-    return list(buckets.values())
+    for _, left, right in sorted(pairs, reverse=True):
+        a, b = members[left], members[right]
+        if a is b or not all(b <= compatible[i] for i in a):
+            continue
+        joined = a | b
+        for index in joined:
+            members[index] = joined
+    return [
+        SpeakerGroup(drafts=[usable[i] for i in sorted(group)])
+        for index, group in enumerate(members) if index == min(group)
+    ]
 
 
 def smooth_groups(groups: list[SpeakerGroup], *, min_duration_ms: int = 800) -> list[SpeakerGroup]:
@@ -158,6 +161,7 @@ def smooth_groups(groups: list[SpeakerGroup], *, min_duration_ms: int = 800) -> 
                     key=draft.key,
                     assignments=list(draft.assignments),
                     embedding=draft.embedding,
+                    voice_sample_ms=draft.voice_sample_ms,
                 )
                 for draft in group.drafts
             ],

@@ -9,11 +9,25 @@ from .crypto import CryptoError
 from .db import Database
 from .storage import Storage
 
+MIN_VOICE_SAMPLE_MS = 1500
 
-def _normalize(vector: np.ndarray) -> np.ndarray | None:
-    array = np.asarray(vector, dtype=np.float32).ravel()
+
+def normalize_voice(vector: np.ndarray | None) -> np.ndarray | None:
+    if vector is None:
+        return None
+    array = np.asarray(vector, dtype=np.float64).ravel()
+    if not array.size or not np.isfinite(array).all():
+        return None
     norm = float(np.linalg.norm(array))
-    return (array / norm).astype(np.float32) if norm > 0 else None
+    return (array / norm).astype(np.float32) if np.isfinite(norm) and norm > 0 else None
+
+
+def voice_sample_seconds(cluster: dict) -> float:
+    """Die Probe gilt für die gesamte Gruppe, auch bei mehreren Spuren."""
+    milliseconds = cluster.get("voice_sample_ms")
+    if milliseconds is None:  # Altbestand ohne getrennt gemessene Stimmprobe
+        milliseconds = min(18_000, cluster.get("duration_ms") or 0)
+    return milliseconds / 1000.0
 
 
 def remember_voice(
@@ -32,31 +46,42 @@ def remember_voice(
     späteren Aufnahmen.
     """
     clean_name = (name or "").strip()[:80]
-    normalized = _normalize(vector)
-    if not clean_name or normalized is None:
+    normalized = normalize_voice(vector)
+    if not clean_name or normalized is None or not np.isfinite(sample_seconds) or sample_seconds < 0:
         return None
 
     existing = repo.find_profile_by_name(db, clean_name, user_id=user_id)
-    profile_id = str(existing["id"]) if existing else repo.new_id()
-    target = storage.profile_path(profile_id)
-
     merged = normalized
-    if existing and existing.get("embedding_path"):
+    if existing:
+        if not existing.get("embedding_path"):
+            return None
         try:
-            previous = storage.load_npy(existing["embedding_path"])
-            merged = _normalize(np.mean(np.stack([previous, normalized]), axis=0)) or normalized
+            target = storage.resolve(existing["embedding_path"])
+            previous = normalize_voice(storage.load_npy(target))
         except (OSError, ValueError, TypeError, CryptoError):
-            merged = normalized
+            return None
+        if previous is None or previous.size != normalized.size:
+            return None
+        # Eine lange Aufnahme darf kürzere bestätigte Proben nicht verdrängen.
+        old_seconds = float(existing.get("sample_seconds") or 0.0)
+        old_weight = min(54.0, old_seconds or 1.0)
+        new_weight = min(18.0, sample_seconds or 1.0)
+        merged = normalize_voice(previous * old_weight + normalized * new_weight)
+        if merged is None:
+            return None
+        sample_seconds += old_seconds
+    else:
+        target = storage.profile_path(repo.new_id())
     storage.save_npy(target, merged)
 
     if existing:
         repo.update_profile_embedding(
             db,
-            profile_id,
+            existing["id"],
             embedding_path=storage.relative(target),
-            sample_seconds=sample_seconds or float(existing.get("sample_seconds") or 0.0),
+            sample_seconds=sample_seconds,
         )
-        return repo.get_profile(db, profile_id)
+        return repo.get_profile(db, existing["id"])
     return repo.add_profile(
         db,
         name=clean_name,
@@ -66,4 +91,4 @@ def remember_voice(
     )
 
 
-__all__ = ["remember_voice"]
+__all__ = ["MIN_VOICE_SAMPLE_MS", "normalize_voice", "remember_voice", "voice_sample_seconds"]

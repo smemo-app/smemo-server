@@ -537,6 +537,8 @@ def upsert_cluster(
     cluster_key: str,
     label: str,
     profile_id: str | None = None,
+    suggested_profile_id: str | None = None,
+    voice_sample_ms: int | None = None,
     embedding_path: str | None = None,
     segment_count: int = 0,
     duration_ms: int = 0,
@@ -551,7 +553,7 @@ def upsert_cluster(
             """
             UPDATE speaker_clusters
                SET label = ?, profile_id = ?, embedding_path = ?,
-                   segment_count = ?, duration_ms = ?
+                   segment_count = ?, duration_ms = ?, suggested_profile_id = ?, voice_sample_ms = ?
              WHERE id = ?
             """,
             (
@@ -560,6 +562,8 @@ def upsert_cluster(
                 embedding_path,
                 segment_count,
                 duration_ms,
+                suggested_profile_id,
+                voice_sample_ms,
                 existing["id"],
             ),
         )
@@ -568,8 +572,9 @@ def upsert_cluster(
     db.execute(
         """
         INSERT INTO speaker_clusters (id, session_id, track_id, cluster_key, label,
-                                      profile_id, embedding_path, segment_count, duration_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                      profile_id, embedding_path, segment_count, duration_ms,
+                                      suggested_profile_id, voice_sample_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -581,6 +586,8 @@ def upsert_cluster(
             embedding_path,
             segment_count,
             duration_ms,
+            suggested_profile_id,
+            voice_sample_ms,
         ),
     )
     return identifier
@@ -588,14 +595,18 @@ def upsert_cluster(
 
 def list_clusters(db: Database, session_id: str) -> list[dict[str, Any]]:
     rows = db.query(
-        """SELECT c.*, p.id AS owned_profile_id FROM speaker_clusters c
+        """SELECT c.*, p.id AS owned_profile_id, hint.id AS owned_suggestion
+           FROM speaker_clusters c
            JOIN sessions s ON s.id = c.session_id
            LEFT JOIN voice_profiles p ON p.id = c.profile_id AND p.user_id IS s.user_id
+           LEFT JOIN voice_profiles hint ON hint.id = c.suggested_profile_id
+                                        AND hint.user_id IS s.user_id
            WHERE c.session_id = ? ORDER BY c.track_id, c.cluster_key""",
         (session_id,),
     )
     for row in rows:
         row["profile_id"] = row.pop("owned_profile_id")
+        row["suggested_profile_id"] = row.pop("owned_suggestion")
     return _open_rows(db, "speaker_clusters", rows)
 
 
@@ -628,7 +639,7 @@ def update_cluster(
     if role is None:
         role = cluster["role"]
     db.execute(
-        "UPDATE speaker_clusters SET label = ?, role = ?, profile_id = ?"
+        "UPDATE speaker_clusters SET label = ?, role = ?, profile_id = ?, suggested_profile_id = NULL"
         " WHERE session_id = ? AND cluster_key = ?",
         (
             _seal(db, "speaker_clusters", "label", label, owner_id=owner),
@@ -746,13 +757,11 @@ def add_profile(
 
 
 def list_profiles(db: Database, *, user_id: str | None = None) -> list[dict[str, Any]]:
-    if user_id is None:
-        rows = db.query("SELECT * FROM voice_profiles ORDER BY created_at DESC")
-    else:
-        rows = db.query(
-            "SELECT * FROM voice_profiles WHERE user_id = ? ORDER BY created_at DESC",
-            (user_id,),
-        )
+    # Auch im Altbetrieb ohne Konto nur die zugehörigen Profile entschlüsseln.
+    rows = db.query(
+        "SELECT * FROM voice_profiles WHERE user_id IS ? ORDER BY created_at DESC",
+        (user_id,),
+    )
     return _open_rows(db, "voice_profiles", rows)
 
 
@@ -814,6 +823,10 @@ def update_profile_embedding(
 def delete_profile(db: Database, profile_id: str) -> None:
     db.execute("DELETE FROM voice_profiles WHERE id = ?", (profile_id,))
     db.execute("UPDATE speaker_clusters SET profile_id = NULL WHERE profile_id = ?", (profile_id,))
+    db.execute(
+        "UPDATE speaker_clusters SET suggested_profile_id = NULL WHERE suggested_profile_id = ?",
+        (profile_id,),
+    )
 
 
 # --- Analysen ---------------------------------------------------------------
@@ -1081,7 +1094,7 @@ def list_chats(
 def _chat_preview(db: Database, chat_id: str) -> str:
     """Kurz-Vorschau der letzten Nachricht (entschlüsselt, einzeilig)."""
     row = db.query_one(
-        "SELECT content FROM chat_messages WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1",
+        "SELECT role, content FROM chat_messages WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1",
         (chat_id,),
     )
     if not row:
@@ -1089,6 +1102,8 @@ def _chat_preview(db: Database, chat_id: str) -> str:
     content = db.codec.open(
         "chat_messages", "content", row["content"], owner_id=chat_owner(db, chat_id)
     )
+    if row["role"] == "assistant":
+        content = re.sub(r"(?m)^#{1,6}\s+|\*\*", "", str(content or ""))
     text = " ".join(str(content or "").split())
     return text[:140]
 

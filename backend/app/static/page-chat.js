@@ -533,6 +533,79 @@
     els.messages.scrollTop = els.messages.scrollHeight;
   }
 
+  function appendSources(bubble, body, sources) {
+    const references = new Map();
+    const entries = [];
+    for (const source of sources) {
+      if (!source || typeof source.session_id !== "string" || !/^[\w-]+$/.test(source.session_id)) continue;
+      const citation = Number.isSafeInteger(source.citation) && source.citation > 0 ? source.citation : null;
+      const anchored = Number.isSafeInteger(source.start_ms) && source.start_ms >= 0 &&
+        !(source.kind === "full" && source.cited === false);
+      const href = "/sessions/" + encodeURIComponent(source.session_id) + (anchored ? "#t=" + source.start_ms : "");
+      const title = source.title || S.t("chat.recording");
+      const metadata = [title, anchored && S.formatTimestamp(source.start_ms), source.speaker].filter(Boolean).join(" · ");
+      const item = { source, citation, href, metadata, cited: false };
+      entries.push(item);
+      // Never guess numbering from array position: access checks can remove entries.
+      if (citation) references.set(citation, references.has(citation) ? null : item);
+    }
+
+    // Edit only rendered prose, preserving Markdown and literal examples in code.
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.data.includes("[") && !node.parentElement.closest("code, pre, a")) nodes.push(node);
+    }
+    for (const node of nodes) {
+      let offset = 0;
+      const parts = document.createDocumentFragment();
+      for (const match of node.data.matchAll(/\[([1-9]\d{0,7})\](?![\](]|\[(?![1-9]\d{0,7}\]))/g)) {
+        if (match.index && /[!\\\[]/.test(node.data[match.index - 1])) continue;
+        const item = references.get(Number(match[1]));
+        if (!item || item.source.cited !== true) continue;
+        item.cited = true;
+        const label = S.t("chat.sources_open") + " " + match[0] + " · " + item.metadata;
+        parts.append(node.data.slice(offset, match.index), S.el("a", {
+          class: "chat-citation", href: item.href, text: match[0], title: label, "aria-label": label,
+        }));
+        offset = match.index + match[0].length;
+      }
+      if (offset) {
+        parts.append(node.data.slice(offset));
+        node.replaceWith(parts);
+      }
+    }
+
+    const cited = entries.filter(item => item.cited);
+    const matches = entries.filter(item => !item.cited && item.source.kind === "retrieval");
+    const context = entries.filter(item => !item.cited && item.source.kind !== "retrieval");
+    function group(key, items, primary) {
+      if (!items.length) return;
+      const section = S.el("details", { class: "chat-sources" },
+        S.el("summary", { text: S.t("chat.sources_" + key) + " (" + items.length + ")" }));
+      section.open = primary && items.length <= 3;
+      for (const { source, citation, href, metadata } of items) {
+        const link = S.el("a", { href, class: "chat-source", title: S.t("chat.sources_open") });
+        const heading = S.el("span", { class: "chat-source-heading" });
+        if (citation) heading.append(S.el("strong", { text: "[" + citation + "]" }));
+        heading.append(metadata);
+        link.append(heading);
+        const info = [];
+        if (source.kind === "retrieval" || source.kind === "full") info.push(S.t("chat.sources_" + source.kind));
+        if (source.truncated) info.push(S.t("chat.sources_truncated"));
+        if (info.length) link.append(S.el("span", { class: "muted", text: info.join(" · ") }));
+        const text = String(source.text || "").replace(/\s+/g, " ").trim();
+        if (text) link.append(S.el("q", { text: text.length > 240 ? text.slice(0, 239) + "…" : text }));
+        section.append(link);
+      }
+      bubble.append(section);
+    }
+    group("cited", cited, true);
+    group("matches", matches, !cited.length);
+    group("context", context, !cited.length && !matches.length);
+  }
+
   function renderMessage(message) {
     const isUser = message.role === "user";
     const bubble = S.el("div", { class: "chat-bubble " + (isUser ? "user" : "assistant") });
@@ -565,18 +638,8 @@
       });
       bubble.append(list);
     }
-    if (message.sources && message.sources.length) {
-      const list = S.el("div", { class: "chat-bubble-attachments" });
-      message.sources.forEach(function (source) {
-        list.append(S.el("a", {
-          class: "tag",
-          style: "background:#2a3140;color:#e6e9ef",
-          href: "/sessions/" + source.session_id + "#t=" + (source.start_ms || 0),
-          title: source.text || "",
-          text: (source.title || S.t("chat.recording")) + " · " + S.formatTimestamp(source.start_ms || 0),
-        }));
-      });
-      bubble.append(list);
+    if (!isUser && Array.isArray(message.sources) && message.sources.length) {
+      appendSources(bubble, body, message.sources);
     }
     if (message.model && !isUser) {
       bubble.append(S.el("span", { class: "chat-bubble-model muted", text: message.model }));
