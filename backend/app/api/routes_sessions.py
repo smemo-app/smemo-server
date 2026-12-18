@@ -223,7 +223,8 @@ async def _ingest_uploaded(
     Hintergrund-Worker (``runner._prepare_tracks``) – so kehrt der Upload-Request
     schnell zurück und der Browser blockiert nicht (Plan 20).
     """
-    ctx.storage.seal_in_place(destination)
+    # Versiegeln im Thread (AES-GCM/IO) – blockiert den Event-Loop nicht.
+    await asyncio.to_thread(ctx.storage.seal_in_place, destination)
     relative = ctx.storage.relative(destination)
     repo.add_track(
         ctx.db,

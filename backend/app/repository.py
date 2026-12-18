@@ -63,6 +63,9 @@ def owner_for_row(db: Database, table: str, row: dict[str, Any] | None) -> str |
         return None
     if row.get("user_id"):
         return str(row["user_id"])
+    # Tabellen mit eigener Owner-Spalte (z. B. ``tags``, ``segment_embeddings``).
+    if row.get("owner_id"):
+        return str(row["owner_id"])
     if table in SESSION_OWNED:
         return session_owner(db, str(row.get("session_id") or "") or None)
     if table in CHAT_OWNED:

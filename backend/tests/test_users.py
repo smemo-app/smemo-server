@@ -256,6 +256,24 @@ def test_user_only_sees_own_sessions(users_client: TestClient, wav_bytes) -> Non
     assert ids == []
 
 
+def test_session_tags_work_in_multi_user(users_client: TestClient, wav_bytes) -> None:
+    """Regression: Tags (owner_id-Spalte) müssen mit dem User-KEK (de)versiegelt werden."""
+    _login(users_client, "admin", ADMIN_PASSWORD)
+    created = _upload(users_client, wav_bytes, "Mit Tags")
+    session_id = created["session"]["id"]
+    response = users_client.put(
+        f"/api/sessions/{session_id}/tags",
+        json={"tags": [{"label": "Wichtig", "color": "#ff0000"}]},
+        headers=_csrf(users_client),
+    )
+    assert response.status_code == 200, response.text
+    # Liste und Detail müssen die Tags lesbar liefern (kein 500).
+    listing = users_client.get("/api/sessions").json()["sessions"]
+    assert listing[0]["tags"][0]["label"] == "Wichtig"
+    detail = users_client.get(f"/api/sessions/{session_id}").json()
+    assert detail["tags"][0]["label"] == "Wichtig"
+
+
 def test_admin_cannot_read_other_users_chats(users_client: TestClient) -> None:
     _login(users_client, "admin", ADMIN_PASSWORD)
     _create_user(users_client, "anna", USER_PASSWORD)
