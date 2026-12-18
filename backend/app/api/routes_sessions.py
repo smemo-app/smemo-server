@@ -128,8 +128,10 @@ def session_detail(request: Request, session_id: str) -> dict:
     include_partial = session["status"] == "capturing" or bool(session.get("live"))
     segments = repo.list_segments(ctx.db, session_id, include_partial=include_partial)
     tracks = repo.list_tracks(ctx.db, session_id)
+    pauses = json.loads(session.pop("recording_pauses", "") or "[]")
     return {
         "session": session,
+        "recording_pauses": pauses,
         "language_report": _language_report(session),
         "tags": repo.list_entity_tags(
             ctx.db,

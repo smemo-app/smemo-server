@@ -2,16 +2,42 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import repository as repo
 from ..security import CONTAINERS_BY_EXTENSION, sniff_audio_container, validate_upload_name
 from .deps import can_access_session, context, session_owner_id
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
+
+
+# Zeitpunkte inkl. Zeitzone unverändert übernehmen (z. B. JS toISOString).
+Timestamp = Annotated[str, Field(
+    max_length=32,
+    pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$",
+)]
+Milliseconds = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
+
+
+class RecordingPause(BaseModel):
+    started_at: Timestamp
+    ended_at: Timestamp
+    audio_position_ms: Milliseconds
+    duration_ms: Milliseconds
+
+    @model_validator(mode="after")
+    def check_times(self) -> RecordingPause:
+        start = datetime.fromisoformat(self.started_at.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(self.ended_at.replace("Z", "+00:00"))
+        if end < start:
+            raise ValueError("Pausenende liegt vor dem Beginn.")
+        return self
 
 
 class UploadCreate(BaseModel):
@@ -21,6 +47,7 @@ class UploadCreate(BaseModel):
     language: str = Field(default="", max_length=16)
     speakers: int = Field(default=0, ge=0, le=20)
     auto_analyze: bool = False
+    recording_pauses: list[RecordingPause] = Field(default_factory=list, max_length=1000)
 
 
 def _part_path(request: Request, upload_id: str) -> Path:
@@ -52,6 +79,8 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
         language=payload.language,
         original_filename=display_name,
         speaker_count=payload.speakers,
+        recording_pauses=json.dumps([pause.model_dump() for pause in payload.recording_pauses])
+        if payload.recording_pauses else "",
         user_id=owner,
     )
     upload = repo.create_upload(

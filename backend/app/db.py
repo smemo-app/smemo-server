@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     language         TEXT NOT NULL DEFAULT '',
     detected_language TEXT NOT NULL DEFAULT '',
     language_report  TEXT NOT NULL DEFAULT '{}',
+    recording_pauses TEXT NOT NULL DEFAULT '',
     source           TEXT NOT NULL DEFAULT 'upload',
     capture_source   TEXT NOT NULL DEFAULT '',
     live             INTEGER NOT NULL DEFAULT 0,
@@ -532,6 +533,7 @@ class Database:
         for column, ddl in (
             ("favorite", "INTEGER NOT NULL DEFAULT 0"),
             ("notes", "TEXT NOT NULL DEFAULT ''"),
+            ("recording_pauses", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in session_columns:
                 self.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl}")

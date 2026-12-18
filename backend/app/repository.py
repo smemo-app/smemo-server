@@ -153,6 +153,7 @@ def create_session(
     live: bool = False,
     original_filename: str = "",
     speaker_count: int = 0,
+    recording_pauses: str = "",
     user_id: str | None = None,
 ) -> dict[str, Any]:
     now = utcnow_iso()
@@ -161,8 +162,9 @@ def create_session(
         """
         INSERT INTO sessions (id, title, status, stage_message, error, language, source,
                               capture_source, live, speaker_count, duration_ms,
-                              original_filename, diarization_used, user_id, created_at, updated_at)
-        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?)
+                              original_filename, diarization_used, user_id, recording_pauses,
+                              created_at, updated_at)
+        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -175,6 +177,7 @@ def create_session(
             max(0, int(speaker_count or 0)),
             original_filename,
             user_id,
+            _seal(db, "sessions", "recording_pauses", recording_pauses, owner_id=user_id),
             now,
             now,
         ),
@@ -261,6 +264,9 @@ def list_sessions(
         """,
         tuple(params),
     )
+    # Pausenzeiten nur im Detail entschlüsseln und ausgeben.
+    for row in rows:
+        row.pop("recording_pauses", None)
     return _open_rows(db, "sessions", rows)
 
 

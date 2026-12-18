@@ -403,3 +403,28 @@ def test_login_and_account_pages(users_client: TestClient) -> None:
     assert account.status_code == 200
     assert 'id="password-form"' in account.text
     assert 'id="user-form"' in account.text
+
+
+def test_recording_pauses_are_sealed_and_private(users_client):
+    client = users_client
+    _login(client, "admin", ADMIN_PASSWORD)
+    _create_user(client, "bob", USER_PASSWORD)
+    pauses = [{
+        "started_at": "2026-12-18T16:00:01Z", "ended_at": "2026-12-18T16:00:02Z",
+        "audio_position_ms": 500, "duration_ms": 1000,
+    }]
+    created = client.post(
+        "/api/uploads", headers=_csrf(client),
+        json={"filename": "r.wav", "recording_pauses": pauses},
+    ).json()
+    sid = created["session_id"]
+    raw = client.app.state.context.db.query_one(
+        "SELECT recording_pauses FROM sessions WHERE id = ?", (sid,)
+    )["recording_pauses"]
+    assert raw.startswith("{") and pauses[0]["started_at"] not in raw
+    assert client.get(f"/api/sessions/{sid}").json()["recording_pauses"] == pauses
+
+    client.post("/api/auth/logout")
+    _login(client, "bob", USER_PASSWORD)
+    assert client.get(f"/api/sessions/{sid}").status_code == 404
+    assert client.get("/api/uploads/" + created["upload_id"]).status_code == 404

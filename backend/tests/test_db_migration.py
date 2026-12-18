@@ -58,6 +58,7 @@ def test_init_schema_migrates_old_database_without_user_id(tmp_path: Path) -> No
 
     session_columns = {row["name"] for row in db.query("PRAGMA table_info(sessions)")}
     assert "user_id" in session_columns
+    assert db.query_one("SELECT recording_pauses FROM sessions WHERE id = 'a'")["recording_pauses"] == ""
     profile_columns = {row["name"] for row in db.query("PRAGMA table_info(voice_profiles)")}
     assert "user_id" in profile_columns
     assert "idx_sessions_user" in _index_names(db, "sessions")

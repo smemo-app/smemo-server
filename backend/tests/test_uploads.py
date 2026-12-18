@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 
-def test_resumable_upload_chunks_and_finish(client, wav_bytes, wait_for) -> None:
+import pytest
+
+PAUSE = {
+    "started_at": "2026-12-18T16:00:01.000Z", "ended_at": "2026-12-18T17:00:03.000+01:00",
+    "audio_position_ms": 1000, "duration_ms": 2000,
+}
+
+
+@pytest.mark.parametrize("pauses", [None, [PAUSE]])
+def test_resumable_upload_chunks_and_finish(client, wav_bytes, wait_for, pauses) -> None:
     data = wav_bytes(1.5)
-    created = client.post(
-        "/api/uploads",
-        json={"filename": "rec.wav", "size": len(data), "title": "Resume"},
-    )
+    payload = {"filename": "rec.wav", "size": len(data), "title": "Resume"}
+    if pauses is not None:
+        payload["recording_pauses"] = pauses
+    created = client.post("/api/uploads", json=payload)
     assert created.status_code == 201, created.text
     upload_id = created.json()["upload_id"]
     session_id = created.json()["session_id"]
@@ -32,7 +41,11 @@ def test_resumable_upload_chunks_and_finish(client, wav_bytes, wait_for) -> None
 
     finished = client.post(f"/api/uploads/{upload_id}/finish")
     assert finished.status_code == 200, finished.text
-    wait_for(client, session_id)
+    assert finished.json()["recording_pauses"] == (pauses or [])
+    assert "recording_pauses" not in finished.json()["session"]
+    assert client.post(f"/api/uploads/{upload_id}/finish").status_code == 409
+    assert wait_for(client, session_id)["recording_pauses"] == (pauses or [])
+    assert "recording_pauses" not in client.get("/api/sessions").json()["sessions"][0]
     assert client.get(f"/api/uploads/{upload_id}").json()["status"] == "done"
 
 
@@ -57,3 +70,23 @@ def test_upload_returns_before_decode(client, wav_bytes, wait_for) -> None:
     final = client.get(f"/api/sessions/{session['id']}").json()["session"]
     assert final["status"] == "completed"
     assert final["duration_ms"] > 0
+
+
+@pytest.mark.parametrize("change", [
+    {"duration_ms": -1}, {"audio_position_ms": -1}, {"duration_ms": True},
+    {"started_at": "2026-02-31T16:00:00Z"}, {"ended_at": "2026-12-18T16:00:00Z"},
+    {"ended_at": "2026-12-18T16:00:05"}, {"started_at": 1733846000},
+])
+def test_invalid_pause_rejected_before_session_creation(client, change):
+    response = client.post("/api/uploads", json={
+        "filename": "r.wav", "recording_pauses": [{**PAUSE, **change}],
+    })
+    assert response.status_code == 422
+    assert not client.get("/api/sessions").json()["sessions"]
+
+
+def test_pause_count_bound(client):
+    payload = {"filename": "r.wav", "recording_pauses": [PAUSE] * 1001}
+    assert client.post("/api/uploads", json=payload).status_code == 422
+    payload["recording_pauses"].pop()
+    assert client.post("/api/uploads", json=payload).status_code == 201
