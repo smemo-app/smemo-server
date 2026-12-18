@@ -1,125 +1,121 @@
 {% extends "base.html" %}
-{% block title %}Aufnahmen – Smemo{% endblock %}
+{% block title %}{{ t("index.recordings") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-index.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <section class="panel">
-  <h1>Aufnahme hochladen</h1>
-  <p class="muted">
-    WAV, MP3, M4A, FLAC, OGG, WebM oder MP4. Die Datei wird lokal nach 16 kHz mono
-    konvertiert, transkribiert und – wenn Modelle vorhanden sind – Sprecher:innen zugeordnet.
-  </p>
+  <h1>{{ t("index.upload_title") }}</h1>
+  <p class="muted">{{ t("index.upload_hint") }}</p>
 
   <form id="upload-form" class="form" autocomplete="off">
     <div class="dropzone" id="dropzone" tabindex="0" role="button">
       <input type="file" id="file-input" name="file" accept="audio/*,.m4a,.mp3,.wav,.flac,.ogg,.webm,.mp4" hidden />
-      <p class="dropzone-title">Datei hierher ziehen oder klicken</p>
-      <p class="muted" id="file-label">keine Datei ausgewählt</p>
+      <p class="dropzone-title">{{ t("index.dropzone") }}</p>
+      <p class="muted" id="file-label">{{ t("index.no_file") }}</p>
     </div>
     <div class="grid-3">
-      <label>Titel
-        <input type="text" id="title-input" name="title" placeholder="z. B. Weekly Sync" maxlength="200" />
+      <label>{{ t("index.title") }}
+        <input type="text" id="title-input" name="title" maxlength="200" />
       </label>
-      <label>Sprache
+      <label>{{ t("index.language") }}
         <select id="language-input" name="language">
-          <option value="">automatisch erkennen</option>
+          <option value="">{{ t("lang.auto") }}</option>
           <option value="de">Deutsch</option>
           <option value="gsw">Schweizerdeutsch (Mundart)</option>
-          <option value="en">Englisch</option>
-          <option value="fr">Französisch</option>
-          <option value="es">Spanisch</option>
-          <option value="it">Italienisch</option>
+          <option value="en">English</option>
+          <option value="fr">Français</option>
+          <option value="es">Español</option>
+          <option value="it">Italiano</option>
         </select>
       </label>
-      <label>Sprecher (optional)
-        <input type="number" id="speakers-input" name="speakers" min="0" max="20" step="1" placeholder="automatisch" />
+      <label>{{ t("index.speakers") }}
+        <input type="number" id="speakers-input" name="speakers" min="0" max="20" step="1" placeholder="auto" />
       </label>
       <label class="checkbox-label">
         <input type="checkbox" id="auto-analyze-input" name="auto_analyze" />
-        Automatisch auswerten
+        {{ t("index.auto_analyze") }}
       </label>
     </div>
-    <button type="submit" class="button primary" id="upload-button">Hochladen &amp; transkribieren</button>
-    <button type="button" class="button ghost" id="record-open">Im Browser aufnehmen</button>
+    <button type="submit" class="button primary" id="upload-button">{{ t("index.upload_button") }}</button>
+    <button type="button" class="button ghost" id="record-open">{{ t("index.record_open") }}</button>
   </form>
 </section>
 
 <section class="panel hidden" id="recorder-panel">
-  <h2>Browser-Aufnahme</h2>
+  <h2>{{ t("index.rec_title") }}</h2>
   <div class="row wrap">
-    <label class="inline-check"><input type="checkbox" id="rec-mic" checked /> Mikrofon</label>
-    <label class="inline-check"><input type="checkbox" id="rec-sys" /> Systemsound</label>
+    <label class="inline-check"><input type="checkbox" id="rec-mic" checked /> {{ t("index.rec_mic") }}</label>
+    <label class="inline-check"><input type="checkbox" id="rec-sys" /> {{ t("index.rec_sys") }}</label>
     <span class="muted" id="rec-hint"></span>
   </div>
   <div class="row wrap" style="margin: 8px 0">
-    <button type="button" class="button primary" id="rec-start">Aufnahme starten</button>
-    <button type="button" class="button danger hidden" id="rec-stop">Stopp &amp; hochladen</button>
+    <button type="button" class="button primary" id="rec-start">{{ t("index.rec_start") }}</button>
+    <button type="button" class="button danger hidden" id="rec-stop">{{ t("index.rec_stop") }}</button>
     <span class="badge" id="rec-timer">00:00</span>
   </div>
-  <div class="rec-meter-row"><span class="muted">Mikrofon</span>
+  <div class="row wrap" style="margin-bottom: 8px">
+    <button type="button" class="button ghost" id="rec-permission">{{ t("index.rec_permission") }}</button>
+  </div>
+  <div class="rec-meter-row"><span class="muted">{{ t("index.rec_mic") }}</span>
     <div class="rec-meter"><div class="rec-meter-fill" id="rec-level-mic"></div></div></div>
-  <div class="rec-meter-row"><span class="muted">Systemsound</span>
+  <div class="rec-meter-row"><span class="muted">{{ t("index.rec_sys") }}</span>
     <div class="rec-meter"><div class="rec-meter-fill" id="rec-level-sys"></div></div></div>
-  <label style="margin-top: 8px">Titel (optional)
-    <input type="text" id="rec-title" maxlength="200" placeholder="z. B. Besprechung" />
+  <label style="margin-top: 8px">{{ t("index.rec_title_label") }}
+    <input type="text" id="rec-title" maxlength="200" />
   </label>
   <p class="muted" id="rec-status"></p>
 </section>
 
 <section class="panel" id="active-panel">
   <div class="panel-head">
-    <h2>Laufende Aufnahmen</h2>
+    <h2>{{ t("index.active_title") }}</h2>
     <span class="muted" id="active-count"></span>
   </div>
-  <p class="muted">
-    Aufnahmen startest du im Smemo-Launcher über „Aufnahme-Fenster öffnen“ (oder mit dem
-    CLI-Client). Sobald der Client Audio überträgt, erscheint die Aufnahme hier und lässt
-    sich live mitlesen.
-  </p>
+  <p class="muted">{{ t("index.active_hint") }}</p>
   <div id="active-sessions" class="table-wrap">
-    <p class="muted">keine aktive Aufnahme</p>
+    <p class="muted">{{ t("index.active_none") }}</p>
   </div>
 </section>
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Aufnahmen</h2>
-    <button type="button" class="button ghost" id="refresh-button">Aktualisieren</button>
+    <h2>{{ t("index.recordings") }}</h2>
+    <button type="button" class="button ghost" id="refresh-button">{{ t("common.refresh") }}</button>
   </div>
   <div class="row wrap session-filters" id="session-filters">
-    <input type="search" id="filter-q" placeholder="Titel suchen …" autocomplete="off" />
-    <label class="inline-check">Von
+    <input type="search" id="filter-q" placeholder="{{ t('index.search_title') }}" autocomplete="off" />
+    <label class="inline-check">{{ t("index.from") }}
       <input type="date" id="filter-from" />
     </label>
-    <label class="inline-check">Bis
+    <label class="inline-check">{{ t("index.to") }}
       <input type="date" id="filter-to" />
     </label>
-    <label class="inline-check">Tag
-      <select id="filter-tag"><option value="">alle</option></select>
+    <label class="inline-check">{{ t("index.tag") }}
+      <select id="filter-tag"><option value="">{{ t("index.all") }}</option></select>
     </label>
-    <label class="inline-check"><input type="checkbox" id="filter-fav" /> Nur Favoriten</label>
-    <label class="inline-check">Sortierung
+    <label class="inline-check"><input type="checkbox" id="filter-fav" /> {{ t("index.fav_only") }}</label>
+    <label class="inline-check">{{ t("index.sort") }}
       <select id="filter-sort">
-        <option value="created_at:desc">Erstellt (neu → alt)</option>
-        <option value="created_at:asc">Erstellt (alt → neu)</option>
-        <option value="title:asc">Titel A–Z</option>
-        <option value="title:desc">Titel Z–A</option>
-        <option value="duration:desc">Dauer (lang → kurz)</option>
+        <option value="created_at:desc">{{ t("index.sort.created_desc") }}</option>
+        <option value="created_at:asc">{{ t("index.sort.created_asc") }}</option>
+        <option value="title:asc">{{ t("index.sort.title_asc") }}</option>
+        <option value="title:desc">{{ t("index.sort.title_desc") }}</option>
+        <option value="duration:desc">{{ t("index.sort.duration_desc") }}</option>
       </select>
     </label>
-    <button type="button" class="button ghost" id="filter-reset">Zurücksetzen</button>
+    <button type="button" class="button ghost" id="filter-reset">{{ t("index.reset") }}</button>
     <span class="muted" id="filter-count"></span>
   </div>
   <div class="row wrap batch-bar" id="batch-bar">
-    <span class="muted" id="batch-count">0 ausgewählt</span>
-    <button type="button" class="button ghost" id="batch-reprocess">Neu verarbeiten</button>
-    <select id="batch-template" class="speaker-select" title="Auswertung (Prompt)"></select>
-    <button type="button" class="button ghost" id="batch-analyze">Auswerten</button>
-    <button type="button" class="button ghost" id="batch-export">Export (ZIP)</button>
-    <button type="button" class="button danger" id="batch-delete">Löschen</button>
+    <span class="muted" id="batch-count">0 {{ t("index.selected") }}</span>
+    <button type="button" class="button ghost" id="batch-reprocess">{{ t("index.reprocess") }}</button>
+    <select id="batch-template" class="speaker-select"></select>
+    <button type="button" class="button ghost" id="batch-analyze">{{ t("index.analyze") }}</button>
+    <button type="button" class="button ghost" id="batch-export">{{ t("index.export") }}</button>
+    <button type="button" class="button danger" id="batch-delete">{{ t("common.delete") }}</button>
   </div>
   <div id="session-table" class="table-wrap">
-    <p class="muted">Lade Aufnahmen …</p>
+    <p class="muted">{{ t("common.loading") }}</p>
   </div>
 </section>
 {% endblock %}

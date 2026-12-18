@@ -1,36 +1,32 @@
 {% extends "base.html" %}
-{% block title %}Steuerung – Smemo{% endblock %}
+{% block title %}{{ t("control.title") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-control.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
 <section class="panel">
-  <h1>Steuerung</h1>
-  <p class="muted">Betriebsaktionen für Administratoren.</p>
+  <h1>{{ t("control.title") }}</h1>
+  <p class="muted">{{ t("control.actions") }}</p>
 </section>
 
 <section class="panel">
-  <h2>TLS-Zertifikat</h2>
-  <p class="muted" id="tls-status">Lade …</p>
+  <h2>{{ t("control.tls") }}</h2>
+  <p class="muted" id="tls-status">{{ t("common.loading") }}</p>
   <div class="row">
-    <button type="button" class="button primary" id="tls-renew">Zertifikat erneuern</button>
+    <button type="button" class="button primary" id="tls-renew">{{ t("control.renew") }}</button>
     <span class="muted" id="tls-hint"></span>
   </div>
 </section>
 
 <section class="panel">
-  <h2>Share-Token (Zugang)</h2>
-  <p class="muted" id="token-status">Lade …</p>
-  <p class="muted">
-    Das ist der gemeinsame Zugangs-Token vor der Anmeldung. Er dient als
-    Missbrauchs-/DDoS-Hürde: Nach der Rotation müssen alle Nutzer den neuen Token
-    erneut eingeben.
-  </p>
+  <h2>{{ t("control.share") }}</h2>
+  <p class="muted" id="token-status">{{ t("common.loading") }}</p>
+  <p class="muted">{{ t("control.share_hint") }}</p>
   <div class="row">
-    <button type="button" class="button danger" id="token-rotate">Neuen Token erzeugen</button>
+    <button type="button" class="button danger" id="token-rotate">{{ t("control.rotate") }}</button>
   </div>
   <div id="token-result" class="hidden" style="margin-top: 12px">
-    <p class="muted">Neuer Token – <strong>nur jetzt sichtbar</strong>, bitte kopieren:</p>
+    <p class="muted">{{ t("control.token_new") }}</p>
     <pre class="codeblock" id="token-value"></pre>
-    <p class="error-line">Achtung: Alle Nutzer müssen diesen Token auf der Zugangsseite neu eingeben.</p>
+    <p class="error-line">{{ t("control.token_warn") }}</p>
   </div>
 </section>
 {% endblock %}

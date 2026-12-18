@@ -623,3 +623,14 @@ button.nav-link:hover { color: var(--text); }
 }
 .collapse-toggle:hover { color: var(--text); background: var(--panel-2); }
 .collapsible.collapsed .collapsible-body { display: none; }
+
+/* Sprachauswahl (Dropdown) */
+.lang-select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-family: inherit;
+}

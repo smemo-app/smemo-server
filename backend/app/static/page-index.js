@@ -186,7 +186,7 @@
     const wrap = S.el("span", { class: "tag-chips" });
     (tags || []).forEach(function (tag) {
       wrap.appendChild(S.el("span", {
-        class: "tag", style: "background:" + tag.color + ";color:#0b1220", title: tag.label, text: tag.label,
+        class: "tag", style: S.tagStyle(tag.color), title: tag.label, text: tag.label,
       }));
     });
     return wrap;
@@ -484,8 +484,16 @@
 
   openBtn.addEventListener("click", function () {
     panel.classList.toggle("hidden");
-    if (!supported()) { hintEl.textContent = "Dieser Browser unterstützt keine Aufnahme."; startBtn.disabled = true; return; }
-    if (!window.isSecureContext) { hintEl.textContent = "Aufnahme benötigt HTTPS oder localhost."; startBtn.disabled = true; return; }
+    if (!window.isSecureContext) {
+      hintEl.textContent = "Aufnahme funktioniert nur über HTTPS oder localhost. Über http://<IP> blockiert der Browser das Mikrofon meist ohne Nachfrage – bitte per https:// oder http://localhost öffnen.";
+      startBtn.disabled = true;
+      return;
+    }
+    if (!supported()) {
+      hintEl.textContent = "Dieser Browser unterstützt keine Aufnahme (navigator.mediaDevices fehlt).";
+      startBtn.disabled = true;
+      return;
+    }
     startBtn.disabled = false;
     // Mikrofon-Berechtigung prüfen und ggf. zum Erlauben auffordern.
     if (navigator.permissions && navigator.permissions.query) {
@@ -498,6 +506,25 @@
           hintEl.textContent = "";
         }
       }).catch(function () { /* Permissions-API nicht unterstützt */ });
+    }
+  });
+
+  const permissionBtn = document.getElementById("rec-permission");
+  if (permissionBtn) permissionBtn.addEventListener("click", async function () {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      hintEl.textContent = "Dieser Browser kann keine Mikrofon-Berechtigung anfragen (kein HTTPS/localhost?).";
+      return;
+    }
+    permissionBtn.disabled = true;
+    hintEl.textContent = "Frage Mikrofon-Zugriff an …";
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      hintEl.textContent = "Mikrofon-Zugriff erlaubt.";
+    } catch (error) {
+      hintEl.textContent = "Mikrofon-Zugriff abgelehnt/nicht möglich (" + (error && error.name ? error.name : "Fehler") + ").";
+    } finally {
+      permissionBtn.disabled = false;
     }
   });
 

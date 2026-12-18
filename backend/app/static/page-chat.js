@@ -69,6 +69,14 @@
 
   function bindEvents() {
     els.newButton.addEventListener("click", createChat);
+    const optionsToggle = $("chat-options-toggle");
+    if (optionsToggle) optionsToggle.addEventListener("click", function () {
+      const box = $("chat-options");
+      if (!box) return;
+      const hidden = box.classList.toggle("hidden");
+      optionsToggle.textContent = hidden ? "\u25b8" : "\u25be";
+      optionsToggle.setAttribute("aria-expanded", hidden ? "false" : "true");
+    });
     els.search.addEventListener("input", function () {
       state.search = els.search.value.trim();
       if (state.searchTimer) window.clearTimeout(state.searchTimer);
@@ -135,7 +143,7 @@
   function tagChips(tags) {
     const wrap = S.el("span", { class: "tag-chips" });
     (tags || []).forEach(function (tag) {
-      wrap.append(S.el("span", { class: "tag", style: "background:" + tag.color + ";color:#0b1220", text: tag.label }));
+      wrap.append(S.el("span", { class: "tag", style: S.tagStyle(tag.color), text: tag.label }));
     });
     return wrap;
   }

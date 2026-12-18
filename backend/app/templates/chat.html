@@ -1,36 +1,30 @@
 {% extends "base.html" %}
-{% block title %}Chat – Smemo{% endblock %}
+{% block title %}{{ t("nav.chat") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-chat.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
 <section class="panel chat-panel">
   <div class="chat-layout" id="chat-root">
     <aside class="chat-sidebar">
       <div class="chat-sidebar-head">
-        <strong>Chats</strong>
-        <button type="button" class="button primary" id="chat-new">Neuer Chat</button>
+        <strong>{{ t("chat.chats") }}</strong>
+        <button type="button" class="button primary" id="chat-new">{{ t("chat.new") }}</button>
       </div>
-      <input type="search" id="chat-search" placeholder="Chats durchsuchen …" autocomplete="off" />
-      <label class="inline-check"><input type="checkbox" id="chat-fav-only" /> Nur Favoriten</label>
+      <input type="search" id="chat-search" placeholder="{{ t('chat.search') }}" autocomplete="off" />
+      <label class="inline-check"><input type="checkbox" id="chat-fav-only" /> {{ t("index.fav_only") }}</label>
       <ul class="chat-list" id="chat-list"></ul>
-      <p class="muted hidden" id="chat-list-empty">Noch keine Chats.</p>
+      <p class="muted hidden" id="chat-list-empty">{{ t("chat.list_empty") }}</p>
     </aside>
 
     <div class="chat-main">
       <div class="chat-placeholder" id="chat-placeholder">
-        <h2>Chat</h2>
-        <p class="muted">Wähle links einen Chat aus oder erstelle einen neuen.</p>
+        <h2>{{ t("nav.chat") }}</h2>
+        <p class="muted">{{ t("chat.placeholder") }}</p>
       </div>
 
       <div class="chat-view hidden" id="chat-view">
         <header class="chat-header">
-          <input
-            type="text"
-            id="chat-title"
-            class="chat-title-input"
-            aria-label="Chat-Titel"
-            maxlength="200"
-          />
-          <button type="button" class="button danger" id="chat-delete">Löschen</button>
+          <input type="text" id="chat-title" class="chat-title-input" aria-label="{{ t('chat.title') }}" maxlength="200" />
+          <button type="button" class="button danger" id="chat-delete">{{ t("common.delete") }}</button>
         </header>
         <p class="muted chat-meta" id="chat-meta"></p>
 
@@ -42,28 +36,25 @@
         <div class="chat-composer">
           <div class="chat-pending hidden" id="chat-pending"></div>
           <div class="chat-composer-row">
-            <textarea
-              id="chat-input"
-              rows="2"
-              placeholder="Nachricht schreiben … (Strg+Enter senden)"
-              aria-label="Nachricht"
-            ></textarea>
+            <textarea id="chat-input" rows="2" placeholder="{{ t('chat.message_placeholder') }}" aria-label="{{ t('chat.message_aria') }}"></textarea>
             <div class="chat-composer-tools">
               <input type="file" id="chat-file" class="hidden" />
-              <button type="button" class="button ghost" id="chat-attach" title="Anhang hinzufügen">
-                📎 Anhang
-              </button>
-              <button type="button" class="button primary" id="chat-send">Senden</button>
+              <button type="button" class="button ghost" id="chat-attach" title="{{ t('chat.attach_hint') }}">📎 {{ t("chat.attach") }}</button>
+              <button type="button" class="button primary" id="chat-send">{{ t("common.send") }}</button>
             </div>
           </div>
-          <div class="chat-composer-options">
+          <div class="row" style="justify-content: space-between; align-items: center">
+            <span class="muted" style="font-size: 12px">{{ t("chat.options") }}</span>
+            <button type="button" class="collapse-toggle" id="chat-options-toggle" aria-expanded="true" title="{{ t('chat.collapse') }}">▾</button>
+          </div>
+          <div class="chat-composer-options" id="chat-options">
             <label class="chat-option">
-              Modell
+              {{ t("chat.model") }}
               <select id="chat-model"></select>
             </label>
             <span class="chat-caps muted" id="chat-caps"></span>
             <div class="chat-skills-wrap">
-              <span class="muted">Skills</span>
+              <span class="muted">{{ t("chat.skills") }}</span>
               <span class="chat-skills" id="chat-skills"></span>
             </div>
           </div>

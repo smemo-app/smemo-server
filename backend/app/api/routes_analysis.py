@@ -24,6 +24,7 @@ class AnalysisCreate(BaseModel):
     template_key: str = Field(min_length=1, max_length=64)
     model: str | None = Field(default=None, max_length=120)
     provider: str | None = Field(default=None, max_length=40)
+    language: str | None = Field(default=None, max_length=16)
 
 
 class PromptCreate(BaseModel):
@@ -46,6 +47,7 @@ async def create_analysis(request: Request, session_id: str, payload: AnalysisCr
             payload.template_key,
             model=payload.model or None,
             provider=payload.provider or None,
+            language=payload.language or None,
         )
     except KeyError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

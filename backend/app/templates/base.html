@@ -28,8 +28,10 @@
         <span class="nav-link hidden" id="user-label"></span>
         <button type="button" class="nav-link hidden" id="logout-button">{{ t("nav.logout") }}</button>
         <a href="/login" class="nav-link hidden" id="login-link">{{ t("nav.login") }}</a>
-        <a href="/lang/de?next={{ request.url.path }}" class="nav-link{% if lang == 'de' %} active{% endif %}" title="Deutsch">DE</a>
-        <a href="/lang/en?next={{ request.url.path }}" class="nav-link{% if lang == 'en' %} active{% endif %}" title="English">EN</a>
+        <select id="lang-select" class="lang-select" title="{{ t('lang.label') }}" aria-label="{{ t('lang.label') }}">
+          <option value="de"{% if lang == 'de' %} selected{% endif %}>Deutsch</option>
+          <option value="en"{% if lang == 'en' %} selected{% endif %}>English</option>
+        </select>
       </div>
     </header>
 

@@ -713,15 +713,25 @@ def create_analysis(
     title: str,
     model: str,
     provider: str = "",
+    language: str = "",
 ) -> dict[str, Any]:
     identifier = new_id()
     db.execute(
         """
-        INSERT INTO analyses (id, session_id, template_key, title, model, provider, status,
-                              content, error, duration_ms, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'running', '', '', 0, ?)
+        INSERT INTO analyses (id, session_id, template_key, title, model, provider, language,
+                              status, content, error, duration_ms, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'running', '', '', 0, ?)
         """,
-        (identifier, session_id, template_key, title, model, provider, utcnow_iso()),
+        (
+            identifier,
+            session_id,
+            template_key,
+            title,
+            model,
+            provider,
+            language,
+            utcnow_iso(),
+        ),
     )
     return get_analysis(db, identifier) or {}
 

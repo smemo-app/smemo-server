@@ -1,27 +1,27 @@
 {% extends "base.html" %}
-{% block title %}Dashboard – Smemo{% endblock %}
+{% block title %}{{ t("nav.dashboard") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block content %}
 <section class="panel">
   <div class="panel-head">
-    <h1>Dashboard</h1>
-    <button type="button" class="button ghost" id="dash-refresh">Aktualisieren</button>
+    <h1>{{ t("nav.dashboard") }}</h1>
+    <button type="button" class="button ghost" id="dash-refresh">{{ t("common.refresh") }}</button>
   </div>
-  <div class="status-grid" id="dash-cards"><p class="muted">Lade Kennzahlen …</p></div>
+  <div class="status-grid" id="dash-cards"><p class="muted">{{ t("common.loading") }}</p></div>
 </section>
 
 <section class="panel">
-  <h2>Speicher</h2>
-  <div class="table-wrap" id="dash-storage"><p class="muted">Lade …</p></div>
+  <h2>{{ t("dashboard.storage") }}</h2>
+  <div class="table-wrap" id="dash-storage"><p class="muted">{{ t("common.loading") }}</p></div>
 </section>
 
 <section class="panel">
-  <h2>Modelle &amp; Provider</h2>
-  <div class="table-wrap" id="dash-models"><p class="muted">Lade …</p></div>
+  <h2>{{ t("dashboard.models") }}</h2>
+  <div class="table-wrap" id="dash-models"><p class="muted">{{ t("common.loading") }}</p></div>
 </section>
 
 <section class="panel">
-  <h2>Letzte Ereignisse</h2>
-  <ul class="event-list" id="dash-events"><li class="muted">keine Ereignisse</li></ul>
+  <h2>{{ t("dashboard.events") }}</h2>
+  <ul class="event-list" id="dash-events"><li class="muted">{{ t("session.no_events") }}</li></ul>
 </section>
 {% endblock %}

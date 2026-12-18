@@ -859,6 +859,7 @@
         template_key: select.value,
         provider: document.getElementById("analysis-provider").value || null,
         model: document.getElementById("analysis-model").value || null,
+        language: (document.getElementById("analysis-language") || {}).value || null,
       });
       S.toast("Auswertung gestartet.", "ok");
       load();
@@ -919,7 +920,7 @@
     }
     currentTags.forEach(function (tag, index) {
       editor.appendChild(S.el("span", {
-        class: "tag", style: "background:" + tag.color + ";color:#0b1220",
+        class: "tag", style: S.tagStyle(tag.color),
       }, tag.label, S.el("button", {
         type: "button", class: "chat-chip-remove", text: "×", title: "Tag entfernen",
         onclick: function () { currentTags.splice(index, 1); renderTags(); saveTags(); },

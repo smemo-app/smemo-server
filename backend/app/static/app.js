@@ -365,13 +365,22 @@
     initAuthUi();
     const button = document.getElementById("logout-button");
     if (button) button.addEventListener("click", logout);
+    const langSelect = document.getElementById("lang-select");
+    if (langSelect) {
+      langSelect.addEventListener("change", function () {
+        const next = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.href = "/lang/" + langSelect.value + "?next=" + next;
+      });
+    }
     // Übersetzungen laden (Sprache kommt aus dem Cookie).
     fetch("/api/i18n")
       .then(function (response) { return response.json(); })
       .then(function (data) { if (data && data.t) Object.assign(DICT, data.t); })
       .catch(function () { /* Fallback: deutscher Text */ });
-    // Abschnitte standardmäßig ein-/ausklappbar machen.
+    // Abschnitte standardmäßig ein-/ausklappbar machen (nicht auf der Chat-Seite:
+    // dort nur bei aktivem Chat sinnvoll – siehe page-chat.js).
     document.querySelectorAll("section.panel").forEach(function (section) {
+      if (document.body.dataset.page === "chat") return;
       const header = section.querySelector(".panel-head") || section.querySelector("h1, h2, h3");
       makeCollapsible(section, header);
     });
@@ -411,6 +420,21 @@
     initModule();
   }
 
+  function tagStyle(color) {
+    const value = String(color || "#5b9dff");
+    const hex = value.replace("#", "");
+    let r = 91, g = 157, b = 255;
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+      r = parseInt(hex.slice(0, 2), 16);
+      g = parseInt(hex.slice(2, 4), 16);
+      b = parseInt(hex.slice(4, 6), 16);
+    }
+    // Wahrgenommene Helligkeit -> schwarze oder weiße Schrift (hoher Kontrast).
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const text = luminance > 0.6 ? "#0b1220" : "#ffffff";
+    return "background:" + value + ";color:" + text;
+  }
+
   window.Smemo = {
     el: el,
     api: api,
@@ -425,6 +449,7 @@
     renderMarkdown: renderMarkdown,
     makeCollapsible: makeCollapsible,
     t: t,
+    tagStyle: tagStyle,
     lang: function () { return document.body.dataset.lang || "de"; },
   };
 })();

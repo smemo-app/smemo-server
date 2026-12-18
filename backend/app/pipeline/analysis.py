@@ -11,6 +11,8 @@ from .. import repository as repo
 from ..config import Settings
 from ..db import Database
 from ..llm import ChatMessage, LLMError, LLMRouter, is_local_llm_url
+from ..languages import label as language_label
+from ..languages import normalize_language
 from ..prompts import load_prompts, render_prompt
 from ..utils import human_duration, ms_to_timestamp, utcnow_iso
 
@@ -42,6 +44,7 @@ class AnalysisService:
         *,
         model: str | None = None,
         provider: str | None = None,
+        language: str | None = None,
         schedule: bool = True,
     ) -> dict[str, Any]:
         session = repo.get_session(self.db, session_id)
@@ -64,6 +67,10 @@ class AnalysisService:
         active_model = (model or template.model or "").strip() or self.llm.default_model(
             provider_name
         )
+        # Sprache: explizite Auswahl > Sprache der Aufnahme > Standard (leer).
+        output_language = normalize_language(language) or normalize_language(
+            session.get("language")
+        )
         analysis = repo.create_analysis(
             self.db,
             session_id=session_id,
@@ -71,6 +78,7 @@ class AnalysisService:
             title=template.title,
             model=active_model,
             provider=provider_name,
+            language=output_language,
         )
         repo.update_session(
             self.db, session_id, stage_message=f"KI-Auswertung läuft ({template.title}) ..."
@@ -157,7 +165,7 @@ class AnalysisService:
             )
             content = await self.llm.chat(
                 [
-                    ChatMessage(role="system", content=SYSTEM_PROMPT),
+                    ChatMessage(role="system", content=self._system_prompt(analysis)),
                     ChatMessage(role="user", content=prompt),
                 ],
                 provider=analysis["provider"] or None,
@@ -222,6 +230,17 @@ class AnalysisService:
         )
 
     # -- Helfer --------------------------------------------------------------
+    def _system_prompt(self, analysis: dict[str, Any]) -> str:
+        """System-Prompt inkl. gewünschter Ausgabesprache."""
+        code = normalize_language(analysis.get("language"))
+        if not code:
+            return SYSTEM_PROMPT
+        return (
+            SYSTEM_PROMPT
+            + "\n\nFormuliere die gesamte Antwort ausschließlich in der Sprache: "
+            + f"{language_label(code)} (Sprachcode: {code})."
+        )
+
     def _context(self, session: dict[str, Any], segments: list[dict[str, Any]]) -> dict[str, str]:
         speakers = sorted({segment["speaker_label"] for segment in segments if segment["speaker_label"]})
         return {

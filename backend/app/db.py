@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS analyses (
     title         TEXT NOT NULL DEFAULT '',
     model         TEXT NOT NULL DEFAULT '',
     provider      TEXT NOT NULL DEFAULT '',
+    language      TEXT NOT NULL DEFAULT '',
     status        TEXT NOT NULL DEFAULT 'running',
     content       TEXT NOT NULL DEFAULT '',
     error         TEXT NOT NULL DEFAULT '',
@@ -487,6 +488,8 @@ class Database:
         analysis_columns = {row["name"] for row in self.query("PRAGMA table_info(analyses)")}
         if "provider" not in analysis_columns:
             self.execute("ALTER TABLE analyses ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
+        if "language" not in analysis_columns:
+            self.execute("ALTER TABLE analyses ADD COLUMN language TEXT NOT NULL DEFAULT ''")
 
         prompt_columns = {row["name"] for row in self.query("PRAGMA table_info(custom_prompts)")}
         for column in ("provider", "model", "categories"):

@@ -1,21 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Aufnahme – Smemo{% endblock %}
+{% block title %}{{ t("session.heading") }} – Smemo{% endblock %}
 {% block scripts %}<script src="/static/page-session.js?v={{ asset_version }}" defer></script>{% endblock %}
 
 {% block content %}
 <div id="session-root" data-session-id="{{ session_id }}">
   <section class="panel">
     <div class="panel-head">
-      <h1 id="session-title">Aufnahme</h1>
+      <h1 id="session-title">{{ t("session.heading") }}</h1>
       <div class="row">
         <span class="badge" id="session-status">…</span>
-        <label class="inline-check" title="Erwartete Sprecherzahl inkl. dir (leer = automatisch)">
-          Sprecher
+        <label class="inline-check" title="{{ t('session.speaker_count_title') }}">
+          {{ t("session.speaker_hint") }}
           <input type="number" id="speaker-hint" min="0" max="20" step="1" placeholder="auto" />
         </label>
-        <button type="button" class="button ghost" id="reprocess-button" title="Mit dieser Sprecherzahl neu verarbeiten">Neu verarbeiten</button>
-        <button type="button" class="button" id="chat-ask" title="Neuen Chat mit dieser Aufnahme als Kontext starten">Im Chat fragen</button>
-        <button type="button" class="button danger" id="delete-button">Löschen</button>
+        <button type="button" class="button ghost" id="reprocess-button" title="{{ t('session.reprocess_title') }}">{{ t("session.reprocess") }}</button>
+        <button type="button" class="button" id="chat-ask" title="{{ t('session.chat_ask_title') }}">{{ t("session.chat_ask") }}</button>
+        <button type="button" class="button danger" id="delete-button">{{ t("session.delete") }}</button>
       </div>
     </div>
     <p class="muted" id="session-meta"></p>
@@ -23,23 +23,22 @@
     <div id="progress-panel" class="progress-panel hidden" aria-live="polite">
       <div class="progress-head">
         <span class="spinner" id="progress-spinner"></span>
-        <strong id="progress-title">Verarbeitung läuft …</strong>
+        <strong id="progress-title">{{ t("session.progress") }}</strong>
         <span class="badge badge-warn" id="progress-percent"></span>
       </div>
       <div class="progress-bar" id="progress-bar">
         <div class="progress-fill" id="progress-fill"></div>
       </div>
       <ol class="stepper" id="progress-steps">
-        <li data-step="preparing">Audio vorbereiten</li>
-        <li data-step="transcribing">Transkribieren</li>
-        <li data-step="diarizing">Sprecher erkennen</li>
-        <li data-step="analyzing">KI-Auswertung</li>
-        <li data-step="completed">Fertig</li>
+        <li data-step="preparing">{{ t("session.steps.preparing") }}</li>
+        <li data-step="transcribing">{{ t("session.steps.transcribing") }}</li>
+        <li data-step="diarizing">{{ t("session.steps.diarizing") }}</li>
+        <li data-step="analyzing">{{ t("session.steps.analyzing") }}</li>
+        <li data-step="completed">{{ t("session.steps.completed") }}</li>
       </ol>
       <p class="muted" id="progress-detail"></p>
       <div class="row wrap">
-        <button type="button" class="button danger hidden" id="cancel-analysis"
-                title="Laufende KI-Auswertung abbrechen">KI-Auswertung abbrechen</button>
+        <button type="button" class="button danger hidden" id="cancel-analysis">{{ t("session.cancel_analysis") }}</button>
       </div>
     </div>
 
@@ -47,16 +46,16 @@
 
     <div class="row wrap" id="player-bar">
       <audio id="audio-player" class="audio-player" controls preload="none"></audio>
-      <label class="inline-check" title="Audiospur für die Wiedergabe">Spur
+      <label class="inline-check">{{ t("session.track") }}
         <select id="audio-track" class="speaker-select"></select>
       </label>
     </div>
 
     <div class="row wrap" id="export-bar">
-      <span class="muted">Export (Transkript &amp; Auswertungen):</span>
+      <span class="muted">{{ t("session.export") }}</span>
       <a class="button ghost export-link" data-format="markdown" href="#">Markdown</a>
       <a class="button ghost export-link" data-format="text" href="#">TXT</a>
-      <a class="button ghost export-link" data-format="pdf" href="#" title="Aufnahme inkl. Transkript als PDF herunterladen">PDF</a>
+      <a class="button ghost export-link" data-format="pdf" href="#">PDF</a>
       <a class="button ghost export-link" data-format="json" href="#">JSON</a>
       <a class="button ghost export-link" data-format="srt" href="#">SRT</a>
     </div>
@@ -64,79 +63,66 @@
 
   <section class="panel">
     <div class="panel-head">
-      <h2>Organisation</h2>
-      <label class="inline-check" title="Als Favorit markieren">
-        <input type="checkbox" id="session-favorite" /> Favorit
+      <h2>{{ t("session.organisation") }}</h2>
+      <label class="inline-check">
+        <input type="checkbox" id="session-favorite" /> {{ t("session.favorite") }}
       </label>
     </div>
     <div class="tag-editor" id="tag-editor"></div>
     <div class="tag-input-row" style="margin-top: 8px">
-      <input type="text" id="tag-input" placeholder="Tag hinzufügen …" maxlength="50" />
-      <input type="color" id="tag-color" value="#5b9dff" title="Farbe" />
-      <button type="button" class="button" id="tag-add">Hinzufügen</button>
+      <input type="text" id="tag-input" placeholder="{{ t('session.tag_add') }}" maxlength="50" />
+      <input type="color" id="tag-color" value="#5b9dff" title="{{ t('session.color') }}" />
+      <button type="button" class="button" id="tag-add">{{ t("common.add") }}</button>
     </div>
-    <label style="margin-top: 12px">Notizen
-      <textarea id="session-notes" rows="3" placeholder="Eigene Notizen zu dieser Aufnahme …"></textarea>
+    <label style="margin-top: 12px">{{ t("session.notes") }}
+      <textarea id="session-notes" rows="3" placeholder="{{ t('session.notes_placeholder') }}"></textarea>
     </label>
   </section>
 
   <section class="panel">
-    <h2>Speaker</h2>
-    <p class="muted">
-      Stimmt die Zuordnung nicht? Zahl oben bei „Sprecher“ eintragen und „Neu verarbeiten“ –
-      oder hier „Stimme merken“, damit die Person künftig automatisch erkannt wird.
-    </p>
-    <div id="speaker-list" class="speaker-list"><p class="muted">Keine Sprecher erkannt.</p></div>
+    <h2>{{ t("session.speakers") }}</h2>
+    <p class="muted">{{ t("session.speaker_help") }}</p>
+    <div id="speaker-list" class="speaker-list"><p class="muted">{{ t("session.no_speakers") }}</p></div>
   </section>
 
   <section class="panel">
     <div class="panel-head">
-      <h2>Transkript</h2>
+      <h2>{{ t("session.transcript") }}</h2>
       <span class="muted" id="segment-count"></span>
     </div>
     <div class="row wrap transcript-tools">
-      <input
-        type="search"
-        id="transcript-search"
-        placeholder="Im Transkript suchen …"
-        title="Volltextsuche in diesem Transkript"
-        autocomplete="off"
-      />
+      <input type="search" id="transcript-search" placeholder="{{ t('session.transcript_search') }}" autocomplete="off" />
       <span class="muted" id="transcript-match-count"></span>
-      <button
-        type="button"
-        class="button ghost"
-        id="transcript-toggle"
-        aria-expanded="true"
-        title="Transkript ein- oder ausklappen"
-      >
-        Einklappen
-      </button>
-      <a
-        class="button ghost export-link"
-        data-format="pdf"
-        href="#"
-        title="Transkript als PDF herunterladen"
-      >Transkript als PDF</a>
+      <button type="button" class="button ghost" id="transcript-toggle" aria-expanded="true">{{ t("session.collapse") }}</button>
+      <a class="button ghost export-link" data-format="pdf" href="#">{{ t("session.transcript_pdf") }}</a>
     </div>
-    <div id="transcript" class="transcript"><p class="muted">Lade Transkript …</p></div>
+    <div id="transcript" class="transcript"><p class="muted">{{ t("common.loading") }}</p></div>
   </section>
 
   <section class="panel">
-    <h2>KI-Auswertung</h2>
+    <h2>{{ t("session.analysis") }}</h2>
     <form id="analysis-form" class="row wrap">
-      <select id="analysis-template" title="Auswertung (Prompt-Template)"></select>
-      <select id="analysis-provider" class="speaker-select" title="LLM-Provider"></select>
-      <select id="analysis-model" class="speaker-select" title="Modell (nach Stärke sortiert)"></select>
-      <button type="submit" class="button primary" id="analysis-button">Auswerten</button>
+      <select id="analysis-template"></select>
+      <select id="analysis-provider" class="speaker-select"></select>
+      <select id="analysis-model" class="speaker-select"></select>
+      <select id="analysis-language" class="speaker-select">
+        <option value="">{{ t("session.language_auto") }}</option>
+        <option value="de">Deutsch</option>
+        <option value="en">English</option>
+        <option value="gsw">Schweizerdeutsch</option>
+        <option value="fr">Français</option>
+        <option value="es">Español</option>
+        <option value="it">Italiano</option>
+      </select>
+      <button type="submit" class="button primary" id="analysis-button">{{ t("session.analyze") }}</button>
       <span class="muted" id="analysis-hint"></span>
     </form>
     <div id="analysis-list" class="analysis-list"></div>
   </section>
 
   <section class="panel">
-    <h2>Verlauf</h2>
-    <ul id="event-list" class="event-list"><li class="muted">keine Ereignisse</li></ul>
+    <h2>{{ t("session.history") }}</h2>
+    <ul id="event-list" class="event-list"><li class="muted">{{ t("session.no_events") }}</li></ul>
   </section>
 </div>
 {% endblock %}
