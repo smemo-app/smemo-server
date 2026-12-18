@@ -10,12 +10,12 @@ import json
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
-from ..chat_skills import load_chat_skills
+from ..chat_skills import load_builtin_chat_skills
 from ..llm import CAPABILITY_LABELS, LLMError
 from ..pipeline.chat import (
     DEFAULT_TITLE,
@@ -28,7 +28,7 @@ from .deps import (
     can_access_chat,
     context,
     current_user,
-    require_admin_in_multi_user,
+    is_admin,
     session_owner_id,
 )
 
@@ -65,7 +65,8 @@ class SkillCreate(BaseModel):
     key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,39}$")
     title: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=300)
-    instruction: str = Field(min_length=3, max_length=10_000)
+    instruction: str = Field(min_length=3, max_length=20_000)
+    is_global: bool = False
 
 
 # --- Zugriffs-Helfer --------------------------------------------------------
@@ -211,51 +212,102 @@ async def chat_models(request: Request) -> dict:
     }
 
 
+def _owner_id(request: Request) -> str | None:
+    user = current_user(request)
+    if user is None:
+        return None
+    return str(user.get("id") or "")
+
+
+def _is_admin(request: Request) -> bool:
+    return is_admin(current_user(request))
+
+
 @router.get("/chat/skills")
 async def list_skills(request: Request) -> dict:
-    skills = load_chat_skills(context(request).db)
-    return {
-        "skills": [
+    """Skills für den aktuellen Benutzer: eingebaut + eigene + globale."""
+    ctx = context(request)
+    owner = _owner_id(request)
+    items: list[dict[str, object]] = []
+    for skill in load_builtin_chat_skills().values():
+        items.append(
             {
                 "key": skill.key,
                 "title": skill.title,
                 "description": skill.description,
-                "source": skill.source,
+                "source": "builtin",
+                "global": True,
+                "own": False,
+                "editable": False,
             }
-            for skill in skills.values()
-        ]
-    }
+        )
+    for row in repo.list_custom_chat_skills(ctx.db, owner_id=owner):
+        owner_id = str(row.get("owner_id") or "")
+        is_global = bool(row.get("is_global"))
+        own = owner_id == str(owner or "")
+        items.append(
+            {
+                "key": str(row["key"]),
+                "title": str(row["title"]),
+                "description": str(row.get("description") or ""),
+                "instruction": str(row.get("instruction") or ""),
+                "source": "custom",
+                "global": is_global,
+                "own": own,
+                "editable": own or _is_admin(request),
+            }
+        )
+    items.sort(key=lambda item: str(item["title"]).lower())
+    return {"skills": items}
 
 
 @router.post("/chat/skills", status_code=status.HTTP_201_CREATED)
-async def create_skill(
-    request: Request,
-    payload: SkillCreate,
-    _admin: None = Depends(require_admin_in_multi_user),
-) -> dict:
+async def create_skill(request: Request, payload: SkillCreate) -> dict:
+    ctx = context(request)
+    owner = _owner_id(request)
+    is_global = bool(getattr(payload, "is_global", False))
+    if is_global and not _is_admin(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Nur Admins können globale Skills anlegen.",
+        )
+    if payload.key in load_builtin_chat_skills():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Dieser Key ist für einen eingebauten Skill reserviert.",
+        )
     repo.create_custom_chat_skill(
-        context(request).db,
+        ctx.db,
         key=payload.key,
         title=payload.title,
         description=payload.description,
         instruction=payload.instruction,
+        owner_id=None if is_global else owner,
+        is_global=is_global,
     )
-    return {"key": payload.key, "title": payload.title, "source": "custom"}
+    return {
+        "key": payload.key,
+        "title": payload.title,
+        "source": "custom",
+        "global": is_global,
+    }
 
 
 @router.delete("/chat/skills/{key}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_skill(
-    request: Request,
-    key: str,
-    _admin: None = Depends(require_admin_in_multi_user),
-) -> Response:
+async def delete_skill(request: Request, key: str) -> Response:
     ctx = context(request)
-    custom = {str(item["key"]) for item in repo.list_custom_chat_skills(ctx.db)}
-    if key not in custom:
+    row = repo.get_custom_chat_skill(ctx.db, key)
+    if row is None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             detail="Nur benutzerdefinierte Skills können gelöscht werden.",
         )
+    is_global = bool(row.get("is_global"))
+    owner = str(row.get("owner_id") or "")
+    if is_global and not _is_admin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Nur Admins können globale Skills löschen.")
+    if not is_global and owner != str(_owner_id(request) or ""):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Nur eigene Skills können gelöscht werden.")
     repo.delete_custom_chat_skill(ctx.db, key)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

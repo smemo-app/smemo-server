@@ -1116,32 +1116,60 @@ def attach_files_to_message(
 
 # --- Benutzerdefinierte Chat-Skills -----------------------------------------
 def create_custom_chat_skill(
-    db: Database, *, key: str, title: str, description: str, instruction: str
+    db: Database,
+    *,
+    key: str,
+    title: str,
+    description: str,
+    instruction: str,
+    owner_id: str | None = None,
+    is_global: bool = False,
 ) -> None:
     db.execute(
         """
-        INSERT INTO custom_chat_skills (key, title, description, instruction, created_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO custom_chat_skills (key, owner_id, is_global, title, description,
+                                        instruction, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET
+            owner_id = excluded.owner_id,
+            is_global = excluded.is_global,
             title = excluded.title,
             description = excluded.description,
             instruction = excluded.instruction
         """,
         (
             key,
-            _seal(db, "custom_chat_skills", "title", title),
-            _seal(db, "custom_chat_skills", "description", description),
-            _seal(db, "custom_chat_skills", "instruction", instruction),
+            owner_id,
+            int(bool(is_global)),
+            _seal(db, "custom_chat_skills", "title", title, owner_id=owner_id),
+            _seal(db, "custom_chat_skills", "description", description, owner_id=owner_id),
+            _seal(db, "custom_chat_skills", "instruction", instruction, owner_id=owner_id),
             utcnow_iso(),
         ),
     )
 
 
-def list_custom_chat_skills(db: Database) -> list[dict[str, Any]]:
-    return _open_rows(
-        db,
-        "custom_chat_skills",
-        db.query("SELECT * FROM custom_chat_skills ORDER BY key"),
+def list_custom_chat_skills(
+    db: Database, *, owner_id: str | None = None, include_global: bool = True
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if owner_id is not None:
+        if include_global:
+            clauses.append("(owner_id = ? OR is_global = 1)")
+            params.append(str(owner_id))
+        else:
+            clauses.append("owner_id = ?")
+            params.append(str(owner_id))
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = db.query(f"SELECT * FROM custom_chat_skills {where} ORDER BY key", tuple(params))
+    return _open_rows(db, "custom_chat_skills", rows)
+
+
+def get_custom_chat_skill(db: Database, key: str) -> dict[str, Any] | None:
+    return _open_row(
+        db, "custom_chat_skills",
+        db.query_one("SELECT * FROM custom_chat_skills WHERE key = ?", (key,)),
     )
 
 

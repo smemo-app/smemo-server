@@ -19,12 +19,16 @@ Tabelle ``custom_chat_skills`` und überlagern Builtins mit gleichem ``key``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..db import Database
 
 SKILL_DIR = Path(__file__).parent
+
+#: Ein Skill kann andere Skills referenzieren: ``{{skill:key}}``.
+_SKILL_REF = re.compile(r"\{\{\s*skill:\s*([a-zA-Z0-9_-]+)\s*\}\}")
 
 
 @dataclass(slots=True, frozen=True)
@@ -84,11 +88,11 @@ def load_builtin_chat_skills(directory: Path | None = None) -> dict[str, ChatSki
     return skills
 
 
-def load_custom_chat_skills(db: Database) -> dict[str, ChatSkill]:
+def load_custom_chat_skills(db: Database, owner_id: str | None = None) -> dict[str, ChatSkill]:
     from .. import repository
 
     skills: dict[str, ChatSkill] = {}
-    for row in repository.list_custom_chat_skills(db):
+    for row in repository.list_custom_chat_skills(db, owner_id=owner_id):
         instruction = (row.get("instruction") or "").strip()
         if not instruction:
             continue
@@ -102,17 +106,19 @@ def load_custom_chat_skills(db: Database) -> dict[str, ChatSkill]:
     return skills
 
 
-def load_chat_skills(db: Database | None = None) -> dict[str, ChatSkill]:
+def load_chat_skills(db: Database | None = None, owner_id: str | None = None) -> dict[str, ChatSkill]:
     """Alle Skills; benutzerdefinierte überschreiben Builtins mit gleichem Key."""
     skills = load_builtin_chat_skills()
     if db is not None:
-        skills.update(load_custom_chat_skills(db))
+        skills.update(load_custom_chat_skills(db, owner_id))
     return skills
 
 
-def resolve_skills(db: Database | None, keys: list[str] | tuple[str, ...]) -> list[ChatSkill]:
+def resolve_skills(
+    db: Database | None, keys: list[str] | tuple[str, ...], owner_id: str | None = None
+) -> list[ChatSkill]:
     """Aktive Skills in der übergebenen Reihenfolge (unbekannte Keys werden ignoriert)."""
-    available = load_chat_skills(db)
+    available = load_chat_skills(db, owner_id)
     resolved: list[ChatSkill] = []
     for key in keys:
         skill = available.get(str(key).strip())
@@ -121,14 +127,40 @@ def resolve_skills(db: Database | None, keys: list[str] | tuple[str, ...]) -> li
     return resolved
 
 
-def render_skill_instructions(skills: list[ChatSkill]) -> str:
-    """Aktive Skills zu einem Systemprompt-Block zusammenfassen."""
+def _expand_references(
+    instruction: str, available: dict[str, ChatSkill], seen: set[str]
+) -> str:
+    """``{{skill:key}}`` durch die Instruktion des referenzierten Skills ersetzen."""
+
+    def replace(match: "re.Match[str]") -> str:
+        key = match.group(1)
+        if key in seen:
+            return ""
+        skill = available.get(key)
+        if skill is None:
+            return ""
+        seen.add(key)
+        return _expand_references(skill.instruction, available, seen)
+
+    return _SKILL_REF.sub(replace, instruction)
+
+
+def render_skill_instructions(
+    skills: list[ChatSkill], available: dict[str, ChatSkill] | None = None
+) -> str:
+    """Aktive Skills zu einem Systemprompt-Block zusammenfassen.
+
+    Referenzen (``{{skill:key}}``) werden aufgelöst, sodass Skills andere Skills
+    einbinden können (zyklen-sicher).
+    """
     if not skills:
         return ""
-    blocks = [f"### {skill.title}\n{skill.instruction}" for skill in skills]
-    return (
-        "Zusätzliche Anweisungen (aktive Skills):\n\n" + "\n\n".join(blocks)
-    )
+    pool = available or {skill.key: skill for skill in skills}
+    blocks = []
+    for skill in skills:
+        text = _expand_references(skill.instruction, pool, {skill.key})
+        blocks.append(f"### {skill.title}\n{text}")
+    return "Zusätzliche Anweisungen (aktive Skills):\n\n" + "\n\n".join(blocks)
 
 
 __all__ = [

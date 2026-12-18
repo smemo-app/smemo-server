@@ -261,6 +261,8 @@ CREATE INDEX IF NOT EXISTS idx_chat_attachments_chat ON chat_attachments(chat_id
 -- Benutzerdefinierte Chat-Skills (parallel zu custom_prompts, aber separat).
 CREATE TABLE IF NOT EXISTS custom_chat_skills (
     key         TEXT PRIMARY KEY,
+    owner_id    TEXT,
+    is_global   INTEGER NOT NULL DEFAULT 0,
     title       TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     instruction TEXT NOT NULL,
@@ -490,6 +492,15 @@ class Database:
         track_columns = {row["name"] for row in self.query("PRAGMA table_info(tracks)")}
         if track_columns and "source_path" not in track_columns:
             self.execute("ALTER TABLE tracks ADD COLUMN source_path TEXT")
+
+        # Chat-Skills: Benutzer-Owner + global-Flag nachrüsten.
+        skill_columns = {row["name"] for row in self.query("PRAGMA table_info(custom_chat_skills)")}
+        if skill_columns and "owner_id" not in skill_columns:
+            self.execute("ALTER TABLE custom_chat_skills ADD COLUMN owner_id TEXT")
+        if skill_columns and "is_global" not in skill_columns:
+            self.execute(
+                "ALTER TABLE custom_chat_skills ADD COLUMN is_global INTEGER NOT NULL DEFAULT 0"
+            )
 
         # Favoriten/Notizen (Plan 02) + Chat-Kontext (Plan 03) nachrüsten.
         for column, ddl in (

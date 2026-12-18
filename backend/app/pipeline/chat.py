@@ -20,7 +20,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from .. import repository as repo
-from ..chat_skills import render_skill_instructions, resolve_skills
+from ..chat_skills import load_chat_skills, render_skill_instructions, resolve_skills
 from ..config import Settings
 from ..db import Database
 from ..llm import ChatImage, ChatMessage, LLMError, LLMRouter, is_local_llm_url
@@ -345,8 +345,10 @@ class ChatService:
             repo.update_chat(self.db, str(chat["id"]), title=derived)
 
     def _system_prompt(self, chat: dict[str, Any]) -> str:
-        skills = resolve_skills(self.db, parse_skills(chat.get("skills")))
-        block = render_skill_instructions(skills)
+        owner_id = chat.get("user_id")
+        available = load_chat_skills(self.db, owner_id)
+        skills = resolve_skills(self.db, parse_skills(chat.get("skills")), owner_id)
+        block = render_skill_instructions(skills, available)
         if not block:
             return SYSTEM_PROMPT
         return f"{SYSTEM_PROMPT}\n\n{block}"

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Skills – Smemo{% endblock %}
+{% block scripts %}<script src="/static/page-skills.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>Chat-Skills</h1>
+  <p class="muted">
+    Skills sind zusätzliche Anweisungen für den Chat. Du kannst eigene Skills anlegen und sie
+    im Chat ein-/ausschalten. Ein Skill kann andere Skills einbinden:
+    <code>{{ '{{skill:key}}' }}</code>. Admins können Skills als <strong>global</strong> markieren
+    (für alle sichtbar).
+  </p>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Skill anlegen / bearbeiten</h2></div>
+  <form id="skill-form" class="form" autocomplete="off">
+    <div class="grid-3">
+      <label>Key (a–z, 0–9, _-)
+        <input type="text" id="skill-key" pattern="[a-z0-9][a-z0-9_-]{1,39}" maxlength="40" placeholder="z. B. buzzwords" />
+      </label>
+      <label>Titel
+        <input type="text" id="skill-title" maxlength="120" />
+      </label>
+      <label>Beschreibung
+        <input type="text" id="skill-description" maxlength="300" />
+      </label>
+    </div>
+    <label>Anweisung (Prompt)
+      <textarea id="skill-instruction" rows="5" maxlength="20000" placeholder="z. B. Antworte in maximal 3 Sätzen. {{'{{skill:concise}}' }} ..."></textarea>
+    </label>
+    <div class="row wrap">
+      <label class="inline-check hidden" id="skill-global-wrap">
+        <input type="checkbox" id="skill-global" /> Global (für alle sichtbar)
+      </label>
+      <button type="submit" class="button primary" id="skill-submit">Skill speichern</button>
+      <button type="button" class="button ghost hidden" id="skill-cancel">Abbrechen</button>
+      <span class="muted" id="skill-hint"></span>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Vorhandene Skills</h2></div>
+  <div id="skill-list" class="table-wrap"><p class="muted">Lade Skills …</p></div>
+</section>
+{% endblock %}
