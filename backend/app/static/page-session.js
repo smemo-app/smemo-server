@@ -37,6 +37,38 @@
     return ROLE_LABELS[role] || (role || "Spur");
   }
 
+  // Lautstärke: globaler Master (Standard 50 %) und je Sprecher (Standard 50 %).
+  const VOLUME_KEY = "smemo:volume:" + sessionId;
+  let masterVolume = 0.5;
+  let speakerVolumes = {};
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(VOLUME_KEY) || "{}");
+    if (typeof stored.master === "number") masterVolume = Math.min(1, Math.max(0, stored.master));
+    if (stored.bySpeaker && typeof stored.bySpeaker === "object") speakerVolumes = stored.bySpeaker;
+  } catch (error) {
+    /* Privatmodus/blockierter Speicher – Standardwerte bleiben */
+  }
+
+  function persistVolume() {
+    try {
+      window.localStorage.setItem(
+        VOLUME_KEY,
+        JSON.stringify({ master: masterVolume, bySpeaker: speakerVolumes })
+      );
+    } catch (error) {
+      /* kein Fehler für die Seite */
+    }
+  }
+
+  function volumeFor(speakerKey) {
+    const value = speakerKey && speakerVolumes[speakerKey];
+    return typeof value === "number" ? value : masterVolume;
+  }
+
+  function applyVolume(speakerKey) {
+    player.volume = Math.min(1, Math.max(0, volumeFor(speakerKey)));
+  }
+
   function playAt(seconds) {
     return ensureSource().then(function (ready) {
       if (!ready) return false;
@@ -57,6 +89,7 @@
   function seek(ms) {
     if (!currentSource) return;
     playingUntil = null;
+    applyVolume();
     highlightPlaying();
     playAt(ms / 1000);
   }
@@ -117,10 +150,12 @@
     return Math.min(20, Math.round(raw));
   }
 
-  async function playRange(startMs, endMs, row, trackId) {
+  async function playRange(startMs, endMs, row, trackId, speakerKey) {
     if (!currentSource) { S.toast(S.t("session.no_audio"), "error"); return; }
     // Zweiter Klick auf denselben Abschnitt stoppt die Wiedergabe.
     if (isPlayingRow(row)) { stopPlayback(); return; }
+    // Lautstärke des Sprechers dieses Abschnitts anwenden.
+    applyVolume(speakerKey);
     // Mix bleibt Mix (beide Stimmen), sonst auf die Spur des Abschnitts wechseln.
     const target = trackId && currentSource !== "mix" ? trackId : currentSource;
     if (target !== currentSource) {
@@ -180,6 +215,35 @@
     }
   });
   player.addEventListener("ended", stopPlayback);
+
+  // Globaler Lautstärkeregler (Standard 50 %). Setzt die Lautstärke für alle
+  // Sprecher; einzelne Sprecher lassen sich im Sprecher-Panel feinjustieren.
+  const volumeSlider = document.getElementById("speaker-volume");
+  const volumeValue = document.getElementById("speaker-volume-value");
+
+  function renderVolumeLabel() {
+    const percent = Math.round(masterVolume * 100);
+    if (volumeValue) volumeValue.textContent = percent + "%";
+    if (volumeSlider) volumeSlider.value = String(percent);
+  }
+
+  player.volume = masterVolume;
+  renderVolumeLabel();
+  if (volumeSlider) {
+    volumeSlider.addEventListener("input", function () {
+      masterVolume = Math.min(1, Math.max(0, Number(volumeSlider.value) / 100));
+      Object.keys(speakerVolumes).forEach(function (key) { speakerVolumes[key] = masterVolume; });
+      player.volume = masterVolume;
+      renderVolumeLabel();
+      persistVolume();
+      // Offene Sprecher-Regler angleichen.
+      document.querySelectorAll('.speaker-card input[type="range"]').forEach(function (input) {
+        input.value = String(Math.round(masterVolume * 100));
+        const label = input.parentElement && input.parentElement.querySelector(".volume-value");
+        if (label) label.textContent = Math.round(masterVolume * 100) + "%";
+      });
+    });
+  }
 
   function renderTrackSelect(data) {
     const tracks = (data.tracks || []).filter(function (track) { return track.has_wav; });
@@ -250,14 +314,19 @@
     });
   }
 
+  const LANGUAGE_FLAGS = {
+    de: "🇩🇪", en: "🇬🇧", gsw: "🇨🇭", fr: "🇫🇷", es: "🇪🇸", it: "🇮🇹",
+  };
+
   function describeLanguage(session, report) {
     const info = report || {};
     const detected = session.detected_language || info.resolved || "";
     if (!detected) {
       const requested = session.language || "";
-      return requested ? requested.toUpperCase() : "automatisch";
+      if (!requested) return "🌐 " + S.t("lang.auto");
+      return (LANGUAGE_FLAGS[requested] ? LANGUAGE_FLAGS[requested] + " " : "") + requested.toUpperCase();
     }
-    let text = info.label || detected.toUpperCase();
+    let text = (LANGUAGE_FLAGS[detected] ? LANGUAGE_FLAGS[detected] + " " : "") + (info.label || detected.toUpperCase());
     if (info.dialect && info.dialect.swiss) text += " (Mundart erkannt)";
     const top = (info.languages || [])
       .slice(0, 3)
@@ -462,12 +531,28 @@
         },
       });
 
+      const volPercent = Math.round(volumeFor(speaker.key) * 100);
+      const volValue = S.el("span", { class: "muted volume-value", text: volPercent + "%" });
+      const volInput = S.el("input", {
+        type: "range", min: "0", max: "100", step: "1", value: String(volPercent),
+        "aria-label": S.t("session.volume"),
+        oninput: function () {
+          const value = Math.min(1, Math.max(0, Number(volInput.value) / 100));
+          speakerVolumes[speaker.key] = value;
+          volValue.textContent = Math.round(value * 100) + "%";
+          persistVolume();
+        },
+      });
+      const volLabel = S.el("label", { class: "inline-check volume-control", title: S.t("session.volume") },
+        S.el("span", { text: "🔊", "aria-hidden": "true" }), volInput, volValue);
+
       container.appendChild(S.el("div", { class: "speaker-card" },
         input,
         S.el("label", { class: "inline-check" }, remember, S.el("span", { text: S.t("session.remember_voice") })),
         save,
         mergeSelect,
         mergeButton,
+        volLabel,
         S.el("span", {
           class: "muted",
           text: S.formatDuration(speaker.duration) + " · " + speaker.segments + " " + S.t("session.segments_word")
@@ -556,7 +641,7 @@
         class: "play-button", type: "button", title: S.t("session.play_segment"),
         text: "▶",
         onclick: function () {
-          playRange(segment.start_ms, segment.end_ms, row, segment.track_id);
+          playRange(segment.start_ms, segment.end_ms, row, segment.track_id, segment.speaker_key);
         },
       });
 

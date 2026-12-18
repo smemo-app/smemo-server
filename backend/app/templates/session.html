@@ -80,7 +80,15 @@
   </section>
 
   <section class="panel">
-    <h2>{{ t("session.speakers") }}</h2>
+    <div class="panel-head">
+      <h2>{{ t("session.speakers") }}</h2>
+      <label class="inline-check volume-control" title="{{ t('session.volume') }}">
+        <span aria-hidden="true">🔊</span>
+        <input type="range" id="speaker-volume" min="0" max="100" step="1" value="50"
+               aria-label="{{ t('session.volume') }}" />
+        <span class="muted" id="speaker-volume-value">50%</span>
+      </label>
+    </div>
     <p class="muted">{{ t("session.speaker_help") }}</p>
     <div id="speaker-list" class="speaker-list"><p class="muted">{{ t("session.no_speakers") }}</p></div>
   </section>
@@ -106,13 +114,13 @@
       <select id="analysis-provider" class="speaker-select"></select>
       <select id="analysis-model" class="speaker-select"></select>
       <select id="analysis-language" class="speaker-select">
-        <option value="">{{ t("session.language_auto") }}</option>
-        <option value="de">Deutsch</option>
-        <option value="en">English</option>
-        <option value="gsw">Schweizerdeutsch</option>
-        <option value="fr">Français</option>
-        <option value="es">Español</option>
-        <option value="it">Italiano</option>
+        <option value="">🌐 {{ t("session.language_auto") }}</option>
+        <option value="de">🇩🇪 Deutsch</option>
+        <option value="en">🇬🇧 English</option>
+        <option value="gsw">🇨🇭 Schweizerdeutsch</option>
+        <option value="fr">🇫🇷 Français</option>
+        <option value="es">🇪🇸 Español</option>
+        <option value="it">🇮🇹 Italiano</option>
       </select>
       <button type="submit" class="button primary" id="analysis-button">{{ t("session.analyze") }}</button>
       <span class="muted" id="analysis-hint"></span>

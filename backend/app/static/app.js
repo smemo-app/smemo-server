@@ -329,7 +329,7 @@
       if (usersLink) {
         usersLink.classList.remove("hidden");
         // Admins landen direkt in der Benutzerverwaltung, alle anderen im Konto.
-        usersLink.textContent = user.role === "admin" ? t("nav.users") : t("nav.account");
+        usersLink.textContent = user.role === "admin" ? t("nav.users", "Benutzer") : t("nav.account", "Konto");
       }
       // Einstellungen/Systemstatus und Logs nur für Admins
       // (im Token-Betrieb ohne Rollen: alle).
@@ -361,7 +361,16 @@
     window.location.href = "/login";
   }
 
-  function initModule() {
+  async function initModule() {
+    // Übersetzungen ZUERST laden: sonst liefert t("nav.users") beim Aufbau der
+    // Navigation den rohen Schlüssel ("nav.users") statt des Textes.
+    try {
+      const response = await fetch("/api/i18n");
+      const data = await response.json();
+      if (data && data.t) Object.assign(DICT, data.t);
+    } catch (error) {
+      /* Fallback: deutscher Text */
+    }
     initAuthUi();
     const button = document.getElementById("logout-button");
     if (button) button.addEventListener("click", logout);
@@ -372,11 +381,6 @@
         window.location.href = "/lang/" + langSelect.value + "?next=" + next;
       });
     }
-    // Übersetzungen laden (Sprache kommt aus dem Cookie).
-    fetch("/api/i18n")
-      .then(function (response) { return response.json(); })
-      .then(function (data) { if (data && data.t) Object.assign(DICT, data.t); })
-      .catch(function () { /* Fallback: deutscher Text */ });
     // Abschnitte standardmäßig ein-/ausklappbar machen (nicht auf der Chat-Seite:
     // dort nur bei aktivem Chat sinnvoll – siehe page-chat.js).
     document.querySelectorAll("section.panel").forEach(function (section) {

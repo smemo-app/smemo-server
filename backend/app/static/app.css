@@ -51,7 +51,8 @@ code {
   z-index: 10;
 }
 
-.brand { font-weight: 700; font-size: 18px; color: var(--text); letter-spacing: 0.4px; }
+.brand { font-weight: 700; font-size: 18px; color: var(--text); letter-spacing: 0.4px; display: inline-flex; align-items: center; gap: 8px; }
+.brand-logo { display: block; width: 28px; height: 28px; object-fit: contain; }
 .brand-dot { color: var(--accent); margin: 0 4px; }
 .brand small { color: var(--muted); font-weight: 400; font-size: 12px; letter-spacing: 1px; }
 
@@ -634,3 +635,8 @@ button.nav-link:hover { color: var(--text); }
   font-size: 13px;
   font-family: inherit;
 }
+
+/* Lautstärkeregler (global bei den Sprechern + je Sprecher) */
+.volume-control { display: inline-flex; align-items: center; gap: 6px; }
+.volume-control input[type="range"] { width: 110px; accent-color: var(--accent); cursor: pointer; }
+.volume-value { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
