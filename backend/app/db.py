@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     folder_id        TEXT,
     created_at       TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
+    started_at       TEXT,
     completed_at     TEXT
 );
 
@@ -586,6 +587,9 @@ class Database:
         # Ordner-Zuordnung (Dateiverwaltung) für bestehende Datenbanken.
         if "folder_id" not in session_columns:
             self.execute("ALTER TABLE sessions ADD COLUMN folder_id TEXT")
+        # Beginn der eigentlichen Verarbeitung (für die Admin-Warteschlange).
+        if "started_at" not in session_columns:
+            self.execute("ALTER TABLE sessions ADD COLUMN started_at TEXT")
         # Bestehende, abgeschlossene Sessions gelten als vollständig.
         self.execute("UPDATE sessions SET progress = 100 WHERE status = 'completed' AND progress = 0")
 

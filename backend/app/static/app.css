@@ -237,6 +237,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
 tbody tr:hover { background: rgba(91, 157, 255, 0.06); }
+tr.queue-row-stuck td { background: rgba(242, 193, 78, 0.08); }
 
 /* 2FA-Einrichtung: QR-Code (Server-SVG), Secret und Code-Feld */
 .totp-qr { margin: 12px 0; }

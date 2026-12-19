@@ -268,7 +268,11 @@ def test_reset_account_clears_keys_totp_and_sessions(
         (utcnow() - timedelta(days=ACTIVITY_WINDOW_DAYS)).isoformat(timespec="seconds"),
         30,
     )
-    assert any(row["kind"] == "account_full_reset" for row in activity)
+    reset_rows = [row for row in activity if row["kind"] == "account_full_reset"]
+    assert reset_rows
+    # Vorher/Nachher-Zustand wird in der Historie angezeigt.
+    assert reset_rows[0]["details"].get("before") == "users.state_2fa_on"
+    assert reset_rows[0]["details"].get("after") == "users.state_account_reset"
 
     act_client.post("/api/auth/logout")
     _login(act_client, "admin", ADMIN_PASSWORD)
@@ -292,6 +296,43 @@ def test_reset_requires_reason(act_client: TestClient) -> None:
         headers=_csrf(act_client),
     )
     assert response.status_code == 400
+
+
+def test_admin_reset_activity_shows_before_and_after(act_client: TestClient) -> None:
+    """Passwort-/2FA-Reset durch Admin zeigen alten und neuen Wert in der Historie."""
+    _login(act_client, "admin", ADMIN_PASSWORD)
+    _create_user(act_client, "dora", USER_PASSWORD)
+    dora_id = _user_id(act_client, "dora")
+
+    # Passwort durch Admin setzen.
+    patched = act_client.patch(
+        f"/api/users/{dora_id}",
+        json={"password": NEW_PASSWORD},
+        headers=_csrf(act_client),
+    )
+    assert patched.status_code == 200, patched.text
+
+    # 2FA aktivieren und durch Admin wieder entfernen.
+    db = act_client.app.state.context.db
+    repo.update_user(
+        db, dora_id, totp_secret="secret", totp_enabled=1, totp_confirmed_at="2026-01-01"
+    )
+    removed = act_client.delete(
+        f"/api/users/{dora_id}/totp",
+        headers={**_csrf(act_client), "X-Smemo-Reason": REASON},
+    )
+    assert removed.status_code == 200, removed.text
+
+    entries = act_client.get(
+        f"/api/users/{dora_id}/activity?limit=30",
+        headers={"X-Smemo-Reason": REASON},
+    ).json()["activity"]
+    password_entry = next(e for e in entries if e["kind"] == "password_set_admin")
+    assert password_entry["before"] == "users.state_password_old"
+    assert password_entry["after"] == "users.state_password_new"
+    totp_entry = next(e for e in entries if e["kind"] == "totp_reset_admin")
+    assert totp_entry["before"] == "users.state_2fa_on"
+    assert totp_entry["after"] == "users.state_2fa_off"
 
 
 # --- i18n -------------------------------------------------------------------

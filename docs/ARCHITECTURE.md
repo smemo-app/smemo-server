@@ -119,6 +119,18 @@ Optimierungen (Phase „lokal schlank“):
 Fehler werden als `status=failed` + `error` + Event gespeichert (kein stiller Abbruch).
 Beim Start markiert das Backend unterbrochene Jobs als `failed` (keine Zombie-Sessions).
 
+**Admin-Warteschlange:** Das Betriebs-Dashboard (`/dashboard`, nur Admins) zeigt unter
+`GET /api/system/queue` alle serverweit laufenden Aufträge (`uploaded`, `queued`,
+`preparing`, `transcribing`, `diarizing`, `analyzing`, `capturing`) mit Status,
+Fortschritt, Besitzer und Laufzeit. Ab Verarbeitungsstart (`sessions.started_at`)
+zählt die **Laufzeit** live mit; wartende Aufträge zeigen die Wartezeit ab dem
+Einreihen, Live-Aufnahmen seit ihrer Erstellung. Ohne Fortschritt über
+`QUEUE_STUCK_SECONDS` (15 min) gilt ein Auftrag als „hängt möglicherweise“.
+`POST /api/system/queue/{id}/cancel` bricht einen Auftrag ab (`status=failed`, Grund
+„Vom Administrator abgebrochen.“), `DELETE /api/system/queue/{id}` bricht ab und
+löscht die Aufnahme. Die Liste zeigt bewusst nur Metadaten – fremde Titel/Inhalte
+werden nicht entschlüsselt.
+
 ### D) LLM-Auswertung
 
 `POST /api/sessions/{id}/analyses {template_key, provider?, model?}` → Provider/Modell

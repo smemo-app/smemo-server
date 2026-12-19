@@ -1020,6 +1020,9 @@ class AuthService:
             details={
                 "by_admin": True,
                 "window": {"limit": ACTIVITY_DEFAULT_LIMIT, "days": ACTIVITY_WINDOW_DAYS},
+                # Zustand vor/nach dem Reset (nie das Passwort selbst).
+                "before": "users.state_2fa_on" if bool(user.get("totp_enabled")) else "users.state_2fa_off",
+                "after": "users.state_account_reset",
             },
         )
         logger.warning("Konto durch Admin zurückgesetzt: %s", user.get("username"))

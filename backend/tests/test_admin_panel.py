@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,11 @@ from app.main import create_app
 
 ADMIN_PASSWORD = "AdminPasswort123"
 USER_PASSWORD = "BenutzerPasswort123"
+
+
+def utc_now_minus(seconds: int) -> str:
+    """ISO-Zeitstempel ``seconds`` Sekunden in der Vergangenheit (UTC)."""
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(timespec="seconds")
 
 
 def _settings(tmp_path: Path, **overrides) -> Settings:
@@ -130,3 +136,93 @@ def test_dashboard_survives_deleted_session_events(
     dashboard = users_client.get("/api/dashboard")
     assert dashboard.status_code == 200, dashboard.text
     assert dashboard.json()["events"] == []
+
+
+# --- Admin-Warteschlange ---------------------------------------------------
+def _queued_session(client: TestClient, title: str, status: str = "queued") -> str:
+    """Direkt eine Session in die DB legen (ohne echte Verarbeitung)."""
+    from app import repository as repo
+
+    ctx = client.app.state.context
+    session = repo.create_session(
+        ctx.db, title=title, status=status, source="upload"
+    )
+    return session["id"]
+
+
+def test_queue_lists_active_job(panel_client: TestClient) -> None:
+    session_id = _queued_session(panel_client, "Wartender Auftrag")
+    data = panel_client.get("/api/system/queue").json()
+    entry = next((item for item in data["queue"] if item["id"] == session_id), None)
+    assert entry is not None, data
+    assert entry["status"] == "queued"
+    # Im Einzelbetrieb (ohne Konten) ist der Titel sichtbar.
+    assert entry["title"] == "Wartender Auftrag"
+    assert entry["mine"] is True
+    assert "stuck_after_seconds" in data
+    # Noch kein Verarbeitungsstart -> wartet (Zeit seit dem Einreihen).
+    assert entry["elapsed_kind"] == "waiting"
+    assert entry["elapsed_seconds"] >= 0
+
+
+def test_queue_reports_running_job_duration(panel_client: TestClient) -> None:
+    from app import repository as repo
+
+    session_id = _queued_session(panel_client, "Läuft gerade", status="transcribing")
+    ctx = panel_client.app.state.context
+    repo.update_session(ctx.db, session_id, started_at=utc_now_minus(30))
+    entry = next(
+        item for item in panel_client.get("/api/system/queue").json()["queue"]
+        if item["id"] == session_id
+    )
+    # Laufzeit wird ab dem Verarbeitungsstart berechnet (nicht ab Erstellung).
+    assert entry["elapsed_kind"] == "running"
+    assert entry["elapsed_seconds"] >= 29
+    assert entry["started_at"]
+
+
+
+def test_queue_cancel_marks_failed(panel_client: TestClient) -> None:
+    session_id = _queued_session(panel_client, "Hängt fest")
+    response = panel_client.post(f"/api/system/queue/{session_id}/cancel")
+    assert response.status_code == 202, response.text
+    session = panel_client.get(f"/api/sessions/{session_id}").json()["session"]
+    assert session["status"] == "failed"
+    assert "abgebrochen" in session["error"].lower()
+    # Nach dem Abbruch ist der Auftrag nicht mehr in der Warteschlange.
+    remaining = [item["id"] for item in panel_client.get("/api/system/queue").json()["queue"]]
+    assert session_id not in remaining
+
+
+def test_queue_delete_removes_session(panel_client: TestClient) -> None:
+    session_id = _queued_session(panel_client, "Wegwerfen")
+    response = panel_client.delete(f"/api/system/queue/{session_id}")
+    assert response.status_code == 204, response.text
+    assert panel_client.get(f"/api/sessions/{session_id}").status_code == 404
+
+
+def test_queue_cancel_rejects_finished_job(panel_client: TestClient) -> None:
+    session_id = _queued_session(panel_client, "Schon fertig", status="completed")
+    response = panel_client.post(f"/api/system/queue/{session_id}/cancel")
+    assert response.status_code == 409, response.text
+
+
+def test_queue_is_admin_only_in_multi_user(users_client: TestClient) -> None:
+    login = users_client.post(
+        "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+    csrf = {"X-CSRF-Token": users_client.cookies.get("smemo_csrf") or ""}
+    created = users_client.post(
+        "/api/users",
+        json={"username": "anna", "password": USER_PASSWORD, "role": "user"},
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+    assert users_client.get("/api/system/queue").status_code == 200
+
+    users_client.post("/api/auth/logout")
+    users_client.post(
+        "/api/auth/login", json={"username": "anna", "password": USER_PASSWORD}
+    )
+    assert users_client.get("/api/system/queue").status_code == 403

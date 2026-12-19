@@ -13,6 +13,7 @@ from ..auth import (
     ACTIVITY_DEFAULT_LIMIT,
     ACTIVITY_MAX_LIMIT,
     ACTIVITY_WINDOW_DAYS,
+    AUTH_MODE_PASSWORDLESS,
     ROLE_ADMIN,
     ROLE_USER,
     AuthError,
@@ -143,6 +144,7 @@ async def update_user(
 ) -> dict:
     ctx = context(request)
     _require_enabled(request)
+    before_user = repo.get_user(ctx.db, user_id) or {}
     try:
         updated = ctx.auth.update_user(
             user_id,
@@ -156,13 +158,21 @@ async def update_user(
         _log_admin_change(
             request, updated, method="admin-password-reset", reason="Passwort durch Admin gesetzt"
         )
+        was_passwordless = (
+            str(before_user.get("auth_mode") or "") == AUTH_MODE_PASSWORDLESS
+        )
         record_activity(
             request,
             kind="password_set_admin",
             entity_kind="user",
             entity_id=user_id,
             user_id=user_id,
-            details={"by_admin": True},
+            details={
+                "by_admin": True,
+                # Vorher/Nachher-Zustand (nie das Passwort selbst).
+                "before": "users.state_passwordless" if was_passwordless else "users.state_password_old",
+                "after": "users.state_password_new",
+            },
         )
     return updated
 
@@ -176,6 +186,8 @@ async def reset_user_totp(
     """Admin-Reset der Zwei-Faktor-Authentifizierung (Gerät verloren)."""
     ctx = context(request)
     _require_enabled(request)
+    before_user = repo.get_user(ctx.db, user_id) or {}
+    totp_before = bool(before_user.get("totp_enabled"))
     try:
         user = ctx.auth.reset_totp(user_id)
     except AuthError as exc:
@@ -188,7 +200,11 @@ async def reset_user_totp(
         entity_kind="user",
         entity_id=user_id,
         user_id=user_id,
-        details={"by_admin": True},
+        details={
+            "by_admin": True,
+            "before": "users.state_2fa_on" if totp_before else "users.state_2fa_off",
+            "after": "users.state_2fa_off",
+        },
     )
     return {"ok": True, "user": user}
 
@@ -215,7 +231,12 @@ async def reset_user_webauthn(
         entity_kind="user",
         entity_id=user_id,
         user_id=user_id,
-        details={"count": int(removed_count), "by_admin": True},
+        details={
+            "count": int(removed_count),
+            "by_admin": True,
+            "before": "users.state_keys_present",
+            "after": "users.state_keys_removed",
+        },
     )
     return {"ok": True, "user": user}
 

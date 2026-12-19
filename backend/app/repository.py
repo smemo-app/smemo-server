@@ -134,6 +134,7 @@ SESSION_FIELDS = {
     "duration_ms",
     "diarization_used",
     "completed_at",
+    "started_at",
     "live",
     "original_filename",
     "capture_source",

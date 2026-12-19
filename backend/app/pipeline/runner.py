@@ -56,6 +56,20 @@ logger = logging.getLogger(__name__)
 # definitionsgemäss der aufnehmenden Person und wird nicht diarisiert.
 DIARIZED_ROLES = {"upload", "system", "mixed"}
 
+#: Status, in denen eine Aufnahme aktiv verarbeitet wird (Warteschlange/Pipeline).
+ACTIVE_STATUSES = {
+    "uploaded",
+    "queued",
+    "preparing",
+    "transcribing",
+    "diarizing",
+    "analyzing",
+    "capturing",
+}
+
+#: Grund, der beim Abbruch über die Admin-Warteschlange gesetzt wird.
+CANCELLED_MESSAGE = "Vom Administrator abgebrochen."
+
 
 class PipelineError(RuntimeError):
     """Fachlicher Fehler (kein Audio, kein Text, ...)."""
@@ -94,14 +108,63 @@ class PipelineRunner:
         )
         self._lock = asyncio.Lock()
         self._tasks: set[asyncio.Task] = set()
+        #: Laufender/wartender Hintergrund-Task je Session (für „Abbrechen“).
+        self._task_by_session: dict[str, asyncio.Task] = {}
+        #: Sessions, deren Verarbeitung abgebrochen wurde (Fortschritt ignorieren).
+        self._cancelled: set[str] = set()
 
     # -- Öffentliche API -----------------------------------------------------
+    def _track_task(self, session_id: str, task: asyncio.Task) -> None:
+        """Task registrieren, damit die Warteschlange ihn abbrechen kann."""
+        self._tasks.add(task)
+        self._task_by_session[session_id] = task
+
+        def _done(finished: asyncio.Task, sid: str = session_id) -> None:
+            self._tasks.discard(finished)
+            if self._task_by_session.get(sid) is finished:
+                self._task_by_session.pop(sid, None)
+
+        task.add_done_callback(_done)
+
     def start(self, session_id: str) -> asyncio.Task:
         """Startet die Pipeline im Hintergrund (serialisiert über einen Lock)."""
+        self._cancelled.discard(session_id)
         task = asyncio.create_task(self.run(session_id))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(session_id, task)
         return task
+
+    async def cancel(self, session_id: str) -> bool:
+        """Verarbeitung einer Aufnahme abbrechen (Status -> ``failed``).
+
+        Der laufende/wartende Hintergrund-Task bekommt ``Task.cancel()``; sein
+        ``CancelledError``-Handler markiert die Aufnahme als abgebrochen. Gibt es
+        keinen aktiven Task mehr (z. B. nach einem Serverneustart), wird direkt
+        abgebrochen. Aufruf aus der Admin-Warteschlange.
+        """
+        session = repo.get_session(self.db, session_id)
+        if session is None or str(session.get("status")) not in ACTIVE_STATUSES:
+            return False
+        self._cancelled.add(session_id)
+        task = self._task_by_session.get(session_id)
+        if task is not None and not task.done():
+            task.cancel()
+            # Kurz warten, damit der Handler Status/Grund persistiert.
+            await asyncio.wait({task}, timeout=2.0)
+        current = repo.get_session(self.db, session_id)
+        if current is not None and str(current.get("status")) in ACTIVE_STATUSES:
+            self._mark_cancelled(session_id)
+        return True
+
+    def _mark_cancelled(self, session_id: str) -> None:
+        """Abgebrochene Aufnahme als Fehler mit klarem Grund markieren."""
+        try:
+            repo.update_session(
+                self.db, session_id, status="failed", stage_message="", error=CANCELLED_MESSAGE
+            )
+            repo.add_event(self.db, session_id, "Verarbeitung abgebrochen.", "warning")
+            logger.info("Pipeline %s abgebrochen.", session_id)
+        except Exception:  # noqa: BLE001 - Abbruch darf nie einen Fehler auslösen
+            logger.debug("Abbruch-Status konnte nicht gespeichert werden", exc_info=True)
 
     def shutdown(self) -> None:
         """Gibt den Arbeits-Thread frei (nur, wenn der Runner ihn selbst erzeugt hat)."""
@@ -110,36 +173,40 @@ class PipelineRunner:
 
     async def run(self, session_id: str) -> None:
         completed = False
-        async with self._lock:
-            try:
+        try:
+            async with self._lock:
                 await self._run(session_id)
                 completed = True
-            except PipelineError as exc:
-                logger.warning("Pipeline %s fehlgeschlagen: %s", session_id, exc)
-                repo.update_session(
-                    self.db, session_id, status="failed", stage_message="", error=str(exc)
-                )
-                repo.add_event(self.db, session_id, str(exc), "error")
-            except CryptoError as exc:
-                message = (
-                    "Audio kann nicht entschlüsselt werden: fehlt data/keys/master.key "
-                    f"oder passt er nicht? ({exc})"
-                )
-                logger.error("Pipeline %s: %s", session_id, message)
-                repo.update_session(
-                    self.db, session_id, status="failed", stage_message="", error=message
-                )
-                repo.add_event(self.db, session_id, message, "error")
-            except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
-                logger.exception("Unerwarteter Pipeline-Fehler bei %s", session_id)
-                repo.update_session(
-                    self.db,
-                    session_id,
-                    status="failed",
-                    stage_message="",
-                    error=f"Unerwarteter Fehler: {exc}",
-                )
-                repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
+        except asyncio.CancelledError:
+            # Aus der Admin-Warteschlange abgebrochen (oder beim Herunterfahren).
+            self._mark_cancelled(session_id)
+            raise
+        except PipelineError as exc:
+            logger.warning("Pipeline %s fehlgeschlagen: %s", session_id, exc)
+            repo.update_session(
+                self.db, session_id, status="failed", stage_message="", error=str(exc)
+            )
+            repo.add_event(self.db, session_id, str(exc), "error")
+        except CryptoError as exc:
+            message = (
+                "Audio kann nicht entschlüsselt werden: fehlt data/keys/master.key "
+                f"oder passt er nicht? ({exc})"
+            )
+            logger.error("Pipeline %s: %s", session_id, message)
+            repo.update_session(
+                self.db, session_id, status="failed", stage_message="", error=message
+            )
+            repo.add_event(self.db, session_id, message, "error")
+        except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
+            logger.exception("Unerwarteter Pipeline-Fehler bei %s", session_id)
+            repo.update_session(
+                self.db,
+                session_id,
+                status="failed",
+                stage_message="",
+                error=f"Unerwarteter Fehler: {exc}",
+            )
+            repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
 
         # Der optionale Index blockiert weder die nächste Transkription noch
         # darf ein Ollama-Fehler den Abschlussstatus zurücksetzen.
@@ -157,13 +224,13 @@ class PipelineRunner:
         speaker_hint: int | None = None,
     ) -> asyncio.Task:
         """Startet „Sprecher neu berechnen“ im Hintergrund (ohne STT)."""
+        self._cancelled.discard(session_id)
         task = asyncio.create_task(
             self.run_speakers_only(
                 session_id, word_alignment=word_alignment, speaker_hint=speaker_hint
             )
         )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(session_id, task)
         return task
 
     async def run_speakers_only(
@@ -179,27 +246,30 @@ class PipelineRunner:
         für die wort-genaue Variante (``word_alignment=True``) läuft einmalig eine
         Transkription mit Wort-Zeitstempeln.
         """
-        async with self._lock:
-            try:
+        try:
+            async with self._lock:
                 await self._run_speakers_only(
                     session_id, word_alignment=word_alignment, speaker_hint=speaker_hint
                 )
-            except PipelineError as exc:
-                logger.warning("Sprecher-Neuberechnung %s fehlgeschlagen: %s", session_id, exc)
-                repo.update_session(
-                    self.db, session_id, status="failed", stage_message="", error=str(exc)
-                )
-                repo.add_event(self.db, session_id, str(exc), "error")
-            except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
-                logger.exception("Unerwarteter Fehler bei der Sprecher-Neuberechnung %s", session_id)
-                repo.update_session(
-                    self.db,
-                    session_id,
-                    status="failed",
-                    stage_message="",
-                    error=f"Unerwarteter Fehler: {exc}",
-                )
-                repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
+        except asyncio.CancelledError:
+            self._mark_cancelled(session_id)
+            raise
+        except PipelineError as exc:
+            logger.warning("Sprecher-Neuberechnung %s fehlgeschlagen: %s", session_id, exc)
+            repo.update_session(
+                self.db, session_id, status="failed", stage_message="", error=str(exc)
+            )
+            repo.add_event(self.db, session_id, str(exc), "error")
+        except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
+            logger.exception("Unerwarteter Fehler bei der Sprecher-Neuberechnung %s", session_id)
+            repo.update_session(
+                self.db,
+                session_id,
+                status="failed",
+                stage_message="",
+                error=f"Unerwarteter Fehler: {exc}",
+            )
+            repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
 
     async def _run_speakers_only(
         self,
@@ -230,6 +300,7 @@ class PipelineRunner:
             stage_message="Sprecher werden neu berechnet ...",
             progress=70,
             error="",
+            started_at=utcnow_iso(),
         )
         prepared = await self.worker.run(self._prepare_tracks, session_id)
         if not prepared:
@@ -330,6 +401,7 @@ class PipelineRunner:
             stage_message="Audio wird vorbereitet ...",
             progress=3,
             error="",
+            started_at=utcnow_iso(),
         )
         prepared = await self.worker.run(self._prepare_tracks, session_id)
         if not prepared:
@@ -998,6 +1070,9 @@ class PipelineRunner:
         state = {"last": base, "at": 0.0}
 
         def _callback(segment: TranscriptSegment) -> None:
+            if session_id in self._cancelled:
+                # Abgebrochene Aufnahme: kein Fortschritt mehr schreiben.
+                return
             try:
                 end = float(segment.end)
             except (TypeError, ValueError):

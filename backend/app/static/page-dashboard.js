@@ -1,14 +1,17 @@
-/* Betriebs-Dashboard (Plan 08). */
+/* Betriebs-Dashboard (Plan 08) inkl. Admin-Warteschlange. */
 (function () {
   "use strict";
   const S = window.Smemo;
   const cards = document.getElementById("dash-cards");
+  const queueBox = document.getElementById("dash-queue");
+  const queueInfo = document.getElementById("dash-queue-info");
   const storageBox = document.getElementById("dash-storage");
   const modelsBox = document.getElementById("dash-models");
   const eventsBox = document.getElementById("dash-events");
   const refresh = document.getElementById("dash-refresh");
   if (!cards) return;
   let timer = null;
+  let queueLoading = false;
 
   function fmtBytes(value) {
     let size = Number(value || 0);
@@ -72,15 +75,149 @@
     }
   }
 
+  function progressText(item) {
+    if (item.status === "capturing" || item.status === "diarizing" || item.status === "analyzing") {
+      return "…";
+    }
+    return Math.max(0, Math.min(100, Number(item.progress || 0))) + " %";
+  }
+
+  function jobLabel(item) {
+    if (item.title) return item.title;
+    if (item.owner) return item.owner + " · " + String(item.id).slice(0, 8);
+    return String(item.id).slice(0, 8);
+  }
+
+  // Laufzeit-Zellen zählen live weiter (Server liefert Sekunden + Abrufzeitpunkt).
+  function paintElapsed(cell) {
+    const now = Date.now();
+    const base = Number(cell.dataset.base || 0);
+    const at = Number(cell.dataset.at || now);
+    const seconds = base + Math.max(0, (now - at) / 1000);
+    const prefix = cell.dataset.prefix || "";
+    cell.textContent = (prefix ? prefix + " " : "") + S.formatDuration(seconds * 1000);
+  }
+
+  function elapsedCell(seconds, prefix) {
+    const cell = S.el("td");
+    cell.dataset.base = String(Math.max(0, Number(seconds) || 0));
+    cell.dataset.at = String(Date.now());
+    cell.dataset.prefix = prefix || "";
+    paintElapsed(cell);
+    return cell;
+  }
+
+  function tickElapsed() {
+    document.querySelectorAll("#dash-queue td[data-base]").forEach(paintElapsed);
+  }
+
+  async function cancelJob(id) {
+    if (!window.confirm(S.t("dashboard.queue_confirm_cancel"))) return;
+    try {
+      await S.jsonPost("/api/system/queue/" + encodeURIComponent(id) + "/cancel", {});
+      S.toast(S.t("dashboard.queue_cancelled"), "ok");
+      await loadQueue();
+    } catch (error) {
+      S.toast(S.t("dashboard.queue_cancel_failed") + ": " + error.message, "error");
+    }
+  }
+
+  async function deleteJob(id) {
+    if (!window.confirm(S.t("dashboard.queue_confirm_delete"))) return;
+    try {
+      await S.api("/api/system/queue/" + encodeURIComponent(id), { method: "DELETE" });
+      S.toast(S.t("dashboard.queue_deleted"), "ok");
+      await loadQueue();
+    } catch (error) {
+      S.toast(S.t("dashboard.queue_delete_failed") + ": " + error.message, "error");
+    }
+  }
+
+  function renderQueue(data) {
+    if (!queueBox) return;
+    const items = data.queue || [];
+    const stuck = Number(data.stuck || 0);
+    if (queueInfo) {
+      queueInfo.textContent = items.length
+        ? items.length + (stuck ? " · " + stuck + " " + S.t("dashboard.queue_stuck") : "")
+        : "";
+    }
+    queueBox.replaceChildren();
+    if (!items.length) {
+      queueBox.appendChild(S.el("p", { class: "muted", text: S.t("dashboard.queue_empty") }));
+      return;
+    }
+    const table = S.el("table");
+    table.appendChild(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: S.t("nav.recordings") }),
+      S.el("th", { text: S.t("dashboard.status") }),
+      S.el("th", { text: S.t("dashboard.queue_progress") }),
+      S.el("th", { text: S.t("dashboard.queue_age") }),
+      S.el("th", { text: S.t("dashboard.queue_idle") }),
+      S.el("th", { text: S.t("dashboard.queue_actions") })
+    )));
+    const body = S.el("tbody");
+    items.forEach(function (item) {
+      const statusCell = S.el("td", {},
+        S.el("span", { class: S.badgeClass(item.status), text: S.statusLabel(item.status) })
+      );
+      if (item.stuck) {
+        statusCell.appendChild(document.createTextNode(" "));
+        statusCell.appendChild(S.el("span", { class: "badge badge-warn", text: S.t("dashboard.queue_stuck") }));
+      }
+      const progressCell = S.el("td", {},
+        S.el("strong", { text: progressText(item) }),
+        item.stage_message ? S.el("div", { class: "muted", text: item.stage_message }) : null
+      );
+      const actions = S.el("td", {},
+        S.el("button", {
+          class: "button danger", type: "button", text: S.t("dashboard.queue_cancel"),
+          onclick: function () { cancelJob(item.id); },
+        })
+      );
+      actions.appendChild(document.createTextNode(" "));
+      actions.appendChild(S.el("button", {
+        class: "button danger", type: "button", text: S.t("dashboard.queue_delete"),
+        onclick: function () { deleteJob(item.id); },
+      }));
+      body.appendChild(S.el("tr", { class: item.stuck ? "queue-row-stuck" : "" },
+        S.el("td", { text: jobLabel(item) }),
+        statusCell,
+        progressCell,
+        elapsedCell(
+          item.elapsed_seconds,
+          S.t(item.elapsed_kind === "running" ? "dashboard.queue_running" : "dashboard.queue_waiting")
+        ),
+        elapsedCell(item.idle_seconds, ""),
+        actions
+      ));
+    });
+    table.appendChild(body);
+    queueBox.appendChild(table);
+  }
+
+  async function loadQueue() {
+    if (!queueBox || queueLoading) return;
+    queueLoading = true;
+    try {
+      const data = await S.api("/api/system/queue");
+      renderQueue(data);
+    } catch (error) {
+      queueBox.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
+    } finally {
+      queueLoading = false;
+    }
+  }
+
   async function load() {
     try {
       const data = await S.api("/api/dashboard");
       render(data);
     } catch (error) {
       cards.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
-    } finally {
-      timer = window.setTimeout(load, 10000);
     }
+    await loadQueue();
+    timer = window.setTimeout(load, 10000);
   }
 
   if (refresh) refresh.addEventListener("click", function () {
@@ -88,4 +225,5 @@
     load();
   });
   load();
+  window.setInterval(tickElapsed, 1000);
 })();

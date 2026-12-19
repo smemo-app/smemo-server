@@ -11,6 +11,15 @@
 </section>
 
 <section class="panel">
+  <div class="panel-head">
+    <h2>{{ t("dashboard.queue") }}</h2>
+    <span class="muted" id="dash-queue-info"></span>
+  </div>
+  <p class="muted" id="dash-queue-hint">{{ t("dashboard.queue_hint") }}</p>
+  <div class="table-wrap" id="dash-queue"><p class="muted">{{ t("common.loading") }}</p></div>
+</section>
+
+<section class="panel">
   <h2>{{ t("dashboard.storage") }}</h2>
   <div class="table-wrap" id="dash-storage"><p class="muted">{{ t("common.loading") }}</p></div>
 </section>

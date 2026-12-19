@@ -10,6 +10,7 @@ import asyncio
 import ipaddress
 import logging
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -37,13 +38,15 @@ from ..llm import is_local_llm_url
 from ..logs import read_entries
 from ..ratelimit import RateLimiter
 from ..security import extract_session_token
-from ..utils import utcnow_iso
+from ..utils import utcnow, utcnow_iso
 from .deps import (
     AppContext,
     activity_client,
+    can_access_session,
     context,
     current_user,
     is_admin,
+    record_activity,
     require_admin_in_multi_user,
 )
 
@@ -1133,6 +1136,165 @@ async def dashboard(
         "events": repo.recent_events(db, limit=15),
         "multi_user": settings.multi_user,
     }
+
+
+# --- Warteschlange (Admin): laufende Aufträge abbrechen/löschen -------------
+#: Status, in denen ein Auftrag in der Warteschlange erscheint.
+QUEUE_STATUSES = (
+    "uploaded",
+    "queued",
+    "preparing",
+    "transcribing",
+    "diarizing",
+    "analyzing",
+    "capturing",
+)
+#: Ab wann ein Auftrag ohne Fortschrittsänderung als „hängt“ gilt (Sekunden).
+QUEUE_STUCK_SECONDS = 900
+
+
+def _seconds_since(value: object, now: datetime) -> int:
+    """Vergangene Sekunden seit einem ISO-Zeitstempel (0 bei fehlendem Wert)."""
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return 0
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return max(0, int((now - stamp).total_seconds()))
+
+
+def _queue_item(
+    request: Request, ctx: AppContext, row: dict, now: datetime
+) -> dict:
+    """Ein Warteschlangen-Eintrag – ohne fremde Titel/Inhalte zu entschlüsseln."""
+    idle = _seconds_since(row.get("updated_at"), now)
+    status_value = str(row.get("status") or "")
+    # Laufzeit: ab Verarbeitungsstart; Live-Aufnahmen „laufen“ seit ihrer Erstellung,
+    # wartende Aufträge zählen ab dem Einreihen.
+    started_at = str(row.get("started_at") or "")
+    if started_at:
+        elapsed = _seconds_since(started_at, now)
+        elapsed_kind = "running"
+    elif status_value == "capturing":
+        elapsed = _seconds_since(row.get("created_at"), now)
+        elapsed_kind = "running"
+    else:
+        elapsed = _seconds_since(row.get("created_at"), now)
+        elapsed_kind = "waiting"
+    item = {
+        "id": row["id"],
+        "status": status_value,
+        "stage_message": row.get("stage_message") or "",
+        "progress": max(0, min(100, int(row.get("progress") or 0))),
+        "duration_ms": int(row.get("duration_ms") or 0),
+        "source": row.get("source") or "",
+        "owner": row.get("owner_name") or "",
+        "owner_id": row.get("user_id") or "",
+        "created_at": row.get("created_at") or "",
+        "updated_at": row.get("updated_at") or "",
+        "started_at": started_at,
+        "age_seconds": _seconds_since(row.get("created_at"), now),
+        "idle_seconds": idle,
+        "elapsed_seconds": elapsed,
+        "elapsed_kind": elapsed_kind,
+        "stuck": idle >= QUEUE_STUCK_SECONDS,
+        "title": "",
+        "mine": False,
+    }
+    # Eigene (bzw. im Einzelbetrieb alle) Aufträge dürfen den Titel zeigen.
+    if can_access_session(request, {"user_id": row.get("user_id")}):
+        item["mine"] = True
+        item["title"] = str((repo.get_session(ctx.db, row["id"]) or {}).get("title") or "")
+    return item
+
+
+@router.get("/system/queue")
+async def system_queue(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Warteschlange: serverweite laufende Aufträge (nur Admins).
+
+    Bewusst nur Metadaten (Status, Fortschritt, Besitzer, Alter): fremde Titel
+    und Inhalte werden nicht entschlüsselt. So kann der Betrieb hängende Aufträge
+    erkennen und abbrechen/löschen, ohne in fremde Aufnahmen zu sehen.
+    """
+    ctx = context(request)
+    placeholders = ",".join("?" for _ in QUEUE_STATUSES)
+    rows = ctx.db.query(
+        f"""
+        SELECT s.id, s.status, s.stage_message, s.progress, s.duration_ms, s.source,
+               s.created_at, s.updated_at, s.started_at, s.user_id,
+               u.username AS owner_name
+        FROM sessions s
+        LEFT JOIN users u ON u.id = s.user_id
+        WHERE s.status IN ({placeholders})
+        ORDER BY s.created_at ASC, s.id ASC
+        """,
+        tuple(QUEUE_STATUSES),
+    )
+    now = utcnow()
+    items = [_queue_item(request, ctx, row, now) for row in rows]
+    return {
+        "queue": items,
+        "count": len(items),
+        "stuck": sum(1 for item in items if item["stuck"]),
+        "stuck_after_seconds": QUEUE_STUCK_SECONDS,
+        "worker": ctx.worker.describe(),
+    }
+
+
+@router.post("/system/queue/{session_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
+async def system_queue_cancel(
+    request: Request, session_id: str, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Laufenden Auftrag abbrechen (Aufnahme bleibt erhalten, Status -> Fehler)."""
+    ctx = context(request)
+    session = repo.get_session(ctx.db, session_id)
+    if session is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Aufnahme nicht gefunden.")
+    if str(session.get("status")) not in QUEUE_STATUSES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Diese Aufnahme wartet nicht in der Warteschlange.",
+        )
+    await ctx.runner.cancel(session_id)
+    record_activity(
+        request,
+        kind="pipeline_cancelled",
+        entity_kind="session",
+        entity_id=session_id,
+        details={"owner": str(session.get("user_id") or "")},
+    )
+    return {"cancelled": session_id}
+
+
+@router.delete("/system/queue/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def system_queue_delete(
+    request: Request, session_id: str, _admin: None = Depends(require_admin_in_multi_user)
+) -> Response:
+    """Wartenden/laufenden Auftrag abbrechen und samt Aufnahme löschen."""
+    ctx = context(request)
+    session = repo.get_session(ctx.db, session_id)
+    if session is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Aufnahme nicht gefunden.")
+    if str(session.get("status")) not in QUEUE_STATUSES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Nur laufende Aufträge können aus der Warteschlange gelöscht werden.",
+        )
+    # Erst sauber abbrechen (kein Schreiben mehr), dann die Aufnahme entfernen.
+    await ctx.runner.cancel(session_id)
+    repo.delete_session(ctx.db, session_id)
+    ctx.storage.delete_session(session_id)
+    record_activity(
+        request,
+        kind="pipeline_deleted",
+        entity_kind="session",
+        entity_id=session_id,
+        details={"owner": str(session.get("user_id") or "")},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # --- Control Panel (Plan 10) ------------------------------------------------

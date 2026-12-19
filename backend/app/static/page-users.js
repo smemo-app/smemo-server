@@ -768,11 +768,19 @@
     return label && label !== key ? label : (kind || "–");
   }
 
+  function stateText(value) {
+    // Zustands-Kennungen (z. B. „users.state_2fa_on“) werden übersetzt;
+    // freie Werte (Titel, Bezeichnungen) bleiben unverändert.
+    if (value === undefined || value === null || value === "") return "";
+    const key = String(value);
+    return S.t(key, key) || key;
+  }
+
   function activityDetail(entry) {
     const parts = [];
     if (entry.before !== undefined || entry.after !== undefined) {
-      const before = entry.before || S.t("users.activity_no_before");
-      const after = entry.after || S.t("users.activity_no_before");
+      const before = stateText(entry.before) || S.t("users.activity_no_before");
+      const after = stateText(entry.after) || S.t("users.activity_no_before");
       parts.push(S.t("users.activity_before_after")
         .replace("{before}", before).replace("{after}", after));
     }
