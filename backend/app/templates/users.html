@@ -114,7 +114,7 @@
 
     <h3>{{ t("users.login_history") }}</h3>
     <p class="muted">{{ t("users.login_history_hint") }}</p>
-    <div id="login-history" class="table-wrap">
+    <div id="login-history" class="table-wrap table-scroll">
       <p class="muted">{{ t("users.loading_logins") }}</p>
     </div>
   </section>
@@ -150,11 +150,12 @@
       <p class="muted">{{ t("users.activity_hint") }}</p>
       <p class="muted" id="activity-user"></p>
       <p class="muted" id="activity-window"></p>
-      <div id="activity-list" class="table-wrap">
+      <div id="activity-list" class="table-wrap table-scroll">
         <p class="muted">{{ t("users.activity_loading") }}</p>
       </div>
       <div class="form" id="activity-form">
         <h4>{{ t("users.activity_questions_title") }}</h4>
+        <p class="muted">{{ t("users.activity_questions_hint") }}</p>
         <div id="activity-questions"></div>
         <label>{{ t("users.activity_reason") }}
           <input type="text" id="activity-reason" maxlength="300" />

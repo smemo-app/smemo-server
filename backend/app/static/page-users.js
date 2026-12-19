@@ -461,7 +461,7 @@
     renderLoginPage();
   }
 
-  const LOGINS_PER_PAGE = 5;
+  const LOGINS_PER_PAGE = 10;
   let loginEvents = [];
   let loginPage = 0;
 
@@ -758,6 +758,8 @@
   let activityTarget = null;
   let activityEntries = [];
   let activityLoaded = false;
+  const ACTIVITY_PER_PAGE = 10;
+  let activityPage = 0;
 
   function kindLabel(kind) {
     const key = "users.activity_kind_" + kind;
@@ -792,6 +794,14 @@
       activityList.appendChild(S.el("p", { class: "muted", text: S.t("users.activity_empty") }));
       return;
     }
+    const ordered = activityEntries.slice().reverse();
+    const pages = Math.max(1, Math.ceil(ordered.length / ACTIVITY_PER_PAGE));
+    activityPage = Math.min(Math.max(0, activityPage), pages - 1);
+    const slice = ordered.slice(
+      activityPage * ACTIVITY_PER_PAGE,
+      activityPage * ACTIVITY_PER_PAGE + ACTIVITY_PER_PAGE
+    );
+
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
       S.el("th", { text: S.t("users.activity_col_time") }),
@@ -799,7 +809,7 @@
       S.el("th", { text: S.t("users.activity_col_client") })
     )));
     const body = S.el("tbody");
-    activityEntries.slice().reverse().forEach(function (entry) {
+    slice.forEach(function (entry) {
       const detail = activityDetail(entry);
       body.appendChild(S.el("tr", {},
         S.el("td", { text: formatTime(entry.at) }),
@@ -811,6 +821,22 @@
     });
     table.appendChild(body);
     activityList.appendChild(table);
+
+    if (pages > 1) {
+      activityList.appendChild(S.el("div", { class: "pager" },
+        S.el("button", {
+          type: "button", class: "button ghost", text: S.t("common.back"),
+          disabled: activityPage === 0 ? "disabled" : null,
+          onclick: function () { if (activityPage > 0) { activityPage -= 1; renderActivity(); } },
+        }),
+        S.el("span", { class: "muted", text: S.t("users.page").replace("{page}", activityPage + 1).replace("{pages}", pages) }),
+        S.el("button", {
+          type: "button", class: "button ghost", text: S.t("common.next"),
+          disabled: activityPage >= pages - 1 ? "disabled" : null,
+          onclick: function () { if (activityPage < pages - 1) { activityPage += 1; renderActivity(); } },
+        })
+      ));
+    }
   }
 
   function buildQuestions() {
@@ -844,11 +870,17 @@
       });
     }
     chosen.forEach(function (question) {
-      activityQuestions.appendChild(S.el("label", {},
-        S.el("span", { text: question }),
+      activityQuestions.appendChild(S.el("div", { class: "activity-question" },
         S.el("input", {
-          type: "text", maxlength: "500", "data-question": question,
+          type: "text", class: "activity-question-input", maxlength: "500",
+          value: question, title: S.t("users.activity_questions_hint"),
+          "aria-label": S.t("users.activity_question_label"),
+          oninput: updateActivityResetState,
+        }),
+        S.el("input", {
+          type: "text", class: "activity-answer-input", maxlength: "500",
           placeholder: S.t("users.activity_answer_placeholder"),
+          "aria-label": S.t("users.activity_answer_placeholder"),
           oninput: updateActivityResetState,
         })
       ));
@@ -869,12 +901,14 @@
     activityTarget = null;
     activityEntries = [];
     activityLoaded = false;
+    activityPage = 0;
   }
 
   async function openActivityModal(user) {
     activityTarget = user;
     activityEntries = [];
     activityLoaded = false;
+    activityPage = 0;
     if (activityUser) activityUser.textContent = user.username || "";
     if (activityWindowLine) activityWindowLine.textContent = "";
     if (activityQuestions) activityQuestions.replaceChildren();
@@ -912,11 +946,13 @@
       S.t("users.activity_reset_confirm").replace("{username}", user.username || "")
     )) return;
     const answers = [];
-    activityQuestions.querySelectorAll("input").forEach(function (input) {
+    activityQuestions.querySelectorAll(".activity-question").forEach(function (row) {
+      const questionInput = row.querySelector(".activity-question-input");
+      const answerInput = row.querySelector(".activity-answer-input");
       answers.push({
         id: "",
-        question: input.getAttribute("data-question") || "",
-        answer: input.value.trim(),
+        question: questionInput ? questionInput.value.trim() : "",
+        answer: answerInput ? answerInput.value.trim() : "",
       });
     });
     const reason = activityReason.value.trim();

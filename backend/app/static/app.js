@@ -377,6 +377,7 @@
       const userLabel = document.getElementById("user-label");
       const logoutButton = document.getElementById("logout-button");
       const usersLink = document.getElementById("users-link");
+      const userMenu = document.getElementById("user-menu");
       if (!status.authenticated) {
         if (loginLink) loginLink.classList.remove("hidden");
         return;
@@ -384,10 +385,10 @@
       if (loginLink) loginLink.classList.add("hidden");
       const user = status.user || {};
       const name = user.username || "";
-      if (userLabel) {
-        userLabel.textContent = name && name !== "(token)" ? name : "";
-        userLabel.classList.toggle("hidden", !userLabel.textContent);
-      }
+      const label = name && name !== "(token)" ? name : t("nav.account", "Konto");
+      if (userLabel) userLabel.textContent = label;
+      // Eigenes Konto/Einstellungen hängen als Menü am Benutzernamen.
+      if (userMenu) userMenu.classList.remove("hidden");
       if (usersLink) {
         usersLink.classList.remove("hidden");
         // Admins landen direkt in der Benutzerverwaltung, alle anderen im Konto.
@@ -399,6 +400,7 @@
       [
         document.getElementById("settings-link"),
         document.getElementById("settings-footer-link"),
+        document.getElementById("user-menu-settings"),
         document.getElementById("logs-link"),
         document.getElementById("dashboard-link"),
         document.getElementById("control-link"),
@@ -423,6 +425,29 @@
     window.location.href = "/login";
   }
 
+  // Menü am Benutzernamen: Klick öffnet Konto/Einstellungen + Abmelden.
+  function setupUserMenu() {
+    const menu = document.getElementById("user-menu");
+    const toggle = document.getElementById("user-menu-toggle");
+    const list = document.getElementById("user-menu-list");
+    if (!menu || !toggle || !list) return;
+    function close() {
+      list.classList.add("hidden");
+      toggle.setAttribute("aria-expanded", "false");
+    }
+    toggle.addEventListener("click", function (event) {
+      event.stopPropagation();
+      const nowHidden = list.classList.toggle("hidden");
+      toggle.setAttribute("aria-expanded", nowHidden ? "false" : "true");
+    });
+    document.addEventListener("click", function (event) {
+      if (!menu.contains(event.target)) close();
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") close();
+    });
+  }
+
   async function initModule() {
     // Übersetzungen ZUERST laden: sonst liefert t("nav.users") beim Aufbau der
     // Navigation den rohen Schlüssel ("nav.users") statt des Textes.
@@ -434,6 +459,7 @@
       /* Fallback: deutscher Text */
     }
     initAuthUi();
+    setupUserMenu();
     const button = document.getElementById("logout-button");
     if (button) button.addEventListener("click", logout);
     const langSelect = document.getElementById("lang-select");

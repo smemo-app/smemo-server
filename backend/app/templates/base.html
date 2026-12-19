@@ -31,8 +31,18 @@
         {% if page != "login" %}
         <span class="badge" id="status-badge">{{ t("status.completed") }}</span>
         {% endif %}
-        <span class="nav-link hidden" id="user-label"></span>
-        <button type="button" class="nav-link hidden" id="logout-button">{{ t("nav.logout") }}</button>
+        <div class="user-menu hidden" id="user-menu">
+          <button type="button" class="nav-link user-menu-toggle" id="user-menu-toggle"
+                  aria-haspopup="true" aria-expanded="false">
+            <span id="user-label"></span>
+            <span class="user-menu-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="user-menu-list hidden" id="user-menu-list" role="menu">
+            <a href="/users" class="user-menu-item" id="user-menu-account" role="menuitem">{{ t("nav.account") }}</a>
+            <a href="/settings" class="user-menu-item hidden" id="user-menu-settings" role="menuitem">{{ t("nav.settings") }}</a>
+            <button type="button" class="user-menu-item" id="logout-button" role="menuitem">{{ t("nav.logout") }}</button>
+          </div>
+        </div>
         {% if page != "login" %}
         <a href="/login" class="nav-link hidden" id="login-link">{{ t("nav.login") }}</a>
         {% endif %}

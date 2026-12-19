@@ -303,3 +303,22 @@ def test_i18n_activity_keys_complete_and_no_recovery() -> None:
     assert "users.activity_kind_account_full_reset" in de
     assert not any("recovery" in key for key in de)
     assert not any("recovery" in value.lower() for value in de.values())
+
+
+def test_account_page_has_user_menu_and_reset_modal(act_client: TestClient) -> None:
+    """GUI: Menü am Benutzernamen sowie anpassbare Prüf-Fragen im Reset-Modal."""
+
+    _login(act_client, "admin", ADMIN_PASSWORD)
+    page = act_client.get("/users")
+    assert page.status_code == 200
+    text = page.text
+    # Menü am Benutzernamen: eigenes Konto/Einstellungen + Abmelden.
+    assert 'id="user-menu"' in text
+    assert 'id="user-menu-toggle"' in text
+    assert 'id="user-menu-list"' in text
+    assert 'id="user-menu-account"' in text
+    assert 'id="logout-button"' in text
+    # Reset-Modal: Prüf-Fragen (als Vorschläge) und scrollbare Logs.
+    assert 'id="activity-questions"' in text
+    assert 'id="activity-list"' in text
+    assert "table-scroll" in text
