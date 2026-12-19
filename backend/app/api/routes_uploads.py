@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .. import repository as repo
 from ..security import CONTAINERS_BY_EXTENSION, sniff_audio_container, validate_upload_name
-from .deps import can_access_session, context, session_owner_id
+from .deps import can_access_session, context, record_activity, session_owner_id
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -179,4 +179,17 @@ async def upload_finish(request: Request, upload_id: str) -> dict:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     repo.update_upload(ctx.db, upload_id, status="done")
     ctx.runner.start(session_id)
-    return session_detail(request, session_id)
+    detail = session_detail(request, session_id)
+    record_activity(
+        request,
+        kind="upload",
+        entity_kind="session",
+        entity_id=session_id,
+        details={
+            "title": str(detail.get("title") or upload.get("title") or ""),
+            "filename": str(upload.get("filename") or ""),
+            "duration_ms": int(detail.get("duration_ms") or 0),
+            "source": "upload",
+        },
+    )
+    return detail

@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
-from .deps import can_access_session, context, current_user
+from .deps import can_access_session, context, current_user, record_activity
 
 router = APIRouter(prefix="/api", tags=["folders"])
 
@@ -49,6 +49,14 @@ def _folder_dict(row: dict[str, Any]) -> dict[str, Any]:
         "name": row.get("name") or "",
         "parent_id": row.get("parent_id") or None,
     }
+
+
+def _folder_name(request: Request, folder_id: str | None) -> str:
+    """Name eines Ordners (leer für die Wurzel/unbekannt) für das Protokoll."""
+    if not folder_id:
+        return ""
+    row = repo.get_folder(context(request).db, str(folder_id))
+    return str((row or {}).get("name") or "")
 
 
 def _require_owned_folder(request: Request, folder_id: str) -> dict[str, Any]:
@@ -111,12 +119,19 @@ async def create_folder(request: Request, payload: FolderCreate) -> dict:
         parent_id=parent_id,
         owner_id=_owner_id(request),
     )
+    record_activity(
+        request,
+        kind="folder_create",
+        entity_kind="folder",
+        entity_id=str(folder.get("id") or ""),
+        details={"name": str(folder.get("name") or "")},
+    )
     return {"folder": _folder_dict(folder)}
 
 
 @router.patch("/folders/{folder_id}")
 async def update_folder(request: Request, folder_id: str, payload: FolderUpdate) -> dict:
-    _require_owned_folder(request, folder_id)
+    folder = _require_owned_folder(request, folder_id)
     fields: dict[str, Any] = {}
     if payload.name is not None:
         fields["name"] = payload.name.strip()
@@ -124,8 +139,19 @@ async def update_folder(request: Request, folder_id: str, payload: FolderUpdate)
         fields["parent_id"] = _validate_parent(request, folder_id, payload.parent_id)
     if fields:
         repo.update_folder(context(request).db, folder_id, **fields)
-    folder = repo.get_folder(context(request).db, folder_id) or {}
-    return {"folder": _folder_dict(folder)}
+    if payload.move:
+        record_activity(
+            request,
+            kind="move",
+            entity_kind="folder",
+            entity_id=folder_id,
+            details={
+                "before": _folder_name(request, folder.get("parent_id")),
+                "after": _folder_name(request, fields.get("parent_id")),
+            },
+        )
+    fresh = repo.get_folder(context(request).db, folder_id) or {}
+    return {"folder": _folder_dict(fresh)}
 
 
 @router.delete("/folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -147,6 +173,21 @@ async def move_sessions(request: Request, payload: SessionsMove) -> dict:
         session = repo.get_session(db, str(session_id))
         if session is None or not can_access_session(request, session):
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Session nicht gefunden.")
+    before_name = ""
+    if payload.ids:
+        first = repo.get_session(db, str(payload.ids[0])) or {}
+        before_name = _folder_name(request, first.get("folder_id"))
     for session_id in payload.ids:
         repo.update_session(db, str(session_id), folder_id=target)
+    record_activity(
+        request,
+        kind="move",
+        entity_kind="session",
+        entity_id=",".join(str(item) for item in payload.ids)[:128],
+        details={
+            "before": before_name,
+            "after": _folder_name(request, target),
+            "count": len(payload.ids),
+        },
+    )
     return {"moved": len(payload.ids), "folder_id": target}

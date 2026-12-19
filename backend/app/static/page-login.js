@@ -1,4 +1,4 @@
-/* Anmeldung: Passwort (+ optional 2FA), Passkey (passwortlos) oder Recovery-Code. */
+/* Anmeldung: Passwort (+ optional 2FA) oder Passkey (passwortlos). */
 (function () {
   "use strict";
   const S = window.Smemo;
@@ -13,15 +13,11 @@
   const passwordInput = document.getElementById("password-input");
   const totpField = document.getElementById("totp-field");
   const totpInput = document.getElementById("totp-input");
-  const recoveryField = document.getElementById("recovery-field");
-  const recoveryInput = document.getElementById("recovery-input");
   const webauthnHint = document.getElementById("webauthn-hint");
   const passkeyHint = document.getElementById("passkey-hint");
-  const recoveryHint = document.getElementById("recovery-hint");
   const submitButton = document.getElementById("submit-button");
   const passkeyButton = document.getElementById("passkey-login");
   const passkeyConfirm = document.getElementById("passkey-confirm");
-  const recoveryToggle = document.getElementById("recovery-toggle");
   const backButton = document.getElementById("back-to-password");
 
   const submitDefaultLabel = submitButton ? submitButton.textContent : "";
@@ -39,7 +35,6 @@
   }
   const next = safeNext(params.get("next") || "/");
   let mode = "password";
-  let recoveryNeedsPassword = false;
 
   function show(el) { if (el) el.classList.remove("hidden"); }
   function hide(el) { if (el) el.classList.add("hidden"); }
@@ -93,41 +88,28 @@
     if (usernameInput) usernameInput.classList.remove("input-error");
   }
 
-  // --- Modus-Umschaltung (Passwort / Passkey / Recovery) -------------------
+  // --- Modus-Umschaltung (Passwort / Passkey) ------------------------------
   function setMode(value) {
     mode = value;
-    recoveryNeedsPassword = false;
     clearUsernameMark();
     clearError();
     hide(totpField);
     hide(webauthnHint);
     hide(passkeyHint);
-    hide(recoveryHint);
-    hide(recoveryField);
     hide(passkeyConfirm);
     hide(backButton);
     show(passwordField);
     show(submitButton);
     show(passkeyButton);
-    show(recoveryToggle);
     if (submitButton) submitButton.textContent = submitDefaultLabel;
     if (value === "passkey") {
       // Passwortfeld verschwindet; nur Benutzername + Passkey-Bestätigung.
       hide(passwordField);
       hide(submitButton);
       hide(passkeyButton);
-      hide(recoveryToggle);
       show(passkeyHint);
       show(passkeyConfirm);
       show(backButton);
-    } else if (value === "recovery") {
-      hide(passkeyButton);
-      hide(recoveryToggle);
-      show(recoveryField);
-      show(recoveryHint);
-      show(backButton);
-      if (submitButton) submitButton.textContent = labels.recoverySubmit || submitDefaultLabel;
-      if (recoveryInput) recoveryInput.focus();
     }
   }
 
@@ -257,57 +239,8 @@
     }
   }
 
-  async function submitRecovery() {
-    const username = usernameInput.value.trim();
-    const code = recoveryInput ? recoveryInput.value.trim() : "";
-    if (!username) {
-      markUsernameRequired();
-      return;
-    }
-    clearUsernameMark();
-    if (!code) {
-      showError(labels.recoveryFailed);
-      return;
-    }
-    const payload = { username: username, code: code };
-    if (recoveryNeedsPassword) {
-      const password = passwordInput.value;
-      if (!password) {
-        showError(labels.recoveryPasswordHint);
-        return;
-      }
-      payload.password = password;
-    }
-    clearError();
-    if (submitButton) submitButton.disabled = true;
-    try {
-      const response = await S.api("/api/auth/login/recovery", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (response && response.next === "password") {
-        // Konto mit Passwort: jetzt das Passwortfeld einblenden.
-        recoveryNeedsPassword = true;
-        show(passwordField);
-        showError(labels.recoveryPasswordHint);
-        if (passwordInput) passwordInput.focus();
-        return;
-      }
-      finishLogin(response && response.user);
-    } catch (error) {
-      showError(labels.recoveryFailed);
-    } finally {
-      if (submitButton) submitButton.disabled = false;
-    }
-  }
-
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
-    if (mode === "recovery") {
-      await submitRecovery();
-      return;
-    }
     if (mode === "passkey") {
       await runPasskey();
       return;
@@ -369,7 +302,6 @@
     });
   }
   if (passkeyConfirm) passkeyConfirm.addEventListener("click", function () { void runPasskey(); });
-  if (recoveryToggle) recoveryToggle.addEventListener("click", function () { setMode("recovery"); });
   if (backButton) backButton.addEventListener("click", function () { setMode("password"); });
 
   configure();

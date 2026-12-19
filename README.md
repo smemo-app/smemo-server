@@ -740,13 +740,29 @@ sich FIDO2/WebAuthn-Schlüssel (YubiKey, Windows Hello, Touch ID …) registrier
 entweder als **zweiter Faktor** nach dem Passwort oder als **Passkey für die
 passwortlose Anmeldung**. Beim Registrieren wird vorab das Passwort (bzw. der
 2FA-Code) verlangt. Ein passwortloses Konto meldet sich danach **nur** noch per
-Passkey oder **Wiederherstellungscode** an (Benutzername Pflicht; die
-Passwort-Eingabe ist gesperrt). Wiederherstellungscodes werden beim Aktivieren
-automatisch erzeugt und sind im Konto jederzeit neu erzeugbar. „Passwortlos“ lässt
-sich durch Nutzer oder Admin wieder deaktivieren – dabei wird ein neues Passwort
-gesetzt und gefragt, ob die Passkeys als 2FA-Schlüssel bleiben. TOTP bleibt als
-Alternative für Clients ohne WebAuthn (PC/Mobile). Details, Voraussetzungen
-(HTTPS) und Phasen: [`docs/HARDWARE-TOKEN.md`](docs/HARDWARE-TOKEN.md).
+Passkey an (Benutzername Pflicht; die Passwort-Eingabe ist gesperrt). Das UI
+**warnt beim Aktivieren von „passwortlos“ ausdrücklich**, dass es danach keinen
+Selbst-Notfallzugang mehr gibt: Bewusst **keine** Wiederherstellungscodes – im
+Notfall hilft ausschließlich der **Admin-Kontoreset** (siehe
+„Kontowiederherstellung durch Admin“). „Passwortlos“ lässt sich durch Nutzer oder
+Admin wieder deaktivieren – dabei wird ein neues Passwort gesetzt und gefragt, ob
+die Passkeys als 2FA-Schlüssel bleiben. TOTP bleibt als Alternative für Clients
+ohne WebAuthn (PC/Mobile). Details, Voraussetzungen (HTTPS) und Phasen:
+[`docs/HARDWARE-TOKEN.md`](docs/HARDWARE-TOKEN.md).
+
+**Kontowiederherstellung durch Admin:** Wenn jemand den Zugang zu einem Konto
+verliert (Passkey/2FA/Gerät weg), gibt es keinen Selbst-Notfallzugang über
+Wiederherstellungscodes. Stattdessen setzt ein Admin das Konto auf der
+Benutzer-Seite (`/users` → **Konto zurücksetzen …**) zurück. Vorher zeigt das
+Formular die letzten Aktivitäten des Kontos (Aktivitätsprotokoll, letzte 90 Tage)
+und stellt daraus 2–3 Prüf-Fragen (z. B. zur zuletzt umbenannten Aufnahme). Der
+Admin bestätigt die Identität, gibt eine Begründung an und setzt ein neues
+Startpasswort. Der Reset entfernt alle Passkeys und 2FA und widerruft alle
+Sitzungen; das neue Passwort muss beim nächsten Login geändert werden. Die
+Fragen/Antworten und die Begründung landen zusammen mit dem Reset im
+**manipulationssicheren Audit-Log** (`GET /api/system/audit`,
+`/api/system/audit/verify`). Weder Aktivitäts- noch Audit-Einträge lassen sich
+über die API löschen.
 
 ### Aufnahme-Client (Mikrofon + Systemaudio)
 

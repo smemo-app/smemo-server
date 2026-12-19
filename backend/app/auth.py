@@ -43,8 +43,10 @@ AUTH_MODE_PASSWORDLESS = "passwordless"
 #: Verwendungszweck eines WebAuthn-Schlüssels.
 USAGE_SECOND_FACTOR = "second_factor"
 USAGE_PASSWORDLESS = "passwordless"
-#: Anzahl der Wiederherstellungscodes je Konto.
-RECOVERY_CODE_COUNT = 10
+#: Anzeigefenster des Aktivitätsprotokolls (Standard-Limit und Aufbewahrung).
+ACTIVITY_DEFAULT_LIMIT = 30
+ACTIVITY_MAX_LIMIT = 100
+ACTIVITY_WINDOW_DAYS = 90
 DEFAULT_ADMIN_USERNAME = "admin"
 # Standard-Zugang beim ersten Start (lokal, ohne Zwangswechsel). Über
 # ``SMEMO_ADMIN_INITIAL_PASSWORD`` lässt sich das beim ersten Start überschreiben.
@@ -75,16 +77,6 @@ class WebAuthnRequired(AuthError):
     def __init__(self, user_id: str) -> None:
         super().__init__("Hardware-Schlüssel erforderlich.")
         self.user_id = str(user_id)
-
-
-class RecoveryPasswordRequired(AuthError):
-    """Wiederherstellungscode-Login: für Passwort-Konten fehlt noch das Passwort.
-
-    Kein Fehlversuch – die UI blendet danach das Passwortfeld ein.
-    """
-
-    def __init__(self) -> None:
-        super().__init__("Passwort erforderlich.")
 
 
 def hash_password(password: str) -> str:
@@ -297,9 +289,6 @@ class AuthService:
             item["passwordless_count"] = repo.count_webauthn_credentials_by_usage(
                 self.db, str(user["id"]), USAGE_PASSWORDLESS
             )
-            item["recovery_codes_remaining"] = repo.count_unused_recovery_codes(
-                self.db, str(user["id"])
-            )
             users.append(item)
         return users
 
@@ -392,13 +381,11 @@ class AuthService:
         password: str,
         *,
         totp_code: str | None = None,
-        recovery_code: str | None = None,
     ) -> tuple[dict[str, Any], str, str]:
         """Prüft Zugangsdaten (inkl. optionalem 2FA) und legt eine Sitzung an.
 
-        ``recovery_code`` ersetzt dabei den zweiten Faktor (das Passwort bleibt
-        Pflicht). **Passwortlose** Konten können sich hier nicht anmelden – dafür
-        dienen der Passkey-Login bzw. :meth:`login_with_recovery`.
+        **Passwortlose** Konten können sich hier nicht anmelden – dafür dient
+        der Passkey-Login.
         """
         user = repo.get_user_by_name(self.db, username)
         if user is None:
@@ -424,45 +411,38 @@ class AuthService:
             self._note_failed_attempt(user)
             raise AuthError("Benutzername oder Passwort falsch.")
 
-        # Ein Wiederherstellungscode ersetzt den zweiten Faktor (nach dem Passwort).
-        recovery = str(recovery_code or "").strip()
-        if recovery:
-            if not self.consume_recovery_code(str(user["id"]), recovery):
-                self._note_failed_attempt(user)
-                raise AuthError("Wiederherstellungscode ist ungültig.")
-        else:
-            # Zweiter Faktor: TOTP (falls aktiviert) **oder** Hardware-Schlüssel
-            # (falls registriert). So bleiben auch Clients ohne WebAuthn (PC/Mobile)
-            # nutzbar, solange TOTP gesetzt ist.
-            totp_enabled = bool(user.get("totp_enabled"))
-            has_webauthn = (
-                repo.count_webauthn_credentials_by_usage(
-                    self.db, str(user["id"]), USAGE_SECOND_FACTOR
-                )
-                > 0
+        # Zweiter Faktor: TOTP (falls aktiviert) **oder** Hardware-Schlüssel
+        # (falls registriert). So bleiben auch Clients ohne WebAuthn (PC/Mobile)
+        # nutzbar, solange TOTP gesetzt ist.
+        totp_enabled = bool(user.get("totp_enabled"))
+        has_webauthn = (
+            repo.count_webauthn_credentials_by_usage(
+                self.db, str(user["id"]), USAGE_SECOND_FACTOR
             )
-            code = str(totp_code or "").strip()
-            if totp_enabled and code:
-                if not totp_util.verify(self._totp_secret(user), code):
-                    self._note_failed_attempt(user)
-                    raise AuthError("2FA-Code ist ungültig.")
-            elif has_webauthn:
-                # Passwort (ggf. + kein TOTP-Code) korrekt – Hardware-Schlüssel ist
-                # der nächste Schritt (kein Fehlversuch).
-                repo.update_user(
-                    self.db, str(user["id"]), failed_attempts=0, locked_until=None
-                )
-                raise WebAuthnRequired(str(user["id"]))
-            elif totp_enabled:
-                # Passwort war korrekt: ein fehlender Code darf das Konto nicht
-                # sperren (das 2FA-Feld erscheint erst nach der Fehlermeldung).
-                repo.update_user(
-                    self.db,
-                    str(user["id"]),
-                    failed_attempts=0,
-                    locked_until=None,
-                )
-                raise TotpRequired("2FA-Code erforderlich.")
+            > 0
+        )
+        code = str(totp_code or "").strip()
+        if totp_enabled and code:
+            if not totp_util.verify(self._totp_secret(user), code):
+                self._note_failed_attempt(user)
+                raise AuthError("2FA-Code ist ungültig.")
+        elif has_webauthn:
+            # Passwort (ggf. + kein TOTP-Code) korrekt – Hardware-Schlüssel ist
+            # der nächste Schritt (kein Fehlversuch).
+            repo.update_user(
+                self.db, str(user["id"]), failed_attempts=0, locked_until=None
+            )
+            raise WebAuthnRequired(str(user["id"]))
+        elif totp_enabled:
+            # Passwort war korrekt: ein fehlender Code darf das Konto nicht
+            # sperren (das 2FA-Feld erscheint erst nach der Fehlermeldung).
+            repo.update_user(
+                self.db,
+                str(user["id"]),
+                failed_attempts=0,
+                locked_until=None,
+            )
+            raise TotpRequired("2FA-Code erforderlich.")
 
         if password_needs_rehash(str(user["password_hash"])):
             repo.update_user(self.db, str(user["id"]), password_hash=hash_password(password))
@@ -476,115 +456,6 @@ class AuthService:
         token, csrf = self._start_session(str(user["id"]))
         fresh = repo.get_user(self.db, str(user["id"])) or user
         return public_user(fresh), token, csrf
-
-    def login_with_recovery(
-        self, username: str, code: str, *, password: str | None = None
-    ) -> tuple[dict[str, Any], str, str]:
-        """Anmeldung mit einem Wiederherstellungscode (Notfallzugang).
-
-        Passwortlose Konten melden sich allein mit dem Code an. Für Konten mit
-        Passwort bleibt das Passwort Pflicht; fehlt es, wird
-        :class:`RecoveryPasswordRequired` geworfen (die UI blendet das Feld ein).
-        Der eingelöste Code wird verbraucht.
-        """
-        user = repo.get_user_by_name(self.db, username)
-        if user is None:
-            verify_password(_DUMMY_HASH, code or "")  # Antwortzeit angleichen
-            raise AuthError("Wiederherstellungscode oder Konto ist ungültig.")
-        locked_until = user.get("locked_until")
-        if locked_until and str(locked_until) > utcnow().isoformat(timespec="seconds"):
-            logger.warning("Recovery-Anmeldung für gesperrtes Konto: %s", user.get("username"))
-            raise AuthError("Wiederherstellungscode oder Konto ist ungültig.")
-        if not bool(user.get("is_active", 1)):
-            logger.warning("Recovery-Anmeldung für deaktiviertes Konto: %s", user.get("username"))
-            raise AuthError("Wiederherstellungscode oder Konto ist ungültig.")
-
-        if str(user.get("auth_mode") or AUTH_MODE_PASSWORD) == AUTH_MODE_PASSWORD:
-            if not password:
-                # Kein Fehlversuch: die UI blendet jetzt das Passwortfeld ein.
-                raise RecoveryPasswordRequired()
-            if not verify_password(str(user["password_hash"]), password or ""):
-                self._note_failed_attempt(user)
-                raise AuthError("Benutzername oder Passwort falsch.")
-
-        if not self.consume_recovery_code(str(user["id"]), code):
-            self._note_failed_attempt(user)
-            raise AuthError("Wiederherstellungscode ist ungültig.")
-
-        repo.update_user(
-            self.db,
-            str(user["id"]),
-            failed_attempts=0,
-            locked_until=None,
-            last_login=utcnow().isoformat(timespec="seconds"),
-        )
-        token, csrf = self._start_session(str(user["id"]))
-        fresh = repo.get_user(self.db, str(user["id"])) or user
-        return public_user(fresh), token, csrf
-
-    # -- Wiederherstellungscodes (Notfallzugang) ----------------------------
-    @staticmethod
-    def _normalize_recovery_code(code: str) -> str:
-        return "".join(ch for ch in str(code or "").upper() if ch.isalnum())
-
-    @staticmethod
-    def _format_recovery_code(raw: str) -> str:
-        text = str(raw or "").upper()
-        return "-".join(text[index : index + 4] for index in range(0, len(text), 4))
-
-    def recovery_status(self, user_id: str) -> dict[str, Any]:
-        user = repo.get_user(self.db, user_id)
-        if user is None:
-            raise AuthError("Benutzer nicht gefunden.")
-        return {
-            "available": True,
-            "remaining": repo.count_unused_recovery_codes(self.db, user_id),
-            "total": len(repo.list_recovery_codes(self.db, user_id)),
-            "auth_mode": str(user.get("auth_mode") or AUTH_MODE_PASSWORD),
-        }
-
-    def generate_recovery_codes(
-        self, user_id: str, *, count: int = RECOVERY_CODE_COUNT
-    ) -> list[str]:
-        """Alte Codes verwerfen und neue erzeugen (Klartext nur einmalig zurück)."""
-        user = repo.get_user(self.db, user_id)
-        if user is None:
-            raise AuthError("Benutzer nicht gefunden.")
-        repo.delete_recovery_codes_for_user(self.db, user_id)
-        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        codes: list[str] = []
-        for _ in range(max(1, int(count))):
-            raw = "".join(secrets.choice(alphabet) for _ in range(12))
-            repo.create_recovery_code(
-                self.db, user_id=user_id, code_hash=hash_password(raw)
-            )
-            codes.append(self._format_recovery_code(raw))
-        logger.info(
-            "Wiederherstellungscodes erzeugt: %d für %s", len(codes), user.get("username")
-        )
-        return codes
-
-    def delete_recovery_codes(self, user_id: str) -> int:
-        return repo.delete_recovery_codes_for_user(self.db, user_id)
-
-    def consume_recovery_code(self, user_id: str, code: str) -> bool:
-        """Prüft einen Code und verbraucht ihn (einmalig gültig).
-
-        Alle offenen Codes werden geprüft (kein früher Abbruch), damit die
-        Antwortzeit nicht verrät, welcher Code passt.
-        """
-        normalized = self._normalize_recovery_code(code)
-        if not normalized:
-            return False
-        matched: dict[str, Any] | None = None
-        for row in repo.list_unused_recovery_codes(self.db, user_id):
-            if verify_password(str(row.get("code_hash") or ""), normalized):
-                matched = row
-        if matched is None:
-            return False
-        repo.mark_recovery_code_used(self.db, str(matched["id"]))
-        logger.info("Wiederherstellungscode eingelöst für %s", user_id)
-        return True
 
     def disable_passwordless(
         self,
@@ -867,15 +738,17 @@ class AuthService:
         result = self._webauthn_public(created)
         result["converted"] = converted
 
+        result["switched"] = False
         if usage == USAGE_PASSWORDLESS:
             user = repo.get_user(self.db, user_id) or {}
             switching = (
                 str(user.get("auth_mode") or AUTH_MODE_PASSWORD)
                 != AUTH_MODE_PASSWORDLESS
             )
+            result["switched"] = switching
             if switching:
-                # Konto wird passwortlos: Passwort entwerten + Codes erzeugen.
-                codes = self.generate_recovery_codes(user_id)
+                # Konto wird passwortlos: Passwort entwerten. Es gibt keine
+                # Wiederherstellungscodes; im Notfall hilft nur der Admin-Reset.
                 repo.update_user(
                     self.db,
                     user_id,
@@ -885,7 +758,6 @@ class AuthService:
                     failed_attempts=0,
                     locked_until=None,
                 )
-                result["recovery_codes"] = codes
             result["auth_mode"] = AUTH_MODE_PASSWORDLESS
         return result
 
@@ -1077,9 +949,9 @@ class AuthService:
             )
             if remaining <= 1:
                 raise AuthError(
-                    "Der letzte Passkey kann nicht entfernt werden – sonst wäre die "
-                    "Anmeldung nur noch mit Wiederherstellungscode möglich. Stattdessen "
-                    "„Passwortlos deaktivieren“ nutzen."
+                    "Der letzte Passkey kann nicht entfernt werden – sonst wäre keine "
+                    "Anmeldung mehr möglich. Stattdessen „Passwortlos deaktivieren“ "
+                    "nutzen (oder den Admin um einen Kontoreset bitten)."
                 )
         repo.delete_webauthn_credential(self.db, identifier)
 
@@ -1106,6 +978,50 @@ class AuthService:
             "Hardware-Schlüssel durch Admin zurückgesetzt: %s (%d)", user.get("username"), removed
         )
         return public_user(repo.get_user(self.db, user_id) or {})
+
+    def reset_account(self, user_id: str, new_password: str) -> dict[str, Any]:
+        """Admin-Reset: Konto vollständig wiederherstellen (Notfallweg).
+
+        Entfernt alle Hardware-Schlüssel und 2FA, setzt ein neues Startpasswort
+        (Wechselpflicht beim nächsten Login) und widerruft alle Anmeldungen. Das
+        Konto ist danach wieder per Passwort erreichbar. Es gibt **keine**
+        Wiederherstellungscodes – nur dieser Admin-Reset.
+        """
+        user = repo.get_user(self.db, user_id)
+        if user is None:
+            raise AuthError("Benutzer nicht gefunden.")
+        clean = validate_password(new_password)
+        webauthn_removed = repo.delete_webauthn_credentials_for_user(self.db, user_id)
+        sessions_revoked = repo.count_user_sessions(self.db, user_id)
+        repo.update_user(
+            self.db,
+            user_id,
+            password_hash=hash_password(clean),
+            auth_mode=AUTH_MODE_PASSWORD,
+            totp_secret="",
+            totp_enabled=0,
+            totp_confirmed_at="",
+            must_change_password=1,
+            failed_attempts=0,
+            locked_until=None,
+            is_active=1,
+        )
+        repo.delete_user_sessions(self.db, user_id)
+        repo.record_activity(
+            self.db,
+            user_id=user_id,
+            kind="account_full_reset",
+            details={
+                "by_admin": True,
+                "window": {"limit": ACTIVITY_DEFAULT_LIMIT, "days": ACTIVITY_WINDOW_DAYS},
+            },
+        )
+        logger.warning("Konto durch Admin zurückgesetzt: %s", user.get("username"))
+        return {
+            "user": public_user(repo.get_user(self.db, user_id) or {}),
+            "webauthn_removed": webauthn_removed,
+            "sessions_revoked": sessions_revoked,
+        }
 
     def _start_session(self, user_id: str) -> tuple[str, str]:
         now = utcnow()
@@ -1167,6 +1083,9 @@ class AuthService:
         # Wachstum; die Anzeige ist ohnehin auf die letzten Einträge begrenzt.
         cutoff = (utcnow() - timedelta(days=180)).isoformat(timespec="seconds")
         repo.purge_login_events(self.db, cutoff)
+        # Aktivitätsprotokoll ebenfalls begrenzen (nur die Anzeige-Aufbewahrung;
+        # das Audit-Log wird nie gelöscht).
+        repo.purge_user_activity(self.db, cutoff)
         return removed
 
 
@@ -1178,11 +1097,9 @@ __all__ = [
     "CSRF_COOKIE",
     "CSRF_HEADER",
     "MIN_PASSWORD_LENGTH",
-    "RECOVERY_CODE_COUNT",
     "ROLE_ADMIN",
     "ROLE_USER",
     "SESSION_COOKIE",
-    "RecoveryPasswordRequired",
     "TotpRequired",
     "USAGE_PASSWORDLESS",
     "USAGE_SECOND_FACTOR",

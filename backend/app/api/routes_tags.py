@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
-from .deps import can_access_chat, can_access_session, context, current_user
+from .deps import can_access_chat, can_access_session, context, current_user, record_activity
 
 router = APIRouter(prefix="/api", tags=["tags"])
 
@@ -48,6 +48,13 @@ async def create_tag(request: Request, payload: TagCreate) -> dict:
         context(request).db,
         owner_id=_owner_id(request),
         label=payload.label.strip(),
+    )
+    record_activity(
+        request,
+        kind="tag_add",
+        entity_kind="tag",
+        entity_id=str(tag.get("id") or ""),
+        details={"label": str(tag.get("label") or ""), "target": "tag"},
     )
     return {"tag": _public(tag)}
 
@@ -106,16 +113,25 @@ def _normalized(payload: TagsSet) -> list[dict[str, str]]:
 async def set_session_tags(request: Request, session_id: str, payload: TagsSet) -> dict:
     session = _require_session(request, session_id)
     owner_id = session.get("user_id")
+    normalized = _normalized(payload)
     repo.set_entity_tags(
         context(request).db,
         owner_id=owner_id,
         entity_kind="session",
         entity_id=session_id,
-        tags=_normalized(payload),
+        tags=normalized,
     )
     tags = repo.list_entity_tags(
         context(request).db, owner_id=owner_id, entity_kind="session", entity_id=session_id
     )
+    for item in normalized:
+        record_activity(
+            request,
+            kind="tag_add",
+            entity_kind="session",
+            entity_id=session_id,
+            details={"label": item["label"], "target": "session"},
+        )
     return {"tags": [_public(tag) for tag in tags]}
 
 
@@ -123,14 +139,23 @@ async def set_session_tags(request: Request, session_id: str, payload: TagsSet) 
 async def set_chat_tags(request: Request, chat_id: str, payload: TagsSet) -> dict:
     chat = _require_chat(request, chat_id)
     owner_id = chat.get("user_id")
+    normalized = _normalized(payload)
     repo.set_entity_tags(
         context(request).db,
         owner_id=owner_id,
         entity_kind="chat",
         entity_id=chat_id,
-        tags=_normalized(payload),
+        tags=normalized,
     )
     tags = repo.list_entity_tags(
         context(request).db, owner_id=owner_id, entity_kind="chat", entity_id=chat_id
     )
+    for item in normalized:
+        record_activity(
+            request,
+            kind="tag_add",
+            entity_kind="chat",
+            entity_id=chat_id,
+            details={"label": item["label"], "target": "chat"},
+        )
     return {"tags": [_public(tag) for tag in tags]}

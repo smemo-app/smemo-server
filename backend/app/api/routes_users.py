@@ -2,13 +2,44 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+import json
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
-from ..auth import ROLE_ADMIN, ROLE_USER, AuthError, public_user
+from ..auth import (
+    ACTIVITY_DEFAULT_LIMIT,
+    ACTIVITY_MAX_LIMIT,
+    ACTIVITY_WINDOW_DAYS,
+    ROLE_ADMIN,
+    ROLE_USER,
+    AuthError,
+)
 from ..clientinfo import describe_client, ip_scope
-from .deps import context, current_user, is_admin, require_admin
+from ..crypto.context import current_actor
+from ..utils import utcnow
+from .deps import (
+    admin_reason,
+    context,
+    current_user,
+    is_admin,
+    record_activity,
+    require_admin,
+)
+
+#: Standard-Text, wenn eine Admin-Aktion ohne Begründung ausgelöst wird.
+REASON_REQUIRED = (
+    "Für diese Aktion ist eine Begründung erforderlich (mindestens 3 Zeichen)."
+)
+
+
+def _require_reason(request: Request) -> str:
+    reason = admin_reason(request).strip()
+    if len(reason) < 3:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=REASON_REQUIRED)
+    return reason
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -30,6 +61,22 @@ class PasswordlessDisableAdmin(BaseModel):
 
     new_password: str = Field(min_length=8, max_length=256)
     keep_as_second_factor: bool = True
+
+
+class ResetAnswer(BaseModel):
+    """Antwort auf eine Prüf-Frage beim Kontoreset (Aktivitätsprüfung)."""
+
+    id: str = Field(default="", max_length=64)
+    question: str = Field(default="", max_length=300)
+    answer: str = Field(default="", max_length=500)
+
+
+class AccountResetRequest(BaseModel):
+    """Admin-Kontoreset: neues Startpasswort + Begründung + Prüf-Antworten."""
+
+    new_password: str = Field(min_length=8, max_length=256)
+    reason: str = Field(default="", max_length=300)
+    answers: list[ResetAnswer] = Field(default_factory=list, max_length=20)
 
 
 def _require_enabled(request: Request) -> None:
@@ -109,6 +156,14 @@ async def update_user(
         _log_admin_change(
             request, updated, method="admin-password-reset", reason="Passwort durch Admin gesetzt"
         )
+        record_activity(
+            request,
+            kind="password_set_admin",
+            entity_kind="user",
+            entity_id=user_id,
+            user_id=user_id,
+            details={"by_admin": True},
+        )
     return updated
 
 
@@ -127,6 +182,14 @@ async def reset_user_totp(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "2FA zurückgesetzt"
     _log_admin_change(request, user, method="admin-totp-reset", reason=reason)
+    record_activity(
+        request,
+        kind="totp_reset_admin",
+        entity_kind="user",
+        entity_id=user_id,
+        user_id=user_id,
+        details={"by_admin": True},
+    )
     return {"ok": True, "user": user}
 
 
@@ -139,12 +202,21 @@ async def reset_user_webauthn(
     """Admin-Reset der Hardware-Schlüssel (Gerät verloren)."""
     ctx = context(request)
     _require_enabled(request)
+    removed_count = repo.count_webauthn_credentials(ctx.db, user_id)
     try:
         user = ctx.auth.reset_webauthn(user_id)
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Hardware-Schlüssel zurückgesetzt"
     _log_admin_change(request, user, method="admin-webauthn-reset", reason=reason)
+    record_activity(
+        request,
+        kind="webauthn_reset_admin",
+        entity_kind="user",
+        entity_id=user_id,
+        user_id=user_id,
+        details={"count": int(removed_count), "by_admin": True},
+    )
     return {"ok": True, "user": user}
 
 
@@ -173,23 +245,153 @@ async def disable_user_passwordless(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Passwortlose Anmeldung deaktiviert"
     _log_admin_change(request, user, method="admin-passwordless-disable", reason=reason)
+    record_activity(
+        request,
+        kind="passwordless_disabled",
+        entity_kind="user",
+        entity_id=user_id,
+        user_id=user_id,
+        details={
+            "keep_as_second_factor": bool(payload.keep_as_second_factor),
+            "by_admin": True,
+        },
+    )
     return {"ok": True, "user": user}
 
 
-@router.delete("/{user_id}/recovery")
-async def reset_user_recovery(
+def _activity_entry(row: dict, source: str) -> dict:
+    """Aktivitätszeile in die API-Form bringen (Details nur, wenn vorhanden)."""
+    details = row.get("details") if isinstance(row.get("details"), dict) else {}
+    entry: dict = {
+        "at": row.get("created_at") or row.get("at") or "",
+        "kind": str(row.get("kind") or ""),
+        "client": str(row.get("client") or ""),
+        "ip": str(row.get("ip") or ""),
+        "source": source,
+    }
+    for key in ("before", "after"):
+        if details.get(key) is not None:
+            entry[key] = str(details.get(key))
+    name = details.get("name") or details.get("label")
+    if name:
+        entry["name"] = str(name)
+    if details.get("usage"):
+        entry["usage"] = str(details["usage"])
+    return entry
+
+
+def _login_entry(row: dict) -> dict:
+    return {
+        "at": str(row.get("at") or ""),
+        "kind": "login",
+        "method": str(row.get("method") or ""),
+        "success": bool(row.get("success")),
+        "client": str(row.get("client") or ""),
+        "ip": str(row.get("ip") or ""),
+        "source": "login",
+    }
+
+
+@router.get("/{user_id}/activity")
+async def user_activity(
     request: Request,
     user_id: str,
+    limit: int = Query(default=ACTIVITY_DEFAULT_LIMIT, ge=1, le=ACTIVITY_MAX_LIMIT),
     _admin: None = Depends(require_admin),
 ) -> dict:
-    """Admin-Reset: Wiederherstellungscodes eines Kontos verwerfen."""
+    """Konto-Aktivitäten eines Nutzers (Admin) – nur mit Begründung.
+
+    Führt das Aktivitätsprotokoll mit dem Anmeldeverlauf zusammen (chronologisch)
+    und beschränkt sich auf die letzten :data:`ACTIVITY_WINDOW_DAYS` Tage. Der
+    Zugriff selbst wird im manipulationssicheren Audit-Log festgehalten.
+    """
     ctx = context(request)
     _require_enabled(request)
-    removed = ctx.auth.delete_recovery_codes(user_id)
-    user = public_user(repo.get_user(ctx.db, user_id) or {})
-    reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Wiederherstellungscodes verworfen"
-    _log_admin_change(request, user, method="admin-recovery-reset", reason=reason)
-    return {"ok": True, "removed": removed, "user": user}
+    reason = _require_reason(request)
+    target = repo.get_user(ctx.db, user_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Benutzer nicht gefunden.")
+    cutoff = (utcnow() - timedelta(days=ACTIVITY_WINDOW_DAYS)).isoformat(
+        timespec="seconds"
+    )
+    activity_rows = repo.list_user_activity(ctx.db, user_id, cutoff, limit)
+    login_rows = [
+        row
+        for row in repo.list_login_events(ctx.db, user_id=user_id, limit=limit)
+        if str(row.get("at") or "") >= cutoff
+    ]
+    merged = [_activity_entry(row, "activity") for row in activity_rows]
+    merged += [_login_entry(row) for row in login_rows]
+    merged.sort(key=lambda item: str(item.get("at") or ""), reverse=True)
+    merged = merged[:limit]
+    merged.reverse()
+    ctx.audit.record(
+        actor=current_actor(),
+        action="activity.read",
+        target_owner=user_id,
+        target_kind="user",
+        target_id=user_id,
+        reason=reason,
+    )
+    return {
+        "activity": merged,
+        "window_days": ACTIVITY_WINDOW_DAYS,
+        "limit": limit,
+    }
+
+
+@router.post("/{user_id}/reset")
+async def reset_account(
+    request: Request,
+    user_id: str,
+    payload: AccountResetRequest,
+    _admin: None = Depends(require_admin),
+) -> dict:
+    """Kontoreset (Admin): Schlüssel/2FA entfernen, neues Startpasswort setzen.
+
+    Ersetzt den früheren Selbst-Notfallzugang über Wiederherstellungscodes. Die
+    vom Admin geprüften Fragen/Antworten werden zusammen mit der Begründung im
+    manipulationssicheren Audit-Log festgehalten.
+    """
+    ctx = context(request)
+    _require_enabled(request)
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3 and len(admin_reason(request)) >= 3:
+        reason = admin_reason(request).strip()
+    if len(reason) < 3:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=REASON_REQUIRED)
+    try:
+        result = ctx.auth.reset_account(user_id, payload.new_password)
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    questions = [item.question for item in payload.answers if item.question]
+    answers = [item.answer for item in payload.answers if item.answer]
+    ctx.audit.record(
+        actor=current_actor(),
+        action="account.full_reset",
+        target_owner=user_id,
+        target_kind="user",
+        target_id=user_id,
+        reason=reason,
+        details=json.dumps(
+            {
+                "questions": questions,
+                "answers": answers,
+                "activity_window": {"limit": ACTIVITY_DEFAULT_LIMIT, "days": ACTIVITY_WINDOW_DAYS},
+                "revoked_sessions": int(result.get("sessions_revoked") or 0),
+            },
+            ensure_ascii=False,
+        ),
+    )
+    _log_admin_change(
+        request, result.get("user") or {}, method="admin-full-reset", reason=reason
+    )
+    return {
+        "ok": True,
+        "user": result.get("user"),
+        "webauthn_removed": int(result.get("webauthn_removed") or 0),
+        "sessions_revoked": int(result.get("sessions_revoked") or 0),
+    }
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

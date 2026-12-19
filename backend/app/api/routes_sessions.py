@@ -29,6 +29,7 @@ from .deps import (
     context,
     current_user,
     is_admin,
+    record_activity,
     require_admin_reason,
     session_owner_id,
 )
@@ -294,7 +295,20 @@ async def create_session(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     ctx.runner.start(session_id)
-    return session_detail(request, session_id)
+    detail = session_detail(request, session_id)
+    record_activity(
+        request,
+        kind="upload",
+        entity_kind="session",
+        entity_id=session_id,
+        details={
+            "title": str(detail.get("title") or ""),
+            "filename": display_name,
+            "duration_ms": int(detail.get("duration_ms") or 0),
+            "source": "upload",
+        },
+    )
+    return detail
 
 
 @router.get("/{session_id}")
@@ -305,7 +319,7 @@ async def get_session(request: Request, session_id: str) -> dict:
 
 @router.patch("/{session_id}")
 async def patch_session(request: Request, session_id: str, payload: SessionPatch) -> dict:
-    _require_session(request, session_id)
+    session = _require_session(request, session_id)
     fields: dict[str, Any] = {}
     if payload.title is not None:
         fields["title"] = payload.title.strip()
@@ -315,6 +329,14 @@ async def patch_session(request: Request, session_id: str, payload: SessionPatch
         fields["notes"] = payload.notes
     if fields:
         repo.update_session(context(request).db, session_id, **fields)
+    if "title" in fields and fields["title"] != str(session.get("title") or ""):
+        record_activity(
+            request,
+            kind="rename",
+            entity_kind="session",
+            entity_id=session_id,
+            details={"before": str(session.get("title") or ""), "after": fields["title"]},
+        )
     return session_detail(request, session_id)
 
 

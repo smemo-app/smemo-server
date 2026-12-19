@@ -23,9 +23,9 @@ from ..auth import (
     CSRF_COOKIE,
     ROLE_ADMIN,
     SESSION_COOKIE,
+    USAGE_PASSWORDLESS,
     USAGE_SECOND_FACTOR,
     AuthError,
-    RecoveryPasswordRequired,
     TotpRequired,
     WebAuthnRequired,
 )
@@ -39,6 +39,7 @@ from ..security import extract_session_token
 from ..utils import utcnow_iso
 from .deps import (
     AppContext,
+    activity_client,
     context,
     current_user,
     is_admin,
@@ -89,8 +90,6 @@ class LoginRequest(BaseModel):
     password: str = Field(default=None, max_length=256)
     # Optionaler TOTP-Code (nur nötig, wenn für das Konto aktiviert).
     totp: str | None = Field(default=None, max_length=16)
-    # Optionaler Wiederherstellungscode (ersetzt den zweiten Faktor).
-    recovery_code: str | None = Field(default=None, max_length=64)
 
 
 class PasswordChange(BaseModel):
@@ -143,15 +142,6 @@ class PasswordlessBegin(BaseModel):
     """Passwortloser Login: Benutzername ist Pflicht (Konto-Zuordnung)."""
 
     username: str = Field(default="", max_length=64)
-
-
-class RecoveryLogin(BaseModel):
-    """Notfall-Anmeldung mit Wiederherstellungscode."""
-
-    username: str = Field(default="", max_length=64)
-    code: str = Field(default="", max_length=64)
-    # Nur für Konten mit Passwort nötig.
-    password: str | None = Field(default=None, max_length=256)
 
 
 class PasswordlessDisable(BaseModel):
@@ -359,7 +349,6 @@ async def login(request: Request, payload: LoginRequest) -> Response:
             payload.username or "",
             payload.password or "",
             totp_code=payload.totp,
-            recovery_code=payload.recovery_code,
         )
     except WebAuthnRequired as exc:
         # Passwort korrekt – nächster Schritt ist der Hardware-Schlüssel
@@ -549,102 +538,28 @@ async def passwordless_finish(
     return response
 
 
-@public_router.post("/auth/login/recovery")
-async def login_recovery(request: Request, payload: RecoveryLogin) -> Response:
-    """Notfall-Anmeldung mit Wiederherstellungscode.
-
-    Passwortlose Konten melden sich allein mit dem Code an. Für Konten mit
-    Passwort bleibt das Passwort nötig – fehlt es, liefert die Antwort
-    ``next: "password"`` (kein Fehlversuch) und die UI blendet das Feld ein.
-    """
-    ctx = context(request)
-    settings = ctx.settings
-    if not settings.multi_user:
-        return JSONResponse({"ok": True, "multi_user": False})
-    _check_auth_limit(request, "login")
-    try:
-        user, token, csrf = ctx.auth.login_with_recovery(
-            payload.username or "", payload.code or "", password=payload.password
-        )
-    except RecoveryPasswordRequired:
-        return JSONResponse({"ok": False, "next": "password", "multi_user": True})
-    except AuthError as exc:
-        _register_auth_failure(request, "login")
-        _log_login(
-            request,
-            username=payload.username or "",
-            success=False,
-            method="recovery",
-            reason=str(exc),
-        )
-        await asyncio.sleep(0.2)
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, detail=GENERIC_LOGIN_FAILED
-        ) from exc
-    except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
-        logger.exception("Recovery-Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
-        _register_auth_failure(request, "login")
-        _log_login(
-            request,
-            username=payload.username or "",
-            success=False,
-            method="recovery",
-            reason="Serverfehler",
-        )
-        await asyncio.sleep(0.2)
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=SERVER_ERROR_LOGIN
-        ) from exc
-    _reset_auth_limit(request, "login")
-    _log_login(request, user=user, success=True, method="recovery")
-    response = JSONResponse(
-        {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
-    )
-    _set_auth_cookies(response, request, token, csrf)
-    return response
-
-
-@router.get("/auth/recovery")
-async def recovery_status(request: Request) -> dict:
-    """Status der Wiederherstellungscodes des eigenen Kontos."""
-    user = _account_user(request)
-    try:
-        return context(request).auth.recovery_status(str(user["id"]))
-    except AuthError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-
-
-@router.post("/auth/recovery")
-async def recovery_generate(request: Request) -> dict:
-    """Neue Wiederherstellungscodes erzeugen (Klartext nur einmalig zurück)."""
-    user = _account_user(request)
-    try:
-        codes = context(request).auth.generate_recovery_codes(str(user["id"]))
-    except AuthError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return {"ok": True, "codes": codes}
-
-
-@router.delete("/auth/recovery", status_code=status.HTTP_204_NO_CONTENT)
-async def recovery_delete(request: Request) -> Response:
-    """Alle Wiederherstellungscodes verwerfen."""
-    user = _account_user(request)
-    context(request).auth.delete_recovery_codes(str(user["id"]))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
 @router.post("/auth/passwordless/disable")
 async def passwordless_disable(request: Request, payload: PasswordlessDisable) -> dict:
     """Passwortlose Anmeldung beenden und ein (neues) Passwort setzen."""
     user = _account_user(request)
+    ctx = context(request)
     try:
-        updated = context(request).auth.disable_passwordless(
+        updated = ctx.auth.disable_passwordless(
             str(user["id"]),
             new_password=payload.new_password,
             keep_as_second_factor=bool(payload.keep_as_second_factor),
         )
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    repo.record_activity(
+        ctx.db,
+        user_id=str(user["id"]),
+        kind="passwordless_disabled",
+        client=client,
+        ip=ip,
+        details={"keep_as_second_factor": bool(payload.keep_as_second_factor)},
+    )
     return {"ok": True, "user": updated}
 
 
@@ -664,6 +579,10 @@ async def change_password(request: Request, payload: PasswordChange) -> dict:
         )
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    repo.record_activity(
+        ctx.db, user_id=str(user["id"]), kind="password_changed", client=client, ip=ip
+    )
     return {"ok": True}
 
 
@@ -730,10 +649,20 @@ async def totp_setup(request: Request) -> dict:
 async def totp_enable(request: Request, payload: TotpEnableRequest) -> dict:
     """2FA nach erfolgreicher Code-Prüfung aktivieren."""
     user = _account_user(request)
+    ctx = context(request)
     try:
-        result = context(request).auth.enable_totp(str(user["id"]), payload.code)
+        result = ctx.auth.enable_totp(str(user["id"]), payload.code)
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    repo.record_activity(
+        ctx.db,
+        user_id=str(user["id"]),
+        kind="totp_enabled",
+        client=client,
+        ip=ip,
+        details={"type": "authenticator"},
+    )
     return {"ok": True, **result}
 
 
@@ -741,12 +670,17 @@ async def totp_enable(request: Request, payload: TotpEnableRequest) -> dict:
 async def totp_disable(request: Request, payload: TotpDisableRequest) -> dict:
     """2FA deaktivieren (Passwort, bei aktivem 2FA zusätzlich Code)."""
     user = _account_user(request)
+    ctx = context(request)
     try:
-        result = context(request).auth.disable_totp(
+        result = ctx.auth.disable_totp(
             str(user["id"]), payload.password, payload.code
         )
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    repo.record_activity(
+        ctx.db, user_id=str(user["id"]), kind="totp_disabled", client=client, ip=ip
+    )
     return {"ok": True, **result}
 
 
@@ -793,6 +727,26 @@ async def webauthn_register_finish(
         )
     except (AuthError, webauthn_util.WebAuthnError) as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    label = str(credential.get("label") or "")
+    usage = str(credential.get("usage") or USAGE_SECOND_FACTOR)
+    repo.record_activity(
+        ctx.db,
+        user_id=str(user["id"]),
+        kind="webauthn_added",
+        client=client,
+        ip=ip,
+        details={"label": label, "usage": usage},
+    )
+    if usage == USAGE_PASSWORDLESS and credential.get("switched"):
+        repo.record_activity(
+            ctx.db,
+            user_id=str(user["id"]),
+            kind="passwordless_activated",
+            client=client,
+            ip=ip,
+            details={"label": label},
+        )
     return {"ok": True, "credential": credential}
 
 
@@ -802,12 +756,25 @@ async def webauthn_rename(
 ) -> dict:
     """Hardware-Schlüssel umbenennen."""
     user = _account_user(request)
+    ctx = context(request)
+    before = str((repo.get_webauthn_credential(ctx.db, identifier) or {}).get("label") or "")
     try:
-        credential = context(request).auth.rename_webauthn_credential(
+        credential = ctx.auth.rename_webauthn_credential(
             str(user["id"]), identifier, payload.label
         )
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    repo.record_activity(
+        ctx.db,
+        user_id=str(user["id"]),
+        kind="webauthn_renamed",
+        entity_kind="webauthn",
+        entity_id=str(identifier),
+        client=client,
+        ip=ip,
+        details={"before": before, "after": str(payload.label or "")},
+    )
     return {"ok": True, "credential": credential}
 
 
@@ -815,10 +782,25 @@ async def webauthn_rename(
 async def webauthn_delete(request: Request, identifier: str) -> Response:
     """Hardware-Schlüssel entfernen."""
     user = _account_user(request)
+    ctx = context(request)
+    row = repo.get_webauthn_credential(ctx.db, identifier) or {}
+    label = str(row.get("label") or "")
+    usage = str(row.get("usage") or USAGE_SECOND_FACTOR)
     try:
-        context(request).auth.delete_webauthn_credential(str(user["id"]), identifier)
+        ctx.auth.delete_webauthn_credential(str(user["id"]), identifier)
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    client, ip = activity_client(request)
+    repo.record_activity(
+        ctx.db,
+        user_id=str(user["id"]),
+        kind="webauthn_removed",
+        entity_kind="webauthn",
+        entity_id=str(identifier),
+        client=client,
+        ip=ip,
+        details={"label": label, "usage": usage},
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -314,13 +314,12 @@ def test_totp_still_works_with_webauthn_registered(client: TestClient) -> None:
 
 
 # --- Passwortlos ------------------------------------------------------------
-def _activate_passwordless(client: TestClient, device: SoftAuthenticator) -> list[str]:
+def _activate_passwordless(client: TestClient, device: SoftAuthenticator) -> None:
     _login_password(client)
     credential = _register(client, device, usage="passwordless")
-    codes = credential.get("recovery_codes") or []
     assert credential.get("auth_mode") == "passwordless"
-    assert len(codes) == 10
-    return codes
+    # Es gibt keine Wiederherstellungscodes mehr (Admin-Reset ist der Ersatz).
+    assert not credential.get("recovery_codes")
 
 
 def test_passwordless_activation_disables_password(client: TestClient) -> None:
@@ -379,49 +378,6 @@ def test_second_factor_cannot_be_used_for_passwordless(client: TestClient) -> No
     )
     # Konto ist nicht auf passwortlos -> generischer Fehler.
     assert started.status_code == 401
-
-
-def test_recovery_login_for_passwordless(client: TestClient) -> None:
-    device = SoftAuthenticator()
-    codes = _activate_passwordless(client, device)
-    client.post("/api/auth/logout")
-
-    used = client.post(
-        "/api/auth/login/recovery", json={"username": "admin", "code": codes[0]}
-    )
-    assert used.status_code == 200, used.text
-    me = client.get("/api/auth/me").json()
-    assert me["authenticated"] is True
-
-    client.post("/api/auth/logout")
-    # Code ist einmalig: die Wiederverwendung schlägt fehl.
-    reused = client.post(
-        "/api/auth/login/recovery", json={"username": "admin", "code": codes[0]}
-    )
-    assert reused.status_code == 401
-    # Ein anderer (noch offener) Code funktioniert.
-    ok = client.post(
-        "/api/auth/login/recovery", json={"username": "admin", "code": codes[1]}
-    )
-    assert ok.status_code == 200, ok.text
-
-
-def test_recovery_login_password_account_needs_password(client: TestClient) -> None:
-    _login_password(client)
-    codes = client.post("/api/auth/recovery", headers=_csrf(client)).json()["codes"]
-    client.post("/api/auth/logout")
-
-    first = client.post(
-        "/api/auth/login/recovery", json={"username": "admin", "code": codes[0]}
-    )
-    assert first.status_code == 200 and first.json().get("next") == "password"
-
-    second = client.post(
-        "/api/auth/login/recovery",
-        json={"username": "admin", "code": codes[0], "password": ADMIN_PASSWORD},
-    )
-    assert second.status_code == 200, second.text
-    assert second.json()["ok"] is True
 
 
 def test_disable_passwordless_keeps_passkeys(client: TestClient) -> None:

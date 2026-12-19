@@ -111,23 +111,6 @@
       </div>
     </form>
     <div id="webauthn-list" class="table-wrap"></div>
-    <div id="webauthn-codes" class="hidden">
-      <h4>{{ t("users.recovery") }}</h4>
-      <p class="muted">{{ t("users.recovery_generated") }}</p>
-      <ol class="recovery-codes" id="webauthn-codes-list"></ol>
-    </div>
-
-    <h3>{{ t("users.recovery") }}</h3>
-    <p class="muted">{{ t("users.recovery_hint") }}</p>
-    <p class="muted" id="recovery-status">{{ t("users.recovery_none") }}</p>
-    <div id="recovery-codes-box" class="hidden">
-      <p class="muted">{{ t("users.recovery_generated") }}</p>
-      <ol class="recovery-codes" id="recovery-codes-list"></ol>
-    </div>
-    <div class="row wrap">
-      <button type="button" id="recovery-generate" class="button">{{ t("users.recovery_regenerate") }}</button>
-      <button type="button" id="recovery-clear" class="button ghost">{{ t("users.recovery_clear") }}</button>
-    </div>
 
     <h3>{{ t("users.login_history") }}</h3>
     <p class="muted">{{ t("users.login_history_hint") }}</p>
@@ -156,5 +139,39 @@
       <p class="muted">{{ t("users.loading_users") }}</p>
     </div>
   </section>
+
+  <div class="modal hidden" id="activity-modal" role="dialog" aria-modal="true"
+       aria-labelledby="activity-modal-title">
+    <div class="modal-card">
+      <header class="modal-head">
+        <strong id="activity-modal-title">{{ t("users.activity_title") }}</strong>
+        <button type="button" class="button ghost" id="activity-modal-close">{{ t("common.close") }}</button>
+      </header>
+      <p class="muted">{{ t("users.activity_hint") }}</p>
+      <p class="muted" id="activity-user"></p>
+      <p class="muted" id="activity-window"></p>
+      <div id="activity-list" class="table-wrap">
+        <p class="muted">{{ t("users.activity_loading") }}</p>
+      </div>
+      <div class="form" id="activity-form">
+        <h4>{{ t("users.activity_questions_title") }}</h4>
+        <div id="activity-questions"></div>
+        <label>{{ t("users.activity_reason") }}
+          <input type="text" id="activity-reason" maxlength="300" />
+        </label>
+        <label>{{ t("users.activity_new_password") }}
+          <input type="password" id="activity-new-password" autocomplete="new-password" minlength="10" />
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="activity-identity-check" />
+          {{ t("users.activity_identity_check") }}
+        </label>
+        <div class="row">
+          <button type="button" class="button danger" id="activity-reset" disabled>{{ t("users.activity_reset_submit") }}</button>
+          <button type="button" class="button ghost" id="activity-cancel">{{ t("common.cancel") }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 {% endblock %}

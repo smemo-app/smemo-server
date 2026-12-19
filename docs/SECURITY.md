@@ -211,6 +211,34 @@ Mandantentrennung bleibt davon unberührt.
 * **Kein Shell-Aufruf mit Nutzdaten**: ffmpeg wird mit fester Argumentliste und
   `-nostdin` gestartet (kein `shell=True`).
 
+## 2d. Aktivitätsprotokoll & Kontowiederherstellung durch Admin
+
+**Kein Selbst-Notfallzugang:** Die früheren Wiederherstellungscodes sind entfernt –
+bei passwortlosen Konten wäre ein gedruckter Code die schwächste Stelle. Das UI
+warnt beim Aktivieren von „passwortlos“ ausdrücklich, dass danach kein Passwort-
+Login mehr möglich ist.
+
+* **Aktivitätsprotokoll (`user_activity`):** Nachvollziehbarer Verlauf je Konto –
+  Uploads, Umbenennungen, Verschiebungen, Tags, Ordner, Passwort-/2FA-/Schlüssel-
+  Änderungen sowie (Admin-)Resets. Die **Details (JSON) sind versiegelt** (Feld-
+  Envelope mit dem User-KEK); die Metadaten (Art, Client, IP, Zeit) bleiben klar.
+  Gelesen wird über `GET /api/users/{id}/activity`, das `user_activity` mit
+  `login_events` zusammenführt (chronologisch, letzte **90 Tage**, Limit ≤ 100).
+* **Nur mit Begründung:** Der Activity-Endpunkt ist **Admin-Pflicht** und verlangt
+  eine Begründung (`X-Smemo-Reason`, ≥ 3 Zeichen), sonst `400`. Der Zugriff selbst
+  wird als `activity.read` im Audit-Log festgehalten.
+* **Verwaltung der Einträge:** Weder Aktivitäts- noch Audit-Einträge lassen sich
+  über die API löschen (nur lesen/verifizieren). Aktivitäten werden nach **180
+  Tagen** automatisch aufgeräumt, das **Audit-Log nie**.
+* **Kontoreset (`POST /api/users/{id}/reset`):** Der einzige Wiederherstellungsweg.
+  Body `{new_password, reason, answers:[{id,question,answer}]}`. Der Server
+  entfernt **alle** Passkeys und 2FA, setzt ein neues Startpasswort (Wechsel-
+  pflicht) und **widerruft alle Sitzungen** des Kontos.
+* **Manipulationssicheres Audit:** Der Reset wird als `account.full_reset` im
+  bestehenden Audit-Log (HMAC-Hash-Kette, `key_access_log`) protokolliert – inkl.
+  der abgeglichenen Fragen/Antworten und der Begründung. Anzeige über
+  `GET /api/system/audit`, Prüfung über `/api/system/audit/verify`.
+
 ## 4. LLM / Datenabfluss
 
 * Der Ollama-Client prüft die URL gegen eine Allowlist: Loopback, private IP-Bereiche,

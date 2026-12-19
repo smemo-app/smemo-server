@@ -8,10 +8,11 @@ und als **passwortlose Anmeldung (Passkeys)**. Neu hinzugekommen (Umsetzung):
   discoverable).
 * **Passwortlos = Kontomodus:** Das Konto meldet sich dann **nur** noch per
   Passkey an; die Anmeldung mit Benutzername + Passwort ist gesperrt (das
-  Passwort wird entwertet). Dabei werden automatisch **Wiederherstellungscodes**
-  erzeugt.
-* **Wiederherstellungscodes** (Notfallzugang): für alle Konten verfügbar, für
-  passwortlose Konten der Notausgang. Einmalig gültig, nur gehasht gespeichert.
+  Passwort wird entwertet). Beim Aktivieren **warnt** das UI, dass es danach
+  keinen Selbst-Notfallzugang mehr gibt.
+* **Kein Selbst-Notfallzugang:** Bewusst **keine Wiederherstellungscodes**. Im
+  Notfall (Passkey/Gerät verloren) hilft ausschließlich der **Admin-Kontoreset**
+  (siehe Abschnitt „Kontowiederherstellung durch Admin“).
 * **Passkey-Anmeldung mit Benutzername:** Der Benutzername ist Pflicht und grenzt
   die Auswahl auf das eigene Konto ein (mehrere Personen am selben Gerät).
 * **Deaktivieren:** Nutzer oder Admin können „passwortlos“ beenden; dabei wird ein
@@ -182,9 +183,10 @@ Zwei mögliche Stufen – beide gut kombinierbar:
 - Fehlversuche in die **bestehende Sperr-/Rate-Limit-Logik** einbeziehen
   (`_note_failed_attempt`, `app/ratelimit.py`) und in `login_events`
   protokollieren (neue Methode `webauthn`).
-- **Wiederherstellung:** mindestens eine Admin-Aktion **„Schlüssel zurücksetzen“**
-  (analog `reset_totp`) und/oder einmalige **Recovery-Codes** (gehasht speichern).
-  Ohne das kann ein verlorener Stick das Konto aussperren.
+- **Wiederherstellung:** eine Admin-Aktion **„Schlüssel zurücksetzen“** (analog
+  `reset_totp`) sowie der kombinierte **Admin-Kontoreset** (siehe unten). Ohne das
+  kann ein verlorener Stick das Konto aussperren. Recovery-Codes gibt es bewusst
+  nicht.
 - `rp_id`/`origin` aus den Settings ableiten und streng prüfen (kein `*`).
 
 ### 3.5 Betroffene Dateien
@@ -223,9 +225,35 @@ Zwei mögliche Stufen – beide gut kombinierbar:
 | --- | --- | --- |
 | 0 | Doku: TOTP-Hardware-Token als Faktor 2 nutzen | 0,5 h (erledigt) |
 | 1 | WebAuthn-Registrierung + Login als **zweiter Faktor**, Verwaltung im Konto, Admin-Reset, Tests, i18n | ~1,5–2 Tage (**umgesetzt**) |
-| 2 | **Passwortlos** (Passkeys/Resident Credentials), mehrere Schlüssel pro Konto | +1 Tag (**umgesetzt**, Recovery-Codes offen) |
+| 2 | **Passwortlos** (Passkeys/Resident Credentials), mehrere Schlüssel pro Konto | +1 Tag (**umgesetzt**) |
 | 3 | Optional: Hardware-Token im nativen PC-Client via USB-HID | +2–3 Tage (aufwendig) |
 
 **Empfehlung:** Phasen 0–2 sind umgesetzt. Offen ist nur noch Phase 3 (Hardware
-im PC-Client) sowie optionale **Recovery-Codes** als Notfallzugang, falls kein
-Passkey/2FA mehr verfügbar ist.
+im PC-Client). Als Notfallzugang dienen **keine** Recovery-Codes, sondern der
+Admin-Kontoreset (siehe unten).
+
+## 6. Kontowiederherstellung durch Admin
+
+Es gibt **keinen** Selbst-Notfallzugang (keine Wiederherstellungscodes) – bei
+passwortlosen Konten wäre ein ausgedruckter Code die schwächste Stelle. Der
+einzige Weg zurück ist der **Admin-Kontoreset** über die Benutzerverwaltung
+(`/users` → **Konto zurücksetzen …**):
+
+1. **Aktivitätsprüfung:** Das Formular lädt die letzten Aktivitäten des Kontos
+   (`GET /api/users/{id}/activity`, nur Admin **mit Begründung**, letzte 90 Tage).
+   Angezeigt werden Uploads, Umbenennungen, Verschiebungen, Tags, Passwort-/
+   2FA-/Schlüssel-Änderungen und Anmeldungen (aus `user_activity` +
+   `login_events` zusammengeführt). Aus den jüngsten Einträgen werden 2–3
+   **Prüf-Fragen** erzeugt (z. B. zur zuletzt umbenannten Aufnahme), die der
+   Admin mit der betroffenen Person abgleicht.
+2. **Reset:** `POST /api/users/{id}/reset` mit `{new_password, reason, answers}`.
+   Der Server entfernt **alle** Passkeys und 2FA, setzt ein neues Startpasswort
+   (Wechselpflicht) und **widerruft alle Sitzungen** des Kontos.
+3. **Audit:** Fragen, Antworten und Begründung werden im manipulationssicheren
+   Audit-Log festgehalten (`account.full_reset`, `GET /api/system/audit`,
+   Prüfung über `/api/system/audit/verify`). Aktivitäts- und Audit-Einträge sind
+   **nur lesbar**; es gibt keinen Lösch-Endpunkt. Aktivitäten werden nach 180
+   Tagen automatisch aufgeräumt, das Audit-Log **nie**.
+
+Der frühere Selbst-Notfallzugang über Wiederherstellungscodes ist vollständig
+entfernt.

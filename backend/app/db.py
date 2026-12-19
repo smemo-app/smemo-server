@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS users (
     totp_confirmed_at TEXT NOT NULL DEFAULT '',
     context_latest_limit INTEGER NOT NULL DEFAULT 5,
     -- Anmeldemodus: 'password' (Passwort, optional 2FA) oder 'passwordless'
-    -- (nur Passkey/Recovery; das Passwort ist dabei entwertet).
+    -- (nur Passkey; das Passwort ist dabei entwertet).
     auth_mode      TEXT NOT NULL DEFAULT 'password',
     created_at     TEXT NOT NULL,
     last_login     TEXT
@@ -180,16 +180,21 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 );
 CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
 
--- Wiederherstellungscodes (Notfallzugang). Codes werden nur gehasht gespeichert
--- und sind einmalig gültig ('' = unbenutzt, sonst Zeitpunkt der Einlösung).
-CREATE TABLE IF NOT EXISTS recovery_codes (
-    id         TEXT PRIMARY KEY,
-    user_id    TEXT NOT NULL,
-    code_hash  TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    used_at    TEXT NOT NULL DEFAULT ''
+-- Aktivitätsprotokoll (eigenes Konto): nachvollziehbarer Verlauf von
+-- Änderungen/Aktionen. ``details`` enthält ein versiegeltes JSON.
+CREATE TABLE IF NOT EXISTS user_activity (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    entity_kind TEXT NOT NULL DEFAULT '',
+    entity_id   TEXT NOT NULL DEFAULT '',
+    client      TEXT NOT NULL DEFAULT '',
+    ip          TEXT NOT NULL DEFAULT '',
+    details     TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_activity_user ON user_activity(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_user_activity_at ON user_activity(created_at);
 
 -- Schlüssel-Hierarchie (Envelope-Verschlüsselung pro Owner/Objekt)
 CREATE TABLE IF NOT EXISTS keyrings (
@@ -562,21 +567,8 @@ class Database:
                 "ALTER TABLE webauthn_credentials ADD COLUMN usage TEXT NOT NULL DEFAULT 'second_factor'"
             )
 
-        # Wiederherstellungscodes (Notfallzugang) für ältere Datenbanken.
-        self.execute(
-            """
-            CREATE TABLE IF NOT EXISTS recovery_codes (
-                id         TEXT PRIMARY KEY,
-                user_id    TEXT NOT NULL,
-                code_hash  TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                used_at    TEXT NOT NULL DEFAULT ''
-            )
-            """
-        )
-        self.execute(
-            "CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id)"
-        )
+        # Wiederherstellungscodes wurden entfernt; Altbestand aufräumen.
+        self.execute("DROP TABLE IF EXISTS recovery_codes")
 
         analysis_columns = {row["name"] for row in self.query("PRAGMA table_info(analyses)")}
         if "provider" not in analysis_columns:

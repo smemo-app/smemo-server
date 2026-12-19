@@ -389,8 +389,6 @@ label.inline-check {
 .error-line { color: var(--danger); font-size: 13px; white-space: pre-wrap; }
 .input-error { border-color: var(--danger) !important; }
 .login-mode-hint { font-size: 13px; }
-.recovery-codes { font-family: "Cascadia Mono", Consolas, monospace; }
-.recovery-codes li { margin: 2px 0; }
 .login-panel {
   max-width: 440px;
   margin: clamp(0px, 7vh - 32px, 64px) auto;

@@ -17,10 +17,7 @@
         data-webauthn="{{ t('login.webauthn_error') }}"
         data-submitting="{{ t('login.submitting') }}"
         data-unavailable="{{ t('login.status_failed') }}"
-        data-recovery-failed="{{ t('login.recovery_failed') }}"
-        data-username-required="{{ t('login.username_required') }}"
-        data-recovery-password-hint="{{ t('login.recovery_password_hint') }}"
-        data-recovery-submit="{{ t('login.recovery_submit') }}">
+        data-username-required="{{ t('login.username_required') }}">
     <label id="username-field">{{ t("login.username") }}
       <input type="text" id="username-input" autocomplete="username" minlength="3" />
     </label>
@@ -33,19 +30,12 @@
       <input type="text" id="totp-input" inputmode="numeric" autocomplete="one-time-code"
              maxlength="6" placeholder="123456" />
     </label>
-    <label id="recovery-field" class="hidden">{{ t("login.recovery_code") }}
-      <input type="text" id="recovery-input" autocomplete="one-time-code"
-             autocapitalize="characters" spellcheck="false" />
-    </label>
-
     <p class="muted hidden" id="webauthn-hint">{{ t("login.webauthn_hint") }}</p>
     <p class="muted hidden" id="passkey-hint">{{ t("login.passkey_username_hint") }}</p>
-    <p class="muted hidden" id="recovery-hint">{{ t("login.recovery_hint") }}</p>
 
     <button type="submit" class="button primary" id="submit-button">{{ t("login.submit") }}</button>
     <button type="button" class="button ghost" id="passkey-login" title="{{ t('login.passkey_hint') }}">🔑 {{ t("login.passkey") }}</button>
     <button type="button" class="button ghost hidden" id="passkey-confirm">🔑 {{ t("login.passkey_confirm") }}</button>
-    <button type="button" class="button ghost" id="recovery-toggle">🆘 {{ t("login.use_recovery") }}</button>
     <button type="button" class="button ghost hidden" id="back-to-password">{{ t("login.back_to_password") }}</button>
   </form>
 

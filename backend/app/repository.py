@@ -1550,54 +1550,82 @@ def purge_expired_webauthn_challenges(db: Database, now_iso: str) -> int:
     return int((row or {}).get("total") or 0)
 
 
-# --- Wiederherstellungscodes (Notfallzugang) --------------------------------
-def create_recovery_code(
-    db: Database, *, user_id: str, code_hash: str, code_pk: str | None = None
-) -> dict[str, Any]:
-    identifier = code_pk or new_id()
+# --- Aktivitätsprotokoll (eigenes Konto) ------------------------------------
+def record_activity(
+    db: Database,
+    *,
+    user_id: str,
+    kind: str,
+    entity_kind: str = "",
+    entity_id: str = "",
+    client: str = "",
+    ip: str = "",
+    details: dict[str, Any] | None = None,
+) -> None:
+    """Aktivität eines Kontos festhalten (``details`` als versiegeltes JSON)."""
+    payload = ""
+    if details is not None:
+        payload = _seal(
+            db,
+            "user_activity",
+            "details",
+            json.dumps(details, ensure_ascii=False, separators=(",", ":")),
+            owner_id=str(user_id),
+        )
     db.execute(
-        "INSERT INTO recovery_codes (id, user_id, code_hash, created_at, used_at)"
-        " VALUES (?, ?, ?, ?, '')",
-        (identifier, str(user_id), str(code_hash), utcnow_iso()),
-    )
-    return db.query_one("SELECT * FROM recovery_codes WHERE id = ?", (identifier,)) or {}
-
-
-def list_recovery_codes(db: Database, user_id: str) -> list[dict[str, Any]]:
-    return db.query(
-        "SELECT * FROM recovery_codes WHERE user_id = ? ORDER BY created_at",
-        (str(user_id),),
-    )
-
-
-def list_unused_recovery_codes(db: Database, user_id: str) -> list[dict[str, Any]]:
-    return db.query(
-        "SELECT * FROM recovery_codes WHERE user_id = ? AND used_at = '' ORDER BY created_at",
-        (str(user_id),),
+        "INSERT INTO user_activity (user_id, kind, entity_kind, entity_id, client, ip,"
+        " details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            str(user_id),
+            str(kind or "")[:60],
+            str(entity_kind or "")[:60],
+            str(entity_id or "")[:128],
+            str(client or "")[:120],
+            str(ip or "")[:64],
+            str(payload or ""),
+            utcnow_iso(),
+        ),
     )
 
 
-def count_unused_recovery_codes(db: Database, user_id: str) -> int:
-    row = db.query_one(
-        "SELECT COUNT(*) AS total FROM recovery_codes WHERE user_id = ? AND used_at = ''",
-        (str(user_id),),
+def list_user_activity(
+    db: Database, user_id: str, cutoff_iso: str, limit: int = 30
+) -> list[dict[str, Any]]:
+    rows = db.query(
+        "SELECT * FROM user_activity WHERE user_id = ? AND created_at >= ?"
+        " ORDER BY id DESC LIMIT ?",
+        (str(user_id), str(cutoff_iso), max(1, min(int(limit), 500))),
     )
-    return int((row or {}).get("total") or 0)
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        params: dict[str, Any] = {}
+        raw = str(row.get("details") or "")
+        if raw:
+            try:
+                opened = db.codec.open(
+                    "user_activity", "details", raw, owner_id=str(user_id)
+                )
+                parsed = json.loads(str(opened))
+                if isinstance(parsed, dict):
+                    params = parsed
+            except (CryptoError, ValueError):
+                params = {}
+        item = dict(row)
+        item["details"] = params
+        result.append(item)
+    return result
 
 
-def mark_recovery_code_used(db: Database, identifier: str) -> None:
-    db.execute(
-        "UPDATE recovery_codes SET used_at = ? WHERE id = ?",
-        (utcnow_iso(), str(identifier)),
+def purge_user_activity(db: Database, before_iso: str) -> int:
+    row = (
+        db.query_one(
+            "SELECT COUNT(*) AS total FROM user_activity WHERE created_at < ?",
+            (before_iso,),
+        )
+        or {}
     )
-
-
-def delete_recovery_codes_for_user(db: Database, user_id: str) -> int:
-    row = db.query_one(
-        "SELECT COUNT(*) AS total FROM recovery_codes WHERE user_id = ?", (str(user_id),)
-    )
-    db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (str(user_id),))
-    return int((row or {}).get("total") or 0)
+    db.execute("DELETE FROM user_activity WHERE created_at < ?", (before_iso,))
+    return int(row.get("total") or 0)
 
 
 # --- Farbige Tags (Plan 02) -------------------------------------------------
@@ -1813,7 +1841,7 @@ def delete_user(db: Database, user_id: str) -> None:
     db.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
     # Anmeldeverlauf gehört zum Konto und wird mitgelöscht (Datensparsamkeit).
     db.execute("DELETE FROM login_events WHERE user_id = ?", (user_id,))
-    db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM user_activity WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
 
@@ -1871,6 +1899,13 @@ def delete_auth_session(db: Database, token_hash: str) -> None:
 
 def delete_user_sessions(db: Database, user_id: str) -> None:
     db.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+
+
+def count_user_sessions(db: Database, user_id: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM auth_sessions WHERE user_id = ?", (str(user_id),)
+    )
+    return int((row or {}).get("total") or 0)
 
 
 def purge_expired_auth_sessions(db: Database, now_iso: str) -> int:

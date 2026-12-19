@@ -40,6 +40,7 @@ PRIMARY_KEYS = {
     "segment_embeddings": "id",
     "users": "id",
     "webauthn_credentials": "id",
+    "user_activity": "id",
 }
 
 OWNER_COLUMNS = {
@@ -60,6 +61,7 @@ OWNER_COLUMNS = {
     "segment_embeddings": "owner_id",
     "users": "id",
     "webauthn_credentials": "owner_id",
+    "user_activity": "user_id",
 }
 
 FILE_DIRS = ("raw", "work", "exports", "profiles", "chats")

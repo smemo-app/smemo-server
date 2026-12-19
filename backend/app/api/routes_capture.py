@@ -17,7 +17,7 @@ from .. import repository as repo
 from ..audio import SAMPLE_RATE, pcm16_duration_ms
 from ..languages import normalize_language
 from ..storage import is_valid_session_id
-from .deps import can_access_session, context, session_owner_id
+from .deps import can_access_session, context, record_activity, session_owner_id
 from .routes_sessions import session_detail
 
 router = APIRouter(prefix="/api/capture", tags=["capture"])
@@ -86,6 +86,18 @@ async def create_capture(request: Request, payload: CaptureCreate) -> dict:
         )
         tracks.append({"id": track_id, "role": role})
     repo.add_event(ctx.db, session_id, f"Capture-Session gestartet ({payload.source}).")
+    record_activity(
+        request,
+        kind="upload",
+        entity_kind="session",
+        entity_id=session_id,
+        details={
+            "title": str(session.get("title") or ""),
+            "filename": "",
+            "duration_ms": 0,
+            "source": "capture",
+        },
+    )
     return {
         "session_id": session_id,
         "tracks": tracks,

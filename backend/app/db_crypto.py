@@ -48,6 +48,8 @@ SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
     "segment_embeddings": ("vector",),
     # 2FA-Secret wird mit dem User-KEK versiegelt (kein Klartext in der DB).
     "users": ("totp_secret",),
+    # Aktivitätsprotokoll: die Details (JSON) versiegeln, Metadaten bleiben klar.
+    "user_activity": ("details",),
 }
 
 

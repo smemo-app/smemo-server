@@ -1,4 +1,4 @@
-/* Konto (Passwort, 2FA, Hardware-Schlüssel/Passkeys, Recovery) + Benutzerverwaltung. */
+/* Konto (Passwort, 2FA, Hardware-Schlüssel/Passkeys) + Benutzerverwaltung. */
 (function () {
   "use strict";
   const S = window.Smemo;
@@ -31,11 +31,6 @@
   const webauthnTotpField = document.getElementById("webauthn-totp-field");
   const webauthnTotp = document.getElementById("webauthn-totp");
   const webauthnWarning = document.getElementById("webauthn-warning");
-  const webauthnCodesBox = document.getElementById("webauthn-codes");
-  const webauthnCodesList = document.getElementById("webauthn-codes-list");
-  const recoveryStatus = document.getElementById("recovery-status");
-  const recoveryCodesBox = document.getElementById("recovery-codes-box");
-  const recoveryCodesList = document.getElementById("recovery-codes-list");
   let me = null;
 
   function formatTime(value) {
@@ -45,15 +40,6 @@
   function usageLabel(usage) {
     if (usage === "passwordless") return S.t("users.hardware_usage_passwordless");
     return S.t("users.hardware_usage_2fa");
-  }
-
-  function renderCodes(listEl, boxEl, codes) {
-    if (!listEl || !boxEl) return;
-    listEl.replaceChildren();
-    (codes || []).forEach(function (code) {
-      listEl.appendChild(S.el("li", { text: code }));
-    });
-    boxEl.classList.toggle("hidden", !(codes && codes.length));
   }
 
   async function loadMe() {
@@ -69,7 +55,6 @@
     applyModeUi();
     await loadSecurity();
     await loadWebauthn();
-    await loadRecovery();
     await loadLogins();
     if (me.role === "admin") {
       adminPanel.classList.remove("hidden");
@@ -405,10 +390,6 @@
       } else {
         S.toast(S.t("users.hardware_added"), "ok");
       }
-      if (saved.recovery_codes && saved.recovery_codes.length) {
-        renderCodes(webauthnCodesList, webauthnCodesBox, saved.recovery_codes);
-        S.toast(S.t("users.recovery_generated"), "ok");
-      }
       if (webauthnPassword) webauthnPassword.value = "";
       if (webauthnTotp) webauthnTotp.value = "";
       if (webauthnLabel) webauthnLabel.value = "";
@@ -446,47 +427,6 @@
     }
   }
 
-  // -- Wiederherstellungscodes ----------------------------------------------
-  async function loadRecovery() {
-    if (!recoveryStatus) return;
-    try {
-      const data = await S.api("/api/auth/recovery");
-      if (data.total) {
-        recoveryStatus.textContent = S.t("users.recovery_status")
-          .replace("{remaining}", data.remaining)
-          .replace("{total}", data.total);
-      } else {
-        recoveryStatus.textContent = S.t("users.recovery_none");
-      }
-    } catch (error) {
-      recoveryStatus.textContent = error.message;
-    }
-  }
-
-  const recoveryGenerate = document.getElementById("recovery-generate");
-  const recoveryClear = document.getElementById("recovery-clear");
-  if (recoveryGenerate) recoveryGenerate.addEventListener("click", async function () {
-    try {
-      const data = await S.api("/api/auth/recovery", { method: "POST" });
-      renderCodes(recoveryCodesList, recoveryCodesBox, data.codes || []);
-      S.toast(S.t("users.recovery_generated"), "ok");
-      await loadRecovery();
-    } catch (error) {
-      S.toast(error.message, "error");
-    }
-  });
-  if (recoveryClear) recoveryClear.addEventListener("click", async function () {
-    if (!window.confirm(S.t("users.confirm_recovery_clear"))) return;
-    try {
-      await S.api("/api/auth/recovery", { method: "DELETE" });
-      renderCodes(recoveryCodesList, recoveryCodesBox, []);
-      S.toast(S.t("users.recovery_cleared"), "ok");
-      await loadRecovery();
-    } catch (error) {
-      S.toast(error.message, "error");
-    }
-  });
-
   // -- Anmelde-Verlauf -------------------------------------------------------
   async function loadLogins() {
     try {
@@ -507,12 +447,10 @@
       register: S.t("users.method_register"),
       webauthn: S.t("users.method_webauthn"),
       passkey: S.t("users.method_passkey"),
-      recovery: S.t("users.method_recovery"),
       "admin-password-reset": S.t("users.method_admin_password_reset"),
       "admin-totp-reset": S.t("users.method_admin_totp_reset"),
       "admin-webauthn-reset": S.t("users.method_admin_webauthn_reset"),
       "admin-passwordless-disable": S.t("users.method_admin_webauthn_reset"),
-      "admin-recovery-reset": S.t("users.method_recovery"),
     };
     return labels[method] || method || "–";
   }
@@ -639,6 +577,11 @@
           class: "button ghost", type: "button", text: S.t("users.reset_hardware"),
           onclick: function () { resetHardware(user); },
         }) : null,
+        S.el("button", {
+          class: "button", type: "button", text: S.t("users.activity_button"),
+          disabled: isSelf ? "disabled" : null,
+          onclick: function () { openActivityModal(user); },
+        }),
         S.el("button", {
           class: "button danger", type: "button", text: S.t("common.delete"),
           disabled: isSelf ? "disabled" : null,
@@ -801,6 +744,210 @@
       userHint.textContent = error.message;
     }
   });
+
+  // -- Kontoreset mit Aktivitätsprüfung (Admin) ------------------------------
+  const activityModal = document.getElementById("activity-modal");
+  const activityList = document.getElementById("activity-list");
+  const activityUser = document.getElementById("activity-user");
+  const activityWindowLine = document.getElementById("activity-window");
+  const activityQuestions = document.getElementById("activity-questions");
+  const activityReason = document.getElementById("activity-reason");
+  const activityNewPassword = document.getElementById("activity-new-password");
+  const activityIdentityCheck = document.getElementById("activity-identity-check");
+  const activityResetButton = document.getElementById("activity-reset");
+  let activityTarget = null;
+  let activityEntries = [];
+  let activityLoaded = false;
+
+  function kindLabel(kind) {
+    const key = "users.activity_kind_" + kind;
+    const label = S.t(key);
+    return label && label !== key ? label : (kind || "–");
+  }
+
+  function activityDetail(entry) {
+    const parts = [];
+    if (entry.before !== undefined || entry.after !== undefined) {
+      const before = entry.before || S.t("users.activity_no_before");
+      const after = entry.after || S.t("users.activity_no_before");
+      parts.push(S.t("users.activity_before_after")
+        .replace("{before}", before).replace("{after}", after));
+    }
+    if (entry.name) parts.push(entry.name);
+    if (entry.usage) {
+      parts.push(entry.usage === "passwordless"
+        ? S.t("users.activity_usage_passkey")
+        : S.t("users.activity_usage_2fa"));
+    }
+    if (entry.source === "login") {
+      parts.push((entry.success ? S.t("users.success") : S.t("users.failed"))
+        + (entry.method ? " · " + entry.method : ""));
+    }
+    return parts.join(" · ");
+  }
+
+  function renderActivity() {
+    activityList.replaceChildren();
+    if (!activityEntries.length) {
+      activityList.appendChild(S.el("p", { class: "muted", text: S.t("users.activity_empty") }));
+      return;
+    }
+    const table = S.el("table");
+    table.appendChild(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: S.t("users.activity_col_time") }),
+      S.el("th", { text: S.t("users.activity_col_kind") }),
+      S.el("th", { text: S.t("users.activity_col_client") })
+    )));
+    const body = S.el("tbody");
+    activityEntries.slice().reverse().forEach(function (entry) {
+      const detail = activityDetail(entry);
+      body.appendChild(S.el("tr", {},
+        S.el("td", { text: formatTime(entry.at) }),
+        S.el("td", {},
+          S.el("span", { text: kindLabel(entry.kind) }),
+          detail ? S.el("div", { class: "muted", text: detail }) : null),
+        S.el("td", { class: "muted", text: (entry.client || "–") + " · " + (entry.ip || "–") })
+      ));
+    });
+    table.appendChild(body);
+    activityList.appendChild(table);
+  }
+
+  function buildQuestions() {
+    activityQuestions.replaceChildren();
+    const chosen = [];
+    const used = {};
+    activityEntries.slice().reverse().forEach(function (entry) {
+      if (chosen.length >= 3) return;
+      let question = "";
+      if (entry.kind === "rename" && entry.after) {
+        question = S.t("users.activity_q_rename").replace("{after}", entry.after);
+      } else if (entry.kind === "move") {
+        question = S.t("users.activity_q_move");
+      } else if (entry.kind === "upload") {
+        question = S.t("users.activity_q_upload");
+      } else if (entry.kind === "tag_add" && entry.name) {
+        question = S.t("users.activity_q_tag");
+      } else if (entry.kind === "folder_create" && entry.name) {
+        question = S.t("users.activity_q_folder");
+      }
+      if (!question || used[entry.kind]) return;
+      used[entry.kind] = true;
+      chosen.push(question);
+    });
+    if (chosen.length < 2) {
+      activityEntries.slice(-3).reverse().forEach(function (entry) {
+        if (chosen.length >= 3) return;
+        chosen.push(S.t("users.activity_q_generic")
+          .replace("{at}", formatTime(entry.at))
+          .replace("{kind}", kindLabel(entry.kind)));
+      });
+    }
+    chosen.forEach(function (question) {
+      activityQuestions.appendChild(S.el("label", {},
+        S.el("span", { text: question }),
+        S.el("input", {
+          type: "text", maxlength: "500", "data-question": question,
+          placeholder: S.t("users.activity_answer_placeholder"),
+          oninput: updateActivityResetState,
+        })
+      ));
+    });
+  }
+
+  function updateActivityResetState() {
+    if (!activityResetButton) return;
+    const ready = activityLoaded
+      && activityIdentityCheck && activityIdentityCheck.checked
+      && activityNewPassword && activityNewPassword.value.trim().length >= 10
+      && activityReason && activityReason.value.trim().length >= 3;
+    activityResetButton.disabled = !ready;
+  }
+
+  function closeActivityModal() {
+    if (activityModal) activityModal.classList.add("hidden");
+    activityTarget = null;
+    activityEntries = [];
+    activityLoaded = false;
+  }
+
+  async function openActivityModal(user) {
+    activityTarget = user;
+    activityEntries = [];
+    activityLoaded = false;
+    if (activityUser) activityUser.textContent = user.username || "";
+    if (activityWindowLine) activityWindowLine.textContent = "";
+    if (activityQuestions) activityQuestions.replaceChildren();
+    if (activityReason) activityReason.value = "";
+    if (activityNewPassword) activityNewPassword.value = "";
+    if (activityIdentityCheck) activityIdentityCheck.checked = false;
+    if (activityList) activityList.replaceChildren(
+      S.el("p", { class: "muted", text: S.t("users.activity_loading") }));
+    if (activityModal) activityModal.classList.remove("hidden");
+    updateActivityResetState();
+    try {
+      const data = await S.api("/api/users/" + encodeURIComponent(user.id) + "/activity?limit=30", {
+        headers: { "X-Smemo-Reason": "Aktivitätsprüfung (Kontoreset)" },
+      });
+      activityEntries = (data && data.activity) || [];
+      if (activityWindowLine) {
+        activityWindowLine.textContent = S.t("users.activity_window")
+          .replace("{days}", (data && data.window_days) || 90);
+      }
+      activityLoaded = true;
+      renderActivity();
+      buildQuestions();
+    } catch (error) {
+      if (activityList) activityList.replaceChildren(
+        S.el("p", { class: "error-line",
+          text: S.t("users.activity_load_failed").replace("{error}", error.message) }));
+    }
+    updateActivityResetState();
+  }
+
+  async function submitActivityReset() {
+    const user = activityTarget;
+    if (!user) return;
+    if (!window.confirm(
+      S.t("users.activity_reset_confirm").replace("{username}", user.username || "")
+    )) return;
+    const answers = [];
+    activityQuestions.querySelectorAll("input").forEach(function (input) {
+      answers.push({
+        id: "",
+        question: input.getAttribute("data-question") || "",
+        answer: input.value.trim(),
+      });
+    });
+    const reason = activityReason.value.trim();
+    activityResetButton.disabled = true;
+    try {
+      await S.api("/api/users/" + encodeURIComponent(user.id) + "/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Smemo-Reason": reason },
+        body: JSON.stringify({
+          new_password: activityNewPassword.value,
+          reason: reason,
+          answers: answers,
+        }),
+      });
+      S.toast(S.t("users.activity_reset_done"), "ok");
+      closeActivityModal();
+      await loadUsers();
+    } catch (error) {
+      S.toast(S.t("users.activity_reset_failed").replace("{error}", error.message), "error");
+      updateActivityResetState();
+    }
+  }
+
+  if (activityReason) activityReason.addEventListener("input", updateActivityResetState);
+  if (activityNewPassword) activityNewPassword.addEventListener("input", updateActivityResetState);
+  if (activityIdentityCheck) activityIdentityCheck.addEventListener("change", updateActivityResetState);
+  if (activityResetButton) activityResetButton.addEventListener("click", submitActivityReset);
+  const activityCloseButton = document.getElementById("activity-modal-close");
+  const activityCancelButton = document.getElementById("activity-cancel");
+  if (activityCloseButton) activityCloseButton.addEventListener("click", closeActivityModal);
+  if (activityCancelButton) activityCancelButton.addEventListener("click", closeActivityModal);
 
   loadMe();
 })();

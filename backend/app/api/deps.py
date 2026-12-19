@@ -7,7 +7,9 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 
+from .. import repository as repo
 from ..auth import ROLE_ADMIN, AuthService
+from ..clientinfo import describe_client
 from ..config import Settings
 from ..crypto import Keyring
 from ..crypto.audit import AuditLog
@@ -111,6 +113,42 @@ async def require_admin_in_multi_user(request: Request) -> None:
 
 
 REASON_HEADER = "X-Smemo-Reason"
+
+
+def activity_client(request: Request) -> tuple[str, str]:
+    """(Client-Kurzname, IP) aus dem Request – für das Aktivitätsprotokoll."""
+    host = ""
+    if request.client and request.client.host:
+        host = request.client.host
+    agent = request.headers.get("user-agent", "")
+    return describe_client(agent), (host or "unbekannt")
+
+
+def record_activity(
+    request: Request,
+    *,
+    kind: str,
+    entity_kind: str = "",
+    entity_id: str = "",
+    details: dict[str, Any] | None = None,
+    user_id: str | None = None,
+) -> None:
+    """Aktivität dem Konto zuordnen (No-op im Betrieb ohne Benutzerkonten)."""
+    user = current_user(request)
+    uid = user_id or (str(user.get("id") or "") if user else "")
+    if not uid:
+        return
+    client, ip = activity_client(request)
+    repo.record_activity(
+        context(request).db,
+        user_id=uid,
+        kind=kind,
+        entity_kind=entity_kind,
+        entity_id=entity_id,
+        client=client,
+        ip=ip,
+        details=details,
+    )
 
 
 def admin_reason(request: Request) -> str:
