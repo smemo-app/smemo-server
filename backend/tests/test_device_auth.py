@@ -179,3 +179,10 @@ def test_device_page_is_never_collapsed(device_client: TestClient) -> None:
     assert "collapsed" in script.text
     app_js = device_client.get("/static/app.js")
     assert 'classList.contains("login-panel")' in app_js.text
+
+
+def test_device_success_hides_form(device_client: TestClient) -> None:
+    """Nach Bestätigung/Ablehnung verschwinden Code-Feld und Buttons."""
+    script = device_client.get("/static/page-device.js")
+    assert script.status_code == 200
+    assert 'form.classList.add("hidden")' in script.text

@@ -30,8 +30,14 @@
     errorLine.classList.remove("hidden");
   }
 
+  // Nach Bestätigung/Ablehnung bleibt nur noch die Abschlussmeldung stehen
+  // („… Du kannst dieses Fenster nun schließen."); Code-Feld und Buttons
+  // verschwinden, damit keine Aktion mehr möglich ist.
   function showSuccess(message) {
     if (errorLine) errorLine.classList.add("hidden");
+    if (form) form.classList.add("hidden");
+    const hint = document.getElementById("device-hint");
+    if (hint) hint.classList.add("hidden");
     if (!successLine) return;
     successLine.textContent = message;
     successLine.classList.remove("hidden");
