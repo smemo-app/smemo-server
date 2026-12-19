@@ -475,8 +475,10 @@
         setTheme(themeSelect.value);
       });
     }
-    // Das Anmeldeformular muss immer sichtbar bleiben.
-    if (document.body.dataset.page === "login") return;
+    // Anmelde- und Gerätebestätigungsseite müssen immer sichtbar bleiben
+    // (kein Ein-/Ausklappen des Dialogs).
+    const fixedPage = document.body.dataset.page;
+    if (fixedPage === "login" || fixedPage === "device") return;
     // Abschnitte standardmäßig ein-/ausklappbar machen (nicht auf der Chat-Seite:
     // dort nur bei aktivem Chat sinnvoll – siehe page-chat.js).
     document.querySelectorAll("section.panel").forEach(function (section) {
