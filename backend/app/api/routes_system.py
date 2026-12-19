@@ -11,6 +11,7 @@ import ipaddress
 import logging
 import subprocess
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -149,6 +150,25 @@ class PasswordlessDisable(BaseModel):
 
     new_password: str = Field(min_length=8, max_length=256)
     keep_as_second_factor: bool = True
+
+
+class DeviceStartRequest(BaseModel):
+    """Geräte-Anmeldung starten (RFC 8628): Name der App ist optional."""
+
+    client_name: str = Field(default="", max_length=80)
+
+
+class DeviceTokenRequest(BaseModel):
+    """App fragt den Status der Geräte-Anmeldung ab."""
+
+    device_code: str = Field(min_length=1, max_length=256)
+
+
+class DeviceApproveRequest(BaseModel):
+    """Browser bestätigt (oder lehnt) den kurzen User-Code ab."""
+
+    user_code: str = Field(min_length=1, max_length=32)
+    approve: bool = True
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -429,6 +449,62 @@ async def logout(request: Request) -> Response:
     response = JSONResponse({"ok": True})
     _clear_auth_cookies(response)
     return response
+
+
+def _public_origin(request: Request) -> str:
+    """Öffentliche Basis-URL für den Bestätigungslink (Fallback: Request-URL)."""
+    origin = str(context(request).settings.public_origin_url or "").strip().rstrip("/")
+    return origin or str(request.base_url).rstrip("/")
+
+
+@public_router.post("/auth/device/start")
+async def device_start(request: Request, payload: DeviceStartRequest) -> JSONResponse:
+    """Geräte-Anmeldung starten: Die App zeigt den Code, der Browser bestätigt ihn."""
+    ctx = context(request)
+    if not ctx.settings.multi_user:
+        return JSONResponse({"ok": False, "multi_user": False})
+    _check_auth_limit(request, "device")
+    info = ctx.auth.start_device_authorization(payload.client_name or "")
+    origin = _public_origin(request)
+    return JSONResponse(
+        {
+            "device_code": info["device_code"],
+            "user_code": info["user_code"],
+            "verification_uri": f"{origin}/device",
+            "verification_uri_complete": (
+                f"{origin}/device?code={quote(info['user_code'])}"
+            ),
+            "expires_in": info["expires_in"],
+            "interval": info["interval"],
+        }
+    )
+
+
+@public_router.post("/auth/device/token")
+async def device_token(request: Request, payload: DeviceTokenRequest) -> JSONResponse:
+    """App fragt den Status ab und erhält bei Bestätigung die Sitzung."""
+    ctx = context(request)
+    if not ctx.settings.multi_user:
+        return JSONResponse(
+            {"status": "approved", "token": "", "user": None, "multi_user": False}
+        )
+    result = ctx.auth.poll_device_authorization(payload.device_code)
+    if result.get("status") == "approved":
+        _log_login(request, user=result.get("user"), success=True, method="device")
+    return JSONResponse(result)
+
+
+@router.post("/auth/device/approve")
+async def device_approve(request: Request, payload: DeviceApproveRequest) -> JSONResponse:
+    """Bestätigung aus dem Browser (angemeldet): Code zuordnen oder ablehnen."""
+    user = _account_user(request)
+    try:
+        result = context(request).auth.approve_device_authorization(
+            payload.user_code, str(user.get("id")), approve=bool(payload.approve)
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return JSONResponse(result)
 
 
 @public_router.post("/auth/login/webauthn")

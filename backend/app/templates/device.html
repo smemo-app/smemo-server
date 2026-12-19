@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ t("device.title") }} – Smemo{% endblock %}
+{% block scripts %}<script src="/static/page-device.js?v={{ asset_version }}" defer></script>{% endblock %}
+
+{% block content %}
+<section class="panel login-panel" aria-labelledby="device-title">
+  <header class="login-heading">
+    <img class="login-logo" src="/static/logo.png?v={{ asset_version }}" alt="Smemo" width="88" height="88" />
+    <h1 id="device-title">{{ t("device.title") }}</h1>
+    <p class="muted" id="device-hint">{{ t("device.hint") }}</p>
+  </header>
+
+  <form id="device-form" class="form"
+        data-approved="{{ t('device.approved') }}"
+        data-denied="{{ t('device.denied') }}"
+        data-invalid="{{ t('device.invalid') }}"
+        data-code-required="{{ t('device.code_required') }}">
+    <label id="device-code-field">{{ t("device.code") }}
+      <input type="text" id="device-code-input" value="{{ prefill_code }}"
+             autocomplete="off" autocapitalize="characters" spellcheck="false"
+             maxlength="9" placeholder="ABCD-EFGH" />
+    </label>
+    <button type="submit" class="button primary" id="device-approve">{{ t("device.approve") }}</button>
+    <button type="button" class="button ghost" id="device-deny">{{ t("device.deny") }}</button>
+  </form>
+
+  <p class="error-line hidden" id="device-error" role="alert"></p>
+  <p class="muted hidden" id="device-success" role="status"></p>
+</section>
+{% endblock %}

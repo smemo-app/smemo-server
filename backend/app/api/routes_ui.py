@@ -159,6 +159,16 @@ async def login_page(request: Request) -> HTMLResponse:
     return _render(request, "login.html", "login")
 
 
+@router.get("/device", response_class=HTMLResponse)
+async def device_page(request: Request, code: str = "") -> HTMLResponse:
+    """Geräte-Anmeldung: angemeldeter Nutzer bestätigt den Code der App."""
+    next_path = "/device" + (f"?code={quote(code)}" if code else "")
+    redirect = _login_redirect(request, next_path)
+    if redirect is not None:
+        return redirect
+    return _render(request, "device.html", "device", prefill_code=code)
+
+
 @router.get("/users", response_class=HTMLResponse)
 async def account_page(request: Request) -> HTMLResponse:
     """Konto-Seite: Passwort ändern; für Admins zusätzlich die Benutzerverwaltung."""

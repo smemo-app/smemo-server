@@ -447,6 +447,7 @@
       register: S.t("users.method_register"),
       webauthn: S.t("users.method_webauthn"),
       passkey: S.t("users.method_passkey"),
+      device: S.t("users.method_device"),
       "admin-password-reset": S.t("users.method_admin_password_reset"),
       "admin-totp-reset": S.t("users.method_admin_totp_reset"),
       "admin-webauthn-reset": S.t("users.method_admin_webauthn_reset"),

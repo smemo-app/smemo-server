@@ -1920,6 +1920,85 @@ def purge_expired_auth_sessions(db: Database, now_iso: str) -> int:
     return int(row.get("total") or 0)
 
 
+# --- Geräte-Anmeldung (RFC 8628) --------------------------------------------
+#: Spalten, die ``update_device_authorization`` ändern darf (kein freies SQL).
+_DEVICE_AUTH_FIELDS = frozenset(
+    {"status", "user_id", "last_poll_at", "interval_seconds"}
+)
+
+
+def create_device_authorization(
+    db: Database,
+    *,
+    device_code_hash: str,
+    user_code: str,
+    expires_at: str,
+    interval_seconds: int,
+    client_name: str = "",
+) -> None:
+    db.execute(
+        """
+        INSERT INTO device_authorizations
+            (device_code_hash, user_code, created_at, expires_at, interval_seconds,
+             last_poll_at, status, user_id, client_name)
+        VALUES (?, ?, ?, ?, ?, '', 'pending', NULL, ?)
+        """,
+        (
+            device_code_hash,
+            user_code,
+            utcnow_iso(),
+            expires_at,
+            int(interval_seconds),
+            str(client_name or ""),
+        ),
+    )
+
+
+def get_device_authorization(db: Database, device_code_hash: str) -> dict[str, Any] | None:
+    return db.query_one(
+        "SELECT * FROM device_authorizations WHERE device_code_hash = ?",
+        (device_code_hash,),
+    )
+
+
+def get_device_authorization_by_user_code(
+    db: Database, user_code: str
+) -> dict[str, Any] | None:
+    return db.query_one(
+        "SELECT * FROM device_authorizations WHERE user_code = ? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (user_code,),
+    )
+
+
+def update_device_authorization(db: Database, device_code_hash: str, **fields: Any) -> None:
+    clean = {key: value for key, value in fields.items() if key in _DEVICE_AUTH_FIELDS}
+    if not clean:
+        return
+    columns = ", ".join(f"{key} = ?" for key in clean)
+    params = list(clean.values()) + [device_code_hash]
+    db.execute(
+        f"UPDATE device_authorizations SET {columns} WHERE device_code_hash = ?",
+        params,
+    )
+
+
+def delete_device_authorization(db: Database, device_code_hash: str) -> None:
+    db.execute(
+        "DELETE FROM device_authorizations WHERE device_code_hash = ?",
+        (device_code_hash,),
+    )
+
+
+def purge_expired_device_authorizations(db: Database, now_iso: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM device_authorizations WHERE expires_at < ?",
+        (now_iso,),
+    ) or {}
+    db.execute("DELETE FROM device_authorizations WHERE expires_at < ?", (now_iso,))
+    return int(row.get("total") or 0)
+
+
 # --- Login-Protokoll --------------------------------------------------------
 def add_login_event(
     db: Database,

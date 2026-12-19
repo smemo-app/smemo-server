@@ -51,6 +51,13 @@ Gilt für das Web-UI im Repo `smemo-server` (`backend/app`).
   * API: `POST /api/auth/webauthn/passwordless/begin|finish`.
   * Benutzerverifikation ist vorgeschrieben (PIN/Biometrie), weil dieser Login
     allein einen Faktor darstellt.
+  * **Native Clients (PC/App) ohne WebAuthn:** Für passwortlose Konten meldet
+    sich der Aufnahme-Client über einen **Geräte-Code** an (RFC 8628): Die App
+    zeigt einen Code, der Browser erledigt die Passkey-Anmeldung und bestätigt
+    ihn unter `/device`, danach erhält die App die Sitzung. API:
+    `POST /api/auth/device/start`, `POST /api/auth/device/token`,
+    `POST /api/auth/device/approve` (angemeldet). Der Code ist kurzlebig und
+    einmalig; der `device_code` liegt serverseitig nur als Hash.
 
 ## 1. Ziel
 

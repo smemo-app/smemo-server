@@ -180,6 +180,23 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 );
 CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
 
+-- Geräte-Anmeldung (RFC 8628): Der Browser bestätigt einen kurzen Code, die
+-- native App erhält danach die Sitzung. Der ``device_code`` liegt nur als Hash
+-- vor; ``user_code`` ist der kurze, eintippbare Code für die Web-Seite.
+CREATE TABLE IF NOT EXISTS device_authorizations (
+    device_code_hash TEXT PRIMARY KEY,
+    user_code        TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    expires_at       TEXT NOT NULL,
+    interval_seconds INTEGER NOT NULL DEFAULT 5,
+    last_poll_at     TEXT NOT NULL DEFAULT '',
+    status           TEXT NOT NULL DEFAULT 'pending',
+    user_id          TEXT,
+    client_name      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_device_auth_user_code ON device_authorizations(user_code);
+CREATE INDEX IF NOT EXISTS idx_device_auth_expires ON device_authorizations(expires_at);
+
 -- Aktivitätsprotokoll (eigenes Konto): nachvollziehbarer Verlauf von
 -- Änderungen/Aktionen. ``details`` enthält ein versiegeltes JSON.
 CREATE TABLE IF NOT EXISTS user_activity (

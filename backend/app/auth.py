@@ -18,7 +18,7 @@ import json
 import logging
 import os
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,12 @@ SESSION_COOKIE = "smemo_sid"
 CSRF_COOKIE = "smemo_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 MIN_PASSWORD_LENGTH = 10
+#: Gültigkeit einer Geräte-Anmeldung (RFC 8628) in Sekunden.
+DEVICE_CODE_TTL_SECONDS = 600
+#: Empfohlenes Abfrage-Intervall der App in Sekunden.
+DEVICE_POLL_INTERVAL_SECONDS = 5
+#: Zeichenvorrat für den kurzen User-Code (ohne 0/O/1/I zur besseren Lesbarkeit).
+_DEVICE_USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 _hasher = PasswordHasher(
     time_cost=3, memory_cost=65536, parallelism=2, hash_len=32, salt_len=16
@@ -1023,6 +1029,119 @@ class AuthService:
             "sessions_revoked": sessions_revoked,
         }
 
+    # -- Geräte-Anmeldung (RFC 8628) ----------------------------------------
+    @staticmethod
+    def _new_user_code() -> str:
+        raw = "".join(secrets.choice(_DEVICE_USER_CODE_ALPHABET) for _ in range(8))
+        return f"{raw[:4]}-{raw[4:]}"
+
+    @staticmethod
+    def _normalize_user_code(value: str) -> str:
+        """User-Code vereinheitlichen (Großbuchstaben; Bindestrich optional)."""
+        text = "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+        if len(text) == 8:
+            return f"{text[:4]}-{text[4:]}"
+        return str(value or "").strip().upper()
+
+    @staticmethod
+    def _seconds_since(stamp: str) -> float | None:
+        try:
+            then = datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            return None
+        return (utcnow() - then).total_seconds()
+
+    def start_device_authorization(self, client_name: str = "") -> dict[str, Any]:
+        """Neue Geräte-Anmeldung anlegen (App zeigt den Code, Browser bestätigt)."""
+        now = utcnow()
+        now_iso = now.isoformat(timespec="seconds")
+        repo.purge_expired_device_authorizations(self.db, now_iso)
+        device_code = secrets.token_urlsafe(32)
+        user_code = self._new_user_code()
+        for _ in range(5):  # Kollisionen sind unwahrscheinlich, aber möglich.
+            if repo.get_device_authorization_by_user_code(self.db, user_code) is None:
+                break
+            user_code = self._new_user_code()
+        repo.create_device_authorization(
+            self.db,
+            device_code_hash=token_digest(device_code),
+            user_code=user_code,
+            expires_at=(
+                now + timedelta(seconds=DEVICE_CODE_TTL_SECONDS)
+            ).isoformat(timespec="seconds"),
+            interval_seconds=DEVICE_POLL_INTERVAL_SECONDS,
+            client_name=client_name,
+        )
+        return {
+            "device_code": device_code,
+            "user_code": user_code,
+            "expires_in": DEVICE_CODE_TTL_SECONDS,
+            "interval": DEVICE_POLL_INTERVAL_SECONDS,
+        }
+
+    def approve_device_authorization(
+        self, user_code: str, user_id: str, *, approve: bool = True
+    ) -> dict[str, Any]:
+        """Bestätigung aus dem Browser: Code einem Konto zuordnen (oder ablehnen)."""
+        code = self._normalize_user_code(user_code)
+        row = repo.get_device_authorization_by_user_code(self.db, code)
+        if row is None:
+            raise AuthError(
+                "Der Code ist unbekannt – bitte in der App einen neuen Code holen."
+            )
+        if str(row.get("expires_at") or "") < utcnow().isoformat(timespec="seconds"):
+            repo.delete_device_authorization(self.db, str(row["device_code_hash"]))
+            raise AuthError("Der Code ist abgelaufen – bitte in der App neu starten.")
+        status = "approved" if approve else "denied"
+        repo.update_device_authorization(
+            self.db, str(row["device_code_hash"]), status=status, user_id=str(user_id)
+        )
+        logger.info("Geräte-Anmeldung %s: %s", status, code)
+        return {"status": status, "user_code": code}
+
+    def poll_device_authorization(self, device_code: str) -> dict[str, Any]:
+        """Abfrage der App: ``pending``/``slow_down``/``denied``/``expired``/``approved``."""
+        digest = token_digest((device_code or "").strip())
+        row = repo.get_device_authorization(self.db, digest)
+        if row is None:
+            return {"status": "expired"}
+        now = utcnow()
+        now_iso = now.isoformat(timespec="seconds")
+        if str(row.get("expires_at") or "") < now_iso:
+            repo.delete_device_authorization(self.db, digest)
+            return {"status": "expired"}
+        status = str(row.get("status") or "pending")
+        if status == "denied":
+            repo.delete_device_authorization(self.db, digest)
+            return {"status": "denied"}
+        if status != "approved":
+            interval = int(row.get("interval_seconds") or DEVICE_POLL_INTERVAL_SECONDS)
+            elapsed = self._seconds_since(str(row.get("last_poll_at") or ""))
+            if elapsed is not None and elapsed < interval:
+                return {"status": "slow_down", "interval": interval}
+            repo.update_device_authorization(self.db, digest, last_poll_at=now_iso)
+            return {"status": "pending"}
+        user_id = str(row.get("user_id") or "")
+        user = repo.get_user(self.db, user_id) if user_id else None
+        if user is None or not bool(user.get("is_active", 1)):
+            repo.delete_device_authorization(self.db, digest)
+            return {"status": "expired"}
+        # Einmalig: Eintrag sofort entfernen, dann die Sitzung anlegen.
+        repo.delete_device_authorization(self.db, digest)
+        token, _csrf = self._start_session(user_id)
+        repo.update_user(
+            self.db,
+            user_id,
+            failed_attempts=0,
+            locked_until=None,
+            last_login=now_iso,
+        )
+        return {
+            "status": "approved",
+            "token": token,
+            "user": public_user(repo.get_user(self.db, user_id) or user),
+        }
+
     def _start_session(self, user_id: str) -> tuple[str, str]:
         now = utcnow()
         token = secrets.token_urlsafe(32)
@@ -1076,9 +1195,9 @@ class AuthService:
             repo.delete_auth_session(self.db, token_digest(token))
 
     def purge_expired(self) -> int:
-        removed = repo.purge_expired_auth_sessions(
-            self.db, utcnow().isoformat(timespec="seconds")
-        )
+        now_iso = utcnow().isoformat(timespec="seconds")
+        removed = repo.purge_expired_auth_sessions(self.db, now_iso)
+        repo.purge_expired_device_authorizations(self.db, now_iso)
         # Anmeldeverlauf begrenzen (Standard: 180 Tage) – verhindert unbegrenztes
         # Wachstum; die Anzeige ist ohnehin auf die letzten Einträge begrenzt.
         cutoff = (utcnow() - timedelta(days=180)).isoformat(timespec="seconds")
