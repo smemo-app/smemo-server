@@ -21,9 +21,35 @@ import numpy as np
 from ..audio import load_mono_16k
 from ..config import Settings
 from ..languages import initial_prompt, normalize_language, whisper_language
-from .base import EngineError, EngineStatus, TranscriptSegment
+from .base import EngineError, EngineStatus, TranscriptSegment, Word
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_words(raw: object) -> list[Word]:
+    items = getattr(raw, "words", None) or ()
+    words: list[Word] = []
+    for item in items:
+        text = str(getattr(item, "word", "") or "").strip()
+        if not text:
+            continue
+        try:
+            start = float(getattr(item, "start", 0.0) or 0.0)
+            end = float(getattr(item, "end", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            continue
+        words.append(Word(start=start, end=end, text=text))
+    return words
+
+
+def _info_language(info: object) -> str:
+    """Erkannte Sprache aus dem ``info``-Objekt lesen (Objekt oder Dict)."""
+    if info is None:
+        return ""
+    value = info.get("language") if isinstance(info, dict) else getattr(info, "language", None)
+    return str(value or "").strip().lower()
 
 
 class FasterWhisperSTT:
@@ -142,6 +168,8 @@ class FasterWhisperSTT:
         *,
         language: str | None = None,
         on_segment: Callable[[TranscriptSegment], None] | None = None,
+        word_timestamps: bool = False,
+        on_language: Callable[[str], None] | None = None,
     ) -> list[TranscriptSegment]:
         model = self._load_model()
         requested_language = normalize_language(language or self.settings.whisper_language or "")
@@ -159,20 +187,26 @@ class FasterWhisperSTT:
         # faster-whisper-Objekte sind nicht threadsicher -> Aufrufe serialisieren.
         with self._transcribe_lock:
             try:
-                iterator, _info = model.transcribe(
+                iterator, info = model.transcribe(
                     audio,
                     language=whisper_code,
                     initial_prompt=prompt,
                     beam_size=max(1, self.settings.whisper_beam_size),
                     vad_filter=True,
                     condition_on_previous_text=False,
-                    word_timestamps=False,
+                    word_timestamps=bool(word_timestamps),
                 )
+                # Kostenlose Sprach-Erkennung: Whisper bestimmt die Sprache ohnehin.
+                if whisper_code is None and on_language is not None:
+                    detected = _info_language(info)
+                    if detected:
+                        on_language(detected)
                 for raw in iterator:
                     text = (raw.text or "").strip()
                     if not text:
                         continue
-                    segment = TranscriptSegment(float(raw.start), float(raw.end), text)
+                    words = _extract_words(raw) if word_timestamps else []
+                    segment = TranscriptSegment(float(raw.start), float(raw.end), text, words)
                     segments.append(segment)
                     if on_segment is not None:
                         on_segment(segment)
@@ -187,6 +221,29 @@ class FasterWhisperSTT:
         return segments
 
     # -- Spracherkennung -----------------------------------------------------
+    def detect_language(self, samples: np.ndarray, sample_rate: int) -> str:
+        """Sprache eines kurzen Audioabschnitts (für den mehrsprachigen Modus).
+
+        Nutzt höchstens die ersten 30 s des Abschnitts – das entspricht dem
+        Fenster, das Whisper für seine eigene Erkennung verwendet.
+        """
+        audio = np.asarray(samples, dtype=np.float32)
+        if audio.size == 0:
+            return ""
+        window = 30 * int(sample_rate or 16_000)
+        if window > 0 and audio.size > window:
+            audio = audio[:window]
+        model = self._load_model()
+        with self._transcribe_lock:
+            try:
+                values = self._detect_window(model, audio)
+            except Exception as exc:  # noqa: BLE001 - Erkennung ist optional
+                logger.warning("Sprach-Erkennung (Abschnitt) fehlgeschlagen: %s", exc)
+                return ""
+        if not values:
+            return ""
+        return max(values, key=values.__getitem__)
+
     def detect_languages(self, wav_path: Path) -> dict[str, float]:
         """Sprachwahrscheinlichkeiten über bis zu drei 30-s-Fenster.
 

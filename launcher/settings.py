@@ -156,6 +156,41 @@ FIELDS: tuple[SettingField, ...] = (
         "Ich",
         help="Label für die Mikrofon-Spur.",
     ),
+    SettingField(
+        "speaker_word_alignment",
+        "Wort-genaue Zuordnung",
+        "Sprecher",
+        "choice",
+        "auto",
+        ("auto", "always", "never"),
+        help=(
+            "auto = nur kurze Aufnahmen wort-genau (wer sagt was), "
+            "always = immer, never = immer schnell."
+        ),
+    ),
+    SettingField(
+        "speaker_word_alignment_max_minutes",
+        "Wort-genau bis (min)",
+        "Sprecher",
+        "int",
+        30,
+        minimum=1,
+        maximum=1440,
+        help="Ab dieser Aufnahmelänge nutzt auto den schnellen Modus.",
+    ),
+    SettingField(
+        "language_multilingual_max_minutes",
+        "Mehrsprachig bis (min)",
+        "Sprecher",
+        "int",
+        180,
+        minimum=1,
+        maximum=1440,
+        help=(
+            "Obergrenze der mehrsprachigen Erkennung (Sprache je Abschnitt). "
+            "Danach fallen restliche Abschnitte auf die dominante Sprache zurück."
+        ),
+    ),
     # -- KI-Auswertung -------------------------------------------------------
     SettingField(
         "llm_backend",

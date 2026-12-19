@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import multiprocessing
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from functools import lru_cache
 from pathlib import Path
@@ -128,21 +128,32 @@ class SherpaDiarization:
         *,
         num_speakers: int | None = None,
     ) -> list[DiarizationTurn]:
-        # sherpa's native process() holds the GIL for the complete recording.
-        # A thread cannot keep HTTP responsive while it runs; use a separate
-        # process and retain its loaded models between recordings.
         try:
-            return _diarization_pool().submit(
-                _process_diarization,
-                str(self.model_dir),
-                float(self.settings.diarization_threshold),
-                self._num_clusters(num_speakers),
-                np.ascontiguousarray(samples, dtype=np.float32),
-                int(sample_rate),
+            return self.diarize_async(
+                samples, sample_rate, num_speakers=num_speakers
             ).result()
         except BrokenProcessPool as exc:
             _diarization_pool.cache_clear()
             raise EngineError("Sprechererkennung wurde unterbrochen. Bitte erneut verarbeiten.") from exc
+
+    def diarize_async(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        *,
+        num_speakers: int | None = None,
+    ) -> Future[list[DiarizationTurn]]:
+        # sherpa's native process() holds the GIL for the complete recording.
+        # A thread cannot keep HTTP responsive while it runs; use a separate
+        # process and retain its loaded models between recordings.
+        return _diarization_pool().submit(
+            _process_diarization,
+            str(self.model_dir),
+            float(self.settings.diarization_threshold),
+            self._num_clusters(num_speakers),
+            np.ascontiguousarray(samples, dtype=np.float32),
+            int(sample_rate),
+        )
 
     def _diarize_local(
         self,
@@ -173,7 +184,10 @@ class SherpaDiarization:
 
 @lru_cache(maxsize=1)
 def _diarization_pool() -> ProcessPoolExecutor:
-    return ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+    # Zwei Prozesse, damit getrennte Spuren (Mikrofon + System) parallel
+    # diarisiert werden können. Jeder Prozess hält eigene Modellkopien –
+    # mehr als zwei lohnen wegen des Speicherbedarfs nicht.
+    return ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"))
 
 
 @lru_cache(maxsize=2)

@@ -45,6 +45,7 @@ class UploadCreate(BaseModel):
     size: int = Field(default=0, ge=0)
     title: str = Field(default="", max_length=200)
     language: str = Field(default="", max_length=16)
+    language_mode: str = Field(default="single", pattern=r"^(single|multi)$")
     speakers: int = Field(default=0, ge=0, le=20)
     auto_analyze: bool = False
     recording_pauses: list[RecordingPause] = Field(default_factory=list, max_length=1000)
@@ -77,6 +78,7 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
         status="uploaded",
         source="upload",
         language=payload.language,
+        language_mode=payload.language_mode,
         original_filename=display_name,
         speaker_count=payload.speakers,
         recording_pauses=json.dumps([pause.model_dump() for pause in payload.recording_pauses])

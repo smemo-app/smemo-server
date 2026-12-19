@@ -8,7 +8,8 @@ nur diese Protokolle – nicht die konkrete Implementierung.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from concurrent.futures import Future
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -20,10 +21,21 @@ class EngineError(RuntimeError):
 
 
 @dataclass(slots=True)
+class Word:
+    start: float
+    end: float
+    text: str
+
+
+@dataclass(slots=True)
 class TranscriptSegment:
     start: float
     end: float
     text: str
+    # Wort-Zeitstempel (optional; nur bei wort-genauer Zuordnung gefüllt).
+    words: list[Word] = field(default_factory=list)
+    # Erkannte Sprache des Abschnitts (nur im mehrsprachigen Modus gefüllt).
+    language: str = ""
 
 
 @dataclass(slots=True)
@@ -54,11 +66,28 @@ class STTEngine(Protocol):
         *,
         language: str | None = None,
         on_segment: Callable[[TranscriptSegment], None] | None = None,
+        word_timestamps: bool = False,
+        on_language: Callable[[str], None] | None = None,
     ) -> list[TranscriptSegment]:
-        """Transkribiert eine 16-kHz-mono-WAV-Datei."""
+        """Transkribiert eine 16-kHz-mono-WAV-Datei.
+
+        Mit ``word_timestamps=True`` füllt die Engine (falls unterstützt)
+        ``TranscriptSegment.words`` für die wort-genaue Sprecherzuordnung.
+
+        Mit ``language=None`` erkennt die Engine die Sprache selbst; erkennt sie
+        einen Code, meldet sie ihn einmalig über ``on_language`` (kostenlose
+        Sprach-Erkennung für den automatischen Einsprach-Modus).
+        """
 
     def detect_languages(self, wav_path: Path) -> dict[str, float]:
         """Sprachwahrscheinlichkeiten (Code -> 0..1); leer, wenn nicht verfügbar."""
+
+    def detect_language(self, samples: np.ndarray, sample_rate: int) -> str:
+        """Sprache eines kurzen Audioabschnitts (Code oder ``""``).
+
+        Wird für die mehrsprachige Erkennung je Abschnitt genutzt; die Engine
+        lädt dafür kein Audio von der Platte.
+        """
 
 
 @runtime_checkable
@@ -75,6 +104,15 @@ class DiarizationEngine(Protocol):
         num_speakers: int | None = None,
     ) -> list[DiarizationTurn]:
         """Teilt Audio in Sprecher-Turns (Zeiten in Sekunden)."""
+
+    def diarize_async(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        *,
+        num_speakers: int | None = None,
+    ) -> Future[list[DiarizationTurn]]:
+        """Nicht-blockierende Diarization (Future) für die STT-Überlappung."""
 
 
 @runtime_checkable

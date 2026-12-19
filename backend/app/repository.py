@@ -138,6 +138,12 @@ SESSION_FIELDS = {
     "original_filename",
     "capture_source",
     "speaker_count",
+    "speaker_mode",
+    "active_variant",
+    "processed_language",
+    "processed_speaker_count",
+    "language_mode",
+    "processed_language_mode",
     "favorite",
     "notes",
     "folder_id",
@@ -167,6 +173,7 @@ def create_session(
     source: str,
     session_id: str | None = None,
     language: str = "",
+    language_mode: str = "single",
     capture_source: str = "",
     live: bool = False,
     original_filename: str = "",
@@ -181,8 +188,8 @@ def create_session(
         INSERT INTO sessions (id, title, status, stage_message, error, language, source,
                               capture_source, live, speaker_count, duration_ms,
                               original_filename, diarization_used, user_id, recording_pauses,
-                              created_at, updated_at)
-        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)
+                              language_mode, created_at, updated_at)
+        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -196,6 +203,9 @@ def create_session(
             original_filename,
             user_id,
             _seal(db, "sessions", "recording_pauses", recording_pauses, owner_id=user_id),
+            "multi"
+            if (not language and str(language_mode or "single").lower() == "multi")
+            else "single",
             now,
             now,
         ),
@@ -463,11 +473,22 @@ def update_track(db: Database, track_id: str, **fields: Any) -> None:
 
 
 # --- Segmente ---------------------------------------------------------------
-def delete_segments(db: Database, session_id: str, *, partial_only: bool = False) -> None:
+def delete_segments(
+    db: Database,
+    session_id: str,
+    *,
+    partial_only: bool = False,
+    variant: str | None = None,
+) -> None:
+    """Segmente löschen – optional nur eine Variante (``fast``/``word``)."""
+    clauses = ["session_id = ?"]
+    params: list[Any] = [session_id]
     if partial_only:
-        db.execute("DELETE FROM segments WHERE session_id = ? AND is_partial = 1", (session_id,))
-    else:
-        db.execute("DELETE FROM segments WHERE session_id = ?", (session_id,))
+        clauses.append("is_partial = 1")
+    if variant is not None:
+        clauses.append("variant = ?")
+        params.append(str(variant))
+    db.execute(f"DELETE FROM segments WHERE {' AND '.join(clauses)}", tuple(params))
 
 
 def insert_segments(db: Database, session_id: str, rows: list[dict[str, Any]]) -> None:
@@ -477,8 +498,8 @@ def insert_segments(db: Database, session_id: str, rows: list[dict[str, Any]]) -
     db.execute_many(
         """
         INSERT INTO segments (session_id, track_id, start_ms, end_ms, text,
-                              speaker_key, speaker_label, is_partial)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                              speaker_key, speaker_label, is_partial, variant, language)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -496,6 +517,8 @@ def insert_segments(db: Database, session_id: str, rows: list[dict[str, Any]]) -
                     owner_id=owner,
                 ),
                 int(bool(row.get("is_partial", False))),
+                str(row.get("variant") or "fast"),
+                str(row.get("language") or ""),
             )
             for row in rows
         ],
@@ -507,13 +530,40 @@ def list_segments(
     session_id: str,
     *,
     include_partial: bool = False,
+    variant: str | None = None,
 ) -> list[dict[str, Any]]:
-    condition = "" if include_partial else " AND is_partial = 0"
+    """Segmente einer Session laden.
+
+    ``variant=None`` bedeutet: die **aktive** Variante der Session
+    (``sessions.active_variant``). Wird ``include_partial`` gesetzt (Live/
+    Aufnahme), entfällt der Variantenfilter, damit Vorschau-Zeilen sichtbar
+    bleiben.
+    """
+    if variant is None and not include_partial:
+        row = db.query_one("SELECT active_variant FROM sessions WHERE id = ?", (session_id,))
+        variant = str((row or {}).get("active_variant") or "fast") or "fast"
+    clauses = ["session_id = ?"]
+    params: list[Any] = [session_id]
+    if not include_partial:
+        clauses.append("is_partial = 0")
+    if variant is not None and not include_partial:
+        clauses.append("variant = ?")
+        params.append(str(variant))
     rows = db.query(
-        f"SELECT * FROM segments WHERE session_id = ?{condition} ORDER BY start_ms, end_ms",
-        (session_id,),
+        f"SELECT * FROM segments WHERE {' AND '.join(clauses)} ORDER BY start_ms, end_ms",
+        tuple(params),
     )
     return _open_rows(db, "segments", rows)
+
+
+def list_segment_variants(db: Database, session_id: str) -> list[str]:
+    """Berechnete Varianten einer Session (``fast``/``word``), die Zeilen haben."""
+    rows = db.query(
+        "SELECT DISTINCT variant FROM segments WHERE session_id = ? AND is_partial = 0"
+        " ORDER BY variant",
+        (session_id,),
+    )
+    return [str(row["variant"]) for row in rows]
 
 
 # --- Sprecher-Cluster -------------------------------------------------------

@@ -7,18 +7,53 @@
   <section class="panel">
     <div class="panel-head">
       <h1 id="session-title">{{ t("session.heading") }}</h1>
-      <div class="row">
+      <div class="row wrap">
         <span class="badge" id="session-status">…</span>
         <label class="inline-check" title="{{ t('session.speaker_count_title') }}">
           {{ t("session.speaker_hint") }}
           <input type="number" id="speaker-hint" min="0" max="20" step="1" placeholder="auto" />
         </label>
+        <label class="inline-check" title="{{ t('session.language_label') }}">
+          {{ t("session.language_label") }}
+          <select id="language-input">
+            <optgroup label="{{ t('index.lang_group_fixed') }}">
+              <option value="de">🇩🇪 Deutsch</option>
+              <option value="gsw">🇨🇭 Schweizerdeutsch (Mundart)</option>
+              <option value="en">🇬🇧 Englisch</option>
+              <option value="fr">🇫🇷 Französisch</option>
+              <option value="it">🇮🇹 Italienisch</option>
+              <option value="es">🇪🇸 Spanisch</option>
+              <option value="pt">🇵🇹 Portugiesisch</option>
+              <option value="nl">🇳🇱 Niederländisch</option>
+              <option value="pl">🇵🇱 Polnisch</option>
+              <option value="tr">🇹🇷 Türkisch</option>
+              <option value="ru">🇷🇺 Russisch</option>
+              <option value="uk">🇺🇦 Ukrainisch</option>
+              <option value="zh">🇨🇳 Chinesisch</option>
+              <option value="ja">🇯🇵 Japanisch</option>
+              <option value="ar">🇸🇦 Arabisch</option>
+            </optgroup>
+            <optgroup label="{{ t('index.lang_group_auto') }}">
+              <option value="auto:single" selected>🌐 {{ t("index.lang_auto_single") }}</option>
+              <option value="auto:multi">🌐 {{ t("index.lang_auto_multi") }}</option>
+            </optgroup>
+          </select>
+        </label>
         <button type="button" class="button ghost" id="reprocess-button" title="{{ t('session.reprocess_title') }}">{{ t("session.reprocess") }}</button>
+        <button type="button" class="button ghost" id="rediarize-button" title="{{ t('session.rediarize_title') }}">{{ t("session.rediarize") }}</button>
+        <button type="button" class="button ghost" id="voice-wizard-button" title="{{ t('session.wizard_open_title') }}">{{ t("session.wizard_open") }}</button>
         <button type="button" class="button" id="chat-ask" title="{{ t('session.chat_ask_title') }}">{{ t("session.chat_ask") }}</button>
         <button type="button" class="button danger" id="delete-button">{{ t("session.delete") }}</button>
       </div>
     </div>
     <p class="muted" id="session-meta"></p>
+
+    <div class="row wrap hidden" id="variant-bar">
+      <span class="muted">{{ t("session.variant_label") }}</span>
+      <div class="row" id="variant-switcher" role="group" aria-label="{{ t('session.variant_label') }}"></div>
+      <span class="badge" id="variant-badge"></span>
+      <span class="muted">{{ t("session.variant_hint") }}</span>
+    </div>
 
     <div id="progress-panel" class="progress-panel hidden" aria-live="polite">
       <div class="progress-head">

@@ -8,6 +8,10 @@
   const player = document.getElementById("audio-player");
   const trackSelect = document.getElementById("audio-track");
   const speakerInput = document.getElementById("speaker-hint");
+  const languageInput = document.getElementById("language-input");
+  // Merkt sich, ob der Nutzer die Sprachauswahl selbst geändert hat – dann darf
+  // das Polling die Auswahl nicht zurücksetzen (bis „Neu verarbeiten“).
+  let languageTouched = false;
   let pollTimer = null;
   let promptsLoaded = false;
   let playingUntil = null;
@@ -17,6 +21,19 @@
   let sourceOk = false;
   let lastData = null;
   let transcriptQuery = "";
+  const reprocessButton = document.getElementById("reprocess-button");
+  const rediarizeButton = document.getElementById("rediarize-button");
+  const wizardButton = document.getElementById("voice-wizard-button");
+  const variantBar = document.getElementById("variant-bar");
+  const variantSwitcher = document.getElementById("variant-switcher");
+  const variantBadge = document.getElementById("variant-badge");
+  // Neu verarbeiten ist nur sinnvoll, wenn sich Sprache oder Sprecherzahl
+  // gegenüber dem letzten Durchlauf geändert haben – Eingabe live prüfen.
+  if (speakerInput) {
+    speakerInput.addEventListener("input", function () {
+      if (lastData) updateActionButtons(lastData);
+    });
+  }
   // Ein-/Ausklappen bleibt auch nach einem Neuladen erhalten – pro Aufnahme
   // als Cookie (wie Sprache/Theme), siehe ``S.getCollapse``.
   const COLLAPSE_KEY = "transcript:" + sessionId;
@@ -316,15 +333,143 @@
   }
 
   const LANGUAGE_FLAGS = {
-    de: "🇩🇪", en: "🇬🇧", gsw: "🇨🇭", fr: "🇫🇷", es: "🇪🇸", it: "🇮🇹",
+    de: "🇩🇪", gsw: "🇨🇭", en: "🇬🇧", fr: "🇫🇷", it: "🇮🇹", es: "🇪🇸",
+    pt: "🇵🇹", nl: "🇳🇱", pl: "🇵🇱", tr: "🇹🇷", ru: "🇷🇺", uk: "🇺🇦",
+    zh: "🇨🇳", ja: "🇯🇵", ar: "🇸🇦",
   };
+
+  // Feste Sprachen für das Bestätigungs-Modal (gleiche Liste wie auf der Übersicht).
+  const FIXED_LANGUAGES = [
+    { code: "de", flag: "🇩🇪", label: "Deutsch" },
+    { code: "gsw", flag: "🇨🇭", label: "Schweizerdeutsch (Mundart)" },
+    { code: "en", flag: "🇬🇧", label: "Englisch" },
+    { code: "fr", flag: "🇫🇷", label: "Französisch" },
+    { code: "it", flag: "🇮🇹", label: "Italienisch" },
+    { code: "es", flag: "🇪🇸", label: "Spanisch" },
+    { code: "pt", flag: "🇵🇹", label: "Portugiesisch" },
+    { code: "nl", flag: "🇳🇱", label: "Niederländisch" },
+    { code: "pl", flag: "🇵🇱", label: "Polnisch" },
+    { code: "tr", flag: "🇹🇷", label: "Türkisch" },
+    { code: "ru", flag: "🇷🇺", label: "Russisch" },
+    { code: "uk", flag: "🇺🇦", label: "Ukrainisch" },
+    { code: "zh", flag: "🇨🇳", label: "Chinesisch" },
+    { code: "ja", flag: "🇯🇵", label: "Japanisch" },
+    { code: "ar", flag: "🇸🇦", label: "Arabisch" },
+  ];
+
+  // Select-Wert -> Backend-Felder (feste Codes sind immer einsprachig).
+  function parseLanguage(value) {
+    const text = String(value || "");
+    if (text === "auto:multi") return { language: "", mode: "multi" };
+    if (text.indexOf("auto:") === 0) return { language: "", mode: "single" };
+    return { language: text, mode: "single" };
+  }
+
+  // Wert der Auswahl aus der Session ableiten (Code hat Vorrang vor dem Modus).
+  function languageValueFromSession(session) {
+    const code = String((session && session.language) || "").trim().toLowerCase();
+    if (code) return code;
+    return (session && session.language_mode === "multi") ? "auto:multi" : "auto:single";
+  }
+
+  function selectedLanguage() {
+    return parseLanguage(languageInput ? languageInput.value : "");
+  }
+
+  // Kleines Sprach-Chip pro Abschnitt (nur im mehrsprachigen Modus sinnvoll).
+  function languageChip(code) {
+    const key = String(code || "").trim().toLowerCase();
+    if (!key) return null;
+    const flag = LANGUAGE_FLAGS[key] || "";
+    return S.el("span", {
+      class: "badge",
+      title: key.toUpperCase(),
+      text: (flag ? flag + " " : "") + key.toUpperCase(),
+    });
+  }
+
+  // Bestätigungs-Modal: Beim Umschalten auf „automatisch“ kann die Sprache
+  // direkt festgelegt werden (schneller). Ohne Auswahl bleibt es automatisch.
+  let languageModal = null;
+  let languageModalSelect = null;
+
+  function buildLanguageModal() {
+    if (languageModal) return;
+    languageModalSelect = S.el("select", {});
+    languageModalSelect.appendChild(S.el("option", {
+      value: "", text: S.t("lang.confirm_default", "Automatisch lassen"),
+    }));
+    FIXED_LANGUAGES.forEach(function (item) {
+      languageModalSelect.appendChild(S.el("option", {
+        value: item.code, text: item.flag + " " + item.label,
+      }));
+    });
+    const card = S.el("div", { class: "modal-card" },
+      S.el("header", { class: "modal-head" },
+        S.el("strong", { text: S.t("lang.confirm_title") })
+      ),
+      S.el("p", { class: "muted", text: S.t("lang.confirm_hint") }),
+      S.el("label", {}, S.t("session.language_label", "Sprache"), languageModalSelect),
+      S.el("div", { class: "row wrap mt-12" },
+        S.el("button", {
+          type: "button", class: "button primary", text: S.t("lang.confirm_use"),
+          onclick: function () {
+            const value = languageModalSelect.value;
+            if (value && languageInput) {
+              languageInput.value = value;
+              languageTouched = true;
+              if (lastData) updateActionButtons(lastData);
+            }
+            closeLanguageModal();
+          },
+        }),
+        S.el("button", {
+          type: "button", class: "button ghost", text: S.t("lang.confirm_keep"),
+          onclick: closeLanguageModal,
+        })
+      )
+    );
+    languageModal = S.el("div", {
+      class: "modal hidden", role: "dialog", "aria-modal": "true",
+    }, card);
+    languageModal.addEventListener("mousedown", function (event) {
+      if (event.target === languageModal) closeLanguageModal();
+    });
+    document.body.appendChild(languageModal);
+  }
+
+  function openLanguageModal() {
+    buildLanguageModal();
+    if (languageModalSelect) languageModalSelect.value = "";
+    languageModal.classList.remove("hidden");
+  }
+
+  function closeLanguageModal() {
+    if (languageModal) languageModal.classList.add("hidden");
+  }
+
+  if (languageInput) {
+    languageInput.addEventListener("change", function () {
+      languageTouched = true;
+      if (String(languageInput.value).indexOf("auto:") === 0) openLanguageModal();
+      if (lastData) updateActionButtons(lastData);
+    });
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && languageModal && !languageModal.classList.contains("hidden")) {
+      closeLanguageModal();
+    }
+  });
 
   function describeLanguage(session, report) {
     const info = report || {};
     const detected = session.detected_language || info.resolved || "";
     if (!detected) {
       const requested = session.language || "";
-      if (!requested) return "🌐 " + S.t("lang.auto");
+      if (!requested) {
+        const key = session.language_mode === "multi" ? "lang.auto_multi" : "lang.auto_single";
+        return "🌐 " + S.t(key, S.t("lang.auto"));
+      }
       return (LANGUAGE_FLAGS[requested] ? LANGUAGE_FLAGS[requested] + " " : "") + requested.toUpperCase();
     }
     let text = (LANGUAGE_FLAGS[detected] ? LANGUAGE_FLAGS[detected] + " " : "") + (info.label || detected.toUpperCase());
@@ -359,6 +504,11 @@
       speakerInput.value = session.speaker_count ? String(session.speaker_count) : "";
     }
 
+    // Sprachauswahl nur setzen, solange der Nutzer sie nicht selbst geändert hat.
+    if (languageInput && !languageTouched) {
+      languageInput.value = languageValueFromSession(session);
+    }
+
     const stageLine = document.getElementById("stage-line");
     if (stageLine) {
       stageLine.textContent = session.stage_message || "";
@@ -375,6 +525,7 @@
       link.href = "/api/sessions/" + sessionId + "/export?format=" + link.dataset.format;
     });
     document.getElementById("segment-count").textContent = (data.segments || []).length + " " + S.t("index.table_segments");
+    updateActionButtons(data);
   }
 
   const STAGE_ORDER = ["preparing", "transcribing", "diarizing", "analyzing", "completed"];
@@ -442,9 +593,12 @@
 
     title.textContent = headline;
     detail.textContent = subline;
-    percent.textContent = step === "analyzing" ? "…" : progress + " %";
+    // Diarisierung läuft jetzt parallel zur Transkription und hat keinen echten
+    // Prozentwert – daher animierter Balken + „…“ statt einer festen Zahl.
+    const indeterminate = step === "analyzing" || step === "diarizing" || status === "capturing";
+    percent.textContent = indeterminate ? "…" : progress + " %";
 
-    if (step === "analyzing" || status === "capturing") {
+    if (indeterminate) {
       bar.classList.add("indeterminate");
       fill.style.width = "100%";
     } else {
@@ -470,6 +624,7 @@
         label: cluster.label,
         clusterId: cluster.id,
         profileId: cluster.profile_id,
+        personId: cluster.person_id,
         suggestion: cluster.suggested_profile_id,
         sampleMs: cluster.voice_sample_ms,
         duration: 0,
@@ -737,7 +892,13 @@
         } catch (error) { S.toast(error.message, "error"); }
       });
 
-      row.append(playButton, time, select, highlightedText(segment.text));
+      row.append(playButton, time, select);
+      // Im mehrsprachigen Modus die erkannte Sprache je Abschnitt zeigen.
+      if (data.session.language_mode === "multi" && segment.language) {
+        const chip = languageChip(segment.language);
+        if (chip) row.appendChild(chip);
+      }
+      row.append(highlightedText(segment.text));
       if (segment === target) row.classList.add("source-target");
       container.appendChild(row);
     });
@@ -1006,6 +1167,411 @@
     }
   }
 
+  // --- Verbesserte Sprechererkennung: Aktionen, Varianten, Assistent -------
+
+  function normalizeLang(value) {
+    return String(value || "").trim().toLowerCase();
+  }
+
+  function hasTranscript(data) {
+    return ((data && data.variants) || []).length > 0;
+  }
+
+  // Drei Aktionen im Kopf: „Neu verarbeiten“ (inkl. STT) nur bei geänderter
+  // Sprache/Sprecherzahl, „Sprecher neu berechnen“ (schnell/wort-genau) und der
+  // Assistent „Stimmen erkennen“. Zustände hängen von den geladenen Daten ab.
+  function updateActionButtons(data) {
+    const session = (data && data.session) || {};
+    const variants = (data && data.variants) || [];
+    const active = S.isActive(session.status);
+    const speakers = speakerIndex(data || {});
+    const processedSpeakers = Number(session.processed_speaker_count || 0);
+    const currentSpeakers = speakerHintValue();
+    const chosen = selectedLanguage();
+    const processedMode = session.processed_language_mode || "single";
+    const langChanged = normalizeLang(chosen.language) !== normalizeLang(session.processed_language);
+    const modeChanged = chosen.mode !== processedMode;
+    const speakersChanged = currentSpeakers !== processedSpeakers;
+    const changed = langChanged || modeChanged || speakersChanged;
+
+    if (reprocessButton) {
+      reprocessButton.disabled = !changed || active;
+      reprocessButton.title = changed
+        ? S.t("session.reprocess_title")
+        : S.t("session.reprocess_unchanged");
+    }
+
+    if (rediarizeButton) {
+      // Wort-genaue Variante kann noch erzeugt werden, wenn zuletzt schnell
+      // gerechnet wurde und die wort-genaue Variante fehlt.
+      const improved = session.speaker_mode === "fast" && variants.indexOf("word") === -1;
+      rediarizeButton.textContent = improved
+        ? S.t("session.rediarize_improved")
+        : S.t("session.rediarize");
+      rediarizeButton.title = improved
+        ? S.t("session.rediarize_improved_title")
+        : S.t("session.rediarize_title");
+      rediarizeButton.disabled = !hasTranscript(data) || active;
+    }
+
+    if (wizardButton) {
+      wizardButton.disabled = speakers.length === 0;
+    }
+
+    renderVariantSwitcher(data);
+  }
+
+  // Umschalter „Schnell“ / „Wort-genau“ – nur sichtbar, wenn beide Varianten
+  // vorliegen. Das Umschalten ändert ausschließlich die Anzeige.
+  function renderVariantSwitcher(data) {
+    if (!variantBar || !variantSwitcher) return;
+    const variants = (data && data.variants) || [];
+    const hasBoth = variants.indexOf("fast") !== -1 && variants.indexOf("word") !== -1;
+    variantBar.classList.toggle("hidden", !hasBoth);
+    if (!hasBoth) return;
+    const active = (data.session && data.session.active_variant) || "fast";
+    variantSwitcher.replaceChildren();
+    [
+      { value: "fast", label: S.t("session.variant_fast") },
+      { value: "word", label: S.t("session.variant_word") },
+    ].forEach(function (item) {
+      const button = S.el("button", {
+        type: "button",
+        class: "button " + (item.value === active ? "primary" : "ghost"),
+        text: item.label,
+        onclick: function () { switchVariant(item.value); },
+      });
+      button.disabled = item.value === active;
+      variantSwitcher.appendChild(button);
+    });
+    if (variantBadge) {
+      const mode = active === "word" ? S.t("session.variant_word") : S.t("session.variant_fast");
+      variantBadge.textContent = S.t("session.variant_mode").replace("{mode}", mode);
+    }
+  }
+
+  async function switchVariant(variant) {
+    if (!lastData) return;
+    const current = (lastData.session && lastData.session.active_variant) || "fast";
+    if (variant === current) return;
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId, { active_variant: variant }, "PATCH");
+      S.toast(S.t("session.variant_switched"), "ok");
+      load();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  // --- Assistent „Stimmen erkennen“ ---------------------------------------
+
+  let wizardNode = null;
+  let wizardBody = null;
+  let wizardProgress = null;
+  let wizardBack = null;
+  let wizardNext = null;
+  let wizardOpen = false;
+  let wizardStep = "speaker";
+  let wizardIndex = 0;
+  let wizardSpeakers = [];
+  let wizardProfiles = [];
+  let wizardPeople = null;
+  let wizardFields = {};
+  let wizardNamedKeys = {};
+
+  function buildWizard() {
+    if (wizardNode) return;
+    const closeButton = S.el("button", {
+      type: "button", class: "button ghost", text: S.t("common.close"),
+      onclick: closeWizard,
+    });
+    wizardProgress = S.el("p", { class: "muted" });
+    wizardBody = S.el("div", { class: "form" });
+    wizardBack = S.el("button", {
+      type: "button", class: "button ghost", text: S.t("common.back"),
+      onclick: wizardGoBack,
+    });
+    wizardNext = S.el("button", {
+      type: "button", class: "button primary", text: S.t("common.next"),
+      onclick: wizardGoNext,
+    });
+    const card = S.el("div", { class: "modal-card" },
+      S.el("header", { class: "modal-head" },
+        S.el("strong", { id: "voice-wizard-title", text: S.t("session.wizard_title") }),
+        closeButton
+      ),
+      S.el("p", { class: "muted", text: S.t("session.wizard_hint") }),
+      wizardProgress,
+      wizardBody,
+      S.el("div", { class: "row wrap mt-12" }, wizardBack, wizardNext)
+    );
+    wizardNode = S.el("div", {
+      class: "modal hidden",
+      id: "voice-wizard",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-labelledby": "voice-wizard-title",
+    }, card);
+    // Klick auf den Hintergrund schließt den Assistenten.
+    wizardNode.addEventListener("mousedown", function (event) {
+      if (event.target === wizardNode) closeWizard();
+    });
+    document.body.appendChild(wizardNode);
+  }
+
+  async function openWizard() {
+    buildWizard();
+    if (!lastData) return;
+    if (!speakerIndex(lastData).length) {
+      S.toast(S.t("session.wizard_none"), "error");
+      return;
+    }
+    wizardOpen = true;
+    wizardStep = "speaker";
+    wizardIndex = 0;
+    wizardNamedKeys = {};
+    wizardFields = {};
+    wizardNode.classList.remove("hidden");
+    wizardProgress.textContent = "";
+    wizardBody.replaceChildren(S.el("p", { class: "muted", text: S.t("common.loading") }));
+    wizardBack.disabled = true;
+    wizardNext.disabled = true;
+    // Profile und Personen sind optional; bei fehlenden Rechten (Personen sind
+    // admin-only) wird das jeweilige Feld einfach weggelassen.
+    try {
+      const profilesData = await S.api("/api/profiles");
+      wizardProfiles = profilesData.profiles || [];
+    } catch (error) {
+      wizardProfiles = [];
+    }
+    try {
+      const peopleData = await S.api("/api/people");
+      wizardPeople = peopleData.people || [];
+    } catch (error) {
+      wizardPeople = null;
+    }
+    wizardNext.disabled = false;
+    if (wizardOpen) renderWizard();
+  }
+
+  function closeWizard() {
+    if (!wizardOpen && wizardNode && wizardNode.classList.contains("hidden")) return;
+    wizardOpen = false;
+    wizardStep = "speaker";
+    stopPlayback();
+    if (wizardNode) wizardNode.classList.add("hidden");
+    if (wizardBody) wizardBody.replaceChildren();
+  }
+
+  function renderWizard() {
+    if (!wizardOpen) return;
+    wizardStep = "speaker";
+    wizardSpeakers = speakerIndex(lastData || {});
+    if (!wizardSpeakers.length) {
+      showWizardSummary();
+      return;
+    }
+    if (wizardIndex >= wizardSpeakers.length) wizardIndex = wizardSpeakers.length - 1;
+    if (wizardIndex < 0) wizardIndex = 0;
+    const speaker = wizardSpeakers[wizardIndex];
+    wizardProgress.textContent = S.t("session.wizard_progress")
+      .replace("{index}", wizardIndex + 1)
+      .replace("{total}", wizardSpeakers.length);
+    const nodes = buildWizardFields(speaker);
+    wizardBody.replaceChildren();
+    nodes.forEach(function (node) { wizardBody.appendChild(node); });
+    wizardBack.disabled = wizardIndex <= 0;
+    wizardNext.textContent = S.t("common.next");
+  }
+
+  function buildWizardFields(speaker) {
+    wizardFields = {};
+
+    const nameInput = S.el("input", {
+      type: "text", value: speaker.label || "", maxlength: "80",
+      placeholder: S.t("session.wizard_name_placeholder"),
+    });
+    wizardFields.name = nameInput;
+
+    const profileSelect = S.el("select", {});
+    profileSelect.appendChild(S.el("option", { value: "", text: S.t("session.wizard_profile_none") }));
+    wizardProfiles.forEach(function (profile) {
+      profileSelect.appendChild(S.el("option", { value: profile.id, text: profile.name }));
+    });
+    if (speaker.profileId) profileSelect.value = speaker.profileId;
+    wizardFields.profile = profileSelect;
+
+    const nodes = [
+      S.el("label", {}, S.t("session.wizard_name_label"), nameInput),
+      S.el("label", {}, S.t("session.wizard_profile_label"), profileSelect),
+    ];
+
+    // Personenzuordnung nur, wenn die Personen-API erreichbar ist (admin-only).
+    if (wizardPeople) {
+      const personSelect = S.el("select", {});
+      personSelect.appendChild(S.el("option", { value: "", text: S.t("session.wizard_person_none") }));
+      wizardPeople.forEach(function (person) {
+        personSelect.appendChild(S.el("option", {
+          value: person.id, text: person.name || S.t("people.unnamed"),
+        }));
+      });
+      if (speaker.personId) personSelect.value = speaker.personId;
+      wizardFields.person = personSelect;
+      nodes.push(S.el("label", {}, S.t("session.wizard_person_label"), personSelect));
+    }
+
+    const remember = S.el("input", { type: "checkbox" });
+    remember.disabled = !speaker.hasEmbedding || (speaker.sampleMs != null && speaker.sampleMs < 1500);
+    wizardFields.remember = remember;
+    nodes.push(S.el("label", { class: "checkbox-label" },
+      remember, S.el("span", { text: S.t("session.wizard_remember") })));
+
+    const others = wizardSpeakers.filter(function (item) { return item.key !== speaker.key; });
+    const mergeSelect = S.el("select", {});
+    mergeSelect.appendChild(S.el("option", { value: "", text: S.t("session.wizard_merge_none") }));
+    others.forEach(function (other) {
+      mergeSelect.appendChild(S.el("option", {
+        value: other.clusterId, text: "… " + (other.label || ""),
+      }));
+    });
+    mergeSelect.disabled = others.length === 0;
+    wizardFields.merge = mergeSelect;
+    nodes.push(S.el("label", {}, S.t("session.wizard_merge_label"), mergeSelect));
+
+    const playButton = S.el("button", {
+      type: "button", class: "button ghost", text: "▶ " + S.t("session.wizard_play"),
+      onclick: function () { playSpeakerSample(speaker, playButton); },
+    });
+    nodes.unshift(playButton);
+
+    return nodes;
+  }
+
+  function playSpeakerSample(speaker, button) {
+    const segments = (lastData && lastData.segments) || [];
+    let best = null;
+    segments.forEach(function (segment) {
+      if (segment.speaker_key !== speaker.key) return;
+      const length = (segment.end_ms || segment.start_ms) - segment.start_ms;
+      if (!best || length > best.length) best = { segment: segment, length: length };
+    });
+    if (!best) {
+      S.toast(S.t("session.wizard_no_sample"), "error");
+      return;
+    }
+    playRange(best.segment.start_ms, best.segment.end_ms, button, best.segment.track_id, speaker.key);
+  }
+
+  function readWizardFields() {
+    return {
+      name: wizardFields.name ? wizardFields.name.value.trim() : "",
+      remember: wizardFields.remember ? wizardFields.remember.checked : false,
+      profileId: wizardFields.profile && wizardFields.profile.value ? wizardFields.profile.value : null,
+      personId: wizardFields.person && wizardFields.person.value ? wizardFields.person.value : null,
+      mergeId: wizardFields.merge && wizardFields.merge.value ? wizardFields.merge.value : null,
+    };
+  }
+
+  async function wizardGoNext() {
+    if (wizardStep === "summary") {
+      closeWizard();
+      load();
+      return;
+    }
+    const speaker = wizardSpeakers[wizardIndex];
+    if (!speaker) {
+      showWizardSummary();
+      return;
+    }
+    const fields = readWizardFields();
+
+    // Zusammenführen hat Vorrang: Quellstimme verschwindet danach.
+    if (fields.mergeId) {
+      const target = wizardSpeakers.filter(function (item) { return item.clusterId === fields.mergeId; })[0];
+      if (target && window.confirm(S.t("session.wizard_merge_confirm").replace("{name}", target.label || ""))) {
+        try {
+          await S.jsonPost("/api/sessions/" + sessionId + "/speakers/merge", {
+            source_cluster_id: speaker.clusterId,
+            target_cluster_id: target.clusterId,
+          });
+          S.toast(S.t("session.merged"), "ok");
+          await load();
+          renderWizard();
+        } catch (error) {
+          S.toast(error.message, "error");
+        }
+      }
+      return;
+    }
+
+    // Namen speichern (leere Eingabe wird übersprungen).
+    let changed = false;
+    if (fields.name) {
+      try {
+        await S.jsonPost("/api/sessions/" + sessionId + "/speakers/" + speaker.clusterId, {
+          label: fields.name,
+          remember: fields.remember,
+          profile_id: fields.profileId,
+        }, "PATCH");
+        wizardNamedKeys[speaker.key] = true;
+        changed = true;
+      } catch (error) {
+        S.toast(error.message, "error");
+        return;
+      }
+    }
+
+    // Personen-Zuordnung über den eigenen Endpunkt (nutzt den cluster_key).
+    if (wizardPeople && fields.personId !== (speaker.personId || null)) {
+      try {
+        await S.jsonPost(
+          "/api/sessions/" + sessionId + "/clusters/" + encodeURIComponent(speaker.key) + "/person",
+          { person_id: fields.personId }
+        );
+        changed = true;
+      } catch (error) {
+        S.toast(error.message, "error");
+      }
+    }
+
+    // Nach jeder Änderung die Seite nachladen (Zustand konsistent halten).
+    if (changed) await load();
+    wizardSpeakers = speakerIndex(lastData || {});
+    wizardIndex += 1;
+    if (wizardIndex >= wizardSpeakers.length) showWizardSummary();
+    else renderWizard();
+  }
+
+  function wizardGoBack() {
+    if (wizardStep === "summary") {
+      wizardStep = "speaker";
+      wizardIndex = Math.max(0, wizardSpeakers.length - 1);
+      renderWizard();
+      return;
+    }
+    if (wizardIndex > 0) {
+      wizardIndex -= 1;
+      renderWizard();
+    }
+  }
+
+  function showWizardSummary() {
+    wizardStep = "summary";
+    const named = Object.keys(wizardNamedKeys).length;
+    wizardProgress.textContent = "";
+    wizardBody.replaceChildren(
+      S.el("p", { class: "muted", text: S.t("session.wizard_summary").replace("{count}", named) })
+    );
+    wizardBack.disabled = wizardSpeakers.length === 0;
+    wizardNext.textContent = S.t("session.wizard_done");
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && wizardOpen) closeWizard();
+  });
+
+  if (wizardButton) wizardButton.addEventListener("click", openWizard);
+
   document.getElementById("analysis-form").addEventListener("submit", async function (event) {
     event.preventDefault();
     const select = document.getElementById("analysis-template");
@@ -1028,15 +1594,37 @@
     }
   });
 
-  document.getElementById("reprocess-button").addEventListener("click", async function () {
+  reprocessButton.addEventListener("click", async function () {
     const speakers = speakerHintValue();
+    const chosen = selectedLanguage();
     const question = speakers > 0
       ? S.t("session.reprocess_confirm_count").replace("{count}", speakers)
       : S.t("session.reprocess_confirm_auto");
     if (!window.confirm(question)) return;
     try {
-      await S.jsonPost("/api/sessions/" + sessionId + "/reprocess", { speakers: speakers });
+      await S.jsonPost("/api/sessions/" + sessionId + "/reprocess", {
+        speakers: speakers,
+        language: chosen.language,
+        language_mode: chosen.mode,
+      });
+      // Auswahl ist verarbeitet – die Anzeige folgt wieder dem Server.
+      languageTouched = false;
       S.toast(S.t("session.reprocess_started"), "ok");
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
+  });
+
+  // Sprecher neu berechnen – ohne erneute Transkription. Fehlt die wort-genaue
+  // Variante, wird sie einmalig miterzeugt (word_alignment).
+  rediarizeButton.addEventListener("click", async function () {
+    const speakers = speakerHintValue();
+    const data = lastData || {};
+    const variants = data.variants || [];
+    const improved = (data.session || {}).speaker_mode === "fast" && variants.indexOf("word") === -1;
+    const body = improved ? { speakers: speakers, word_alignment: true } : { speakers: speakers };
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId + "/rediarize", body);
+      S.toast(S.t(improved ? "session.rediarize_improved_started" : "session.rediarize_started"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   });

@@ -19,13 +19,27 @@
       </label>
       <label>{{ t("index.language") }}
         <select id="language-input" name="language">
-          <option value="">🌐 {{ t("lang.auto") }}</option>
-          <option value="de">🇩🇪 Deutsch</option>
-          <option value="gsw">🇨🇭 Schweizerdeutsch (Mundart)</option>
-          <option value="en">🇬🇧 English</option>
-          <option value="fr">🇫🇷 Français</option>
-          <option value="es">🇪🇸 Español</option>
-          <option value="it">🇮🇹 Italiano</option>
+          <optgroup label="{{ t('index.lang_group_fixed') }}">
+            <option value="de">🇩🇪 Deutsch</option>
+            <option value="gsw">🇨🇭 Schweizerdeutsch (Mundart)</option>
+            <option value="en">🇬🇧 Englisch</option>
+            <option value="fr">🇫🇷 Französisch</option>
+            <option value="it">🇮🇹 Italienisch</option>
+            <option value="es">🇪🇸 Spanisch</option>
+            <option value="pt">🇵🇹 Portugiesisch</option>
+            <option value="nl">🇳🇱 Niederländisch</option>
+            <option value="pl">🇵🇱 Polnisch</option>
+            <option value="tr">🇹🇷 Türkisch</option>
+            <option value="ru">🇷🇺 Russisch</option>
+            <option value="uk">🇺🇦 Ukrainisch</option>
+            <option value="zh">🇨🇳 Chinesisch</option>
+            <option value="ja">🇯🇵 Japanisch</option>
+            <option value="ar">🇸🇦 Arabisch</option>
+          </optgroup>
+          <optgroup label="{{ t('index.lang_group_auto') }}">
+            <option value="auto:single" selected>🌐 {{ t("index.lang_auto_single") }}</option>
+            <option value="auto:multi">🌐 {{ t("index.lang_auto_multi") }}</option>
+          </optgroup>
         </select>
       </label>
       <label>{{ t("index.speakers") }}

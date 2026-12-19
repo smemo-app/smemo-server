@@ -7,6 +7,8 @@ weiter und vergibt einen Sammel-Sprecher.
 
 from __future__ import annotations
 
+from concurrent.futures import Future
+
 import numpy as np
 
 from .base import DiarizationTurn, EngineStatus
@@ -35,6 +37,17 @@ class NoDiarization:
             return []
         duration = size / float(max(1, sample_rate))
         return [DiarizationTurn(start=0.0, end=round(duration, 3), speaker="S1")]
+
+    def diarize_async(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        *,
+        num_speakers: int | None = None,
+    ) -> Future[list[DiarizationTurn]]:
+        future: Future[list[DiarizationTurn]] = Future()
+        future.set_result(self.diarize(samples, sample_rate, num_speakers=num_speakers))
+        return future
 
 
 class NoEmbedding:

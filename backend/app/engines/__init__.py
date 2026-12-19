@@ -19,6 +19,7 @@ from .base import (
     SpeakerEmbeddingEngine,
     STTEngine,
     TranscriptSegment,
+    Word,
 )
 from .diar_none import NoDiarization, NoEmbedding
 from .diar_sherpa import SherpaDiarization, SherpaEmbedding
@@ -97,5 +98,6 @@ __all__ = [
     "STTEngine",
     "SpeakerEmbeddingEngine",
     "TranscriptSegment",
+    "Word",
     "build_engines",
 ]

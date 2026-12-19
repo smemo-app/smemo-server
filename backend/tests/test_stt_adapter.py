@@ -121,3 +121,44 @@ def test_transcribe_rejects_empty_audio(settings, tmp_path, fake_faster_whisper)
 
     with pytest.raises(EngineError):
         engine.transcribe(empty)
+
+
+def test_transcribe_reports_detected_language(
+    tmp_path, wav_bytes, fake_faster_whisper
+) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        models_dir=tmp_path / "models",
+        stt_engine="faster_whisper",
+        whisper_language="",
+        whisper_download_root=tmp_path / "models" / "whisper",
+    )
+    wav = tmp_path / "auto.wav"
+    wav.write_bytes(wav_bytes(2.0))
+    engine = FasterWhisperSTT(settings)
+    engine._model = _RecordingModel()
+
+    codes: list[str] = []
+    engine.transcribe(wav, on_language=codes.append)
+    assert codes == ["de"]
+
+
+class _LanguageModel:
+    """Fake-Modell mit ``detect_language`` (Rückgabeform wie faster-whisper)."""
+
+    def detect_language(self, audio=None, **kwargs):
+        return ("fr", 0.9, {"fr": 0.9, "en": 0.1})
+
+
+def test_detect_language_on_audio_slice(tmp_path, fake_faster_whisper) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        models_dir=tmp_path / "models",
+        stt_engine="faster_whisper",
+        whisper_download_root=tmp_path / "models" / "whisper",
+    )
+    engine = FasterWhisperSTT(settings)
+    engine._model = _LanguageModel()
+
+    code = engine.detect_language(np.zeros(16_000, dtype=np.float32), 16_000)
+    assert code == "fr"

@@ -469,11 +469,25 @@ deaktiviert – Mikrofon und Ausgänge funktionieren unverändert.
 
 ### Sprachen & Schweizerdeutsch
 
-Jede Aufnahme – live **und** als Upload – bekommt einen Sprachbericht:
+Die Sprachauswahl hat drei Möglichkeiten:
 
-* **Automatische Erkennung**: bis zu drei 30-s-Fenster je Spur (Anfang/Mitte/Ende)
-  werden geprüft. Die Session-Seite zeigt z. B.
-  „Sprache: Englisch – Englisch 93 %, Deutsch 4 %“.
+* **Feste Sprache** (z. B. Deutsch, Englisch, Französisch …): Die Sprache wird
+  gesetzt und es läuft **keine** Erkennung – das ist der schnellste Weg.
+* **Automatisch erkennen – einsprachig**: Die Sprache wird aus den ersten Sätzen
+  bestimmt (Whisper liefert sie beim Transkribieren ohnehin) und wie eine manuelle
+  Auswahl gesetzt. Für einsprachige Aufnahmen die richtige Wahl.
+* **Automatisch erkennen – mehrsprachig**: Die Sprache wird **je Abschnitt** erkannt
+  und im Transkript neben jeder Zeile angezeigt – für Gespräche, in denen die Sprache
+  wechselt. Das dauert deutlich länger; nach 3 Stunden
+  (`SMEMO_LANGUAGE_MULTILINGUAL_MAX_MINUTES`, Default 180) wird abgebrochen und die
+  restlichen Abschnitte fallen auf die dominante Sprache zurück.
+
+Wird eine Auto-Variante gewählt, weist Smemo darauf hin, dass eine feste Sprache
+schneller ist, und bietet die direkte Sprachwahl an.
+
+* **Sprachbericht**: Jede Aufnahme bekommt einen Bericht, z. B.
+  „Sprache: Englisch – Englisch 93 %, Deutsch 4 %“. Bei fester Sprache entfällt die
+  Audio-Erkennung; der Bericht zeigt dann die gewählte Sprache.
 * **Schweizerdeutsch**: Whisper kennt keinen eigenen Code dafür. Smemo nutzt `de` +
   Mundart-Prompt für die Transkription und erkennt den Dialekt an typischen
   Wortmarkern (`nöd`, `isch`, `gsi`, `öppis`, `chunnt`, `hüt`, …). Anzeige dann:

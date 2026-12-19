@@ -43,6 +43,8 @@ class SessionPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     favorite: bool | None = None
     notes: str | None = Field(default=None, max_length=20_000)
+    # Angezeigte Sprecher-Variante: schnell (segmentgenau) oder wort-genau.
+    active_variant: str | None = Field(default=None, pattern=r"^(fast|word)$")
 
 
 class SpeakerPatch(BaseModel):
@@ -67,6 +69,15 @@ class ReprocessRequest(BaseModel):
     speakers: int | None = Field(default=None, ge=0, le=20)
     # Neue Sprachvorgabe (leer/„auto“ = automatisch erkennen, z. B. „gsw“).
     language: str | None = Field(default=None, max_length=16)
+    # Automatik-Modus: einsprachig (schnell) oder mehrsprachig (je Abschnitt).
+    language_mode: str | None = Field(default=None, pattern=r"^(single|multi)$")
+
+
+class RediarizeRequest(BaseModel):
+    # Neue Vorgabe für die Sprecherzahl (0 = automatisch erkennen).
+    speakers: int | None = Field(default=None, ge=0, le=20)
+    # Wort-genaue Zuordnung erzwingen (einmaliger Wort-Zeitstempel-Lauf).
+    word_alignment: bool = False
 
 
 def _language_report(session: dict[str, Any]) -> dict[str, Any]:
@@ -83,6 +94,14 @@ def _language_report(session: dict[str, Any]) -> dict[str, Any]:
 
 def _clamp_speakers(value: int) -> int:
     return max(0, min(20, int(value or 0)))
+
+
+def _variant_exists(db: Any, session_id: str, variant: str) -> bool:
+    row = db.query_one(
+        "SELECT 1 AS ok FROM segments WHERE session_id = ? AND variant = ? AND is_partial = 0 LIMIT 1",
+        (session_id, str(variant)),
+    )
+    return row is not None
 
 
 def _ensure_mix(storage: Any, session_id: str, rows: list[dict]) -> Path:
@@ -155,6 +174,7 @@ def session_detail(request: Request, session_id: str) -> dict:
         "segments": segments,
         "clusters": repo.list_clusters(ctx.db, session_id),
         "analyses": repo.list_analyses(ctx.db, session_id),
+        "variants": repo.list_segment_variants(ctx.db, session_id),
     }
 
 
@@ -262,6 +282,7 @@ async def create_session(
     file: UploadFile = File(...),
     title: str = Form(""),
     language: str = Form(""),
+    language_mode: str = Form("single"),
     auto_analyze: bool = Form(False),
     speakers: int = Form(0),
 ) -> dict:
@@ -276,6 +297,7 @@ async def create_session(
         status="uploaded",
         source="upload",
         language=normalize_language(language),
+        language_mode=language_mode,
         original_filename=display_name,
         speaker_count=_clamp_speakers(speakers),
         user_id=session_owner_id(request),
@@ -327,6 +349,14 @@ async def patch_session(request: Request, session_id: str, payload: SessionPatch
         fields["favorite"] = int(payload.favorite)
     if payload.notes is not None:
         fields["notes"] = payload.notes
+    if payload.active_variant is not None:
+        # Nur umschalten, wenn diese Variante auch tatsächlich vorliegt.
+        if not _variant_exists(context(request).db, session_id, payload.active_variant):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail="Diese Sprecher-Variante ist noch nicht berechnet.",
+            )
+        fields["active_variant"] = payload.active_variant
     if fields:
         repo.update_session(context(request).db, session_id, **fields)
     if "title" in fields and fields["title"] != str(session.get("title") or ""):
@@ -357,36 +387,128 @@ async def reprocess(
     ctx = context(request)
     if session["status"] in ACTIVE_STATUSES:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="Session wird bereits verarbeitet.")
+    processed_language = str(session.get("processed_language") or "")
+    processed_speakers = int(session.get("processed_speaker_count") or 0)
+    processed_mode = str(session.get("processed_language_mode") or "")
+    new_language: str | None = None
+    new_speakers: int | None = None
+    new_mode: str | None = None
     if payload is not None and payload.speakers is not None:
-        repo.update_session(
-            ctx.db, session_id, speaker_count=_clamp_speakers(payload.speakers)
-        )
+        new_speakers = _clamp_speakers(payload.speakers)
+        repo.update_session(ctx.db, session_id, speaker_count=new_speakers)
         repo.add_event(
             ctx.db,
             session_id,
             "Sprecher-Vorgabe geändert: "
-            + ("automatisch." if payload.speakers == 0 else f"{payload.speakers} Sprecher."),
+            + ("automatisch." if new_speakers == 0 else f"{new_speakers} Sprecher."),
         )
     if payload is not None and payload.language is not None:
-        normalized = normalize_language(payload.language)
-        repo.update_session(ctx.db, session_id, language=normalized)
+        new_language = normalize_language(payload.language)
+        repo.update_session(ctx.db, session_id, language=new_language)
         repo.add_event(
             ctx.db,
             session_id,
             "Sprache geändert: "
-            + (label(normalized) if normalized else "automatisch erkennen")
+            + (label(new_language) if new_language else "automatisch erkennen")
             + ".",
         )
-    repo.delete_segments(ctx.db, session_id)
+    if payload is not None and payload.language_mode is not None:
+        new_mode = "multi" if payload.language_mode == "multi" else "single"
+        # Eine feste Sprache ist immer einsprachig.
+        if new_language:
+            new_mode = "single"
+        elif new_mode == "multi" and new_language is None:
+            # Mehrsprachig ist immer automatisch: eine feste Sprache wird gelöst.
+            repo.update_session(ctx.db, session_id, language="")
+            new_language = ""
+        repo.update_session(ctx.db, session_id, language_mode=new_mode)
+        repo.add_event(
+            ctx.db,
+            session_id,
+            "Sprach-Erkennung: "
+            + ("mehrsprachig (je Abschnitt)." if new_mode == "multi" else "einsprachig (automatisch)."),
+        )
+    elif new_language:
+        # Feste Sprache -> Einsprach-Modus.
+        new_mode = "single"
+        repo.update_session(ctx.db, session_id, language_mode="single")
+
+    has_transcript = _variant_exists(ctx.db, session_id, "fast") or _variant_exists(
+        ctx.db, session_id, "word"
+    )
+    # Sprachwechsel/Moduswechsel erfordern eine neue Transkription (STT). Ist nur
+    # die Sprecherzahl betroffen, reicht die schnelle Neuberechnung ohne STT.
+    language_changed = new_language is not None and new_language != processed_language
+    mode_changed = new_mode is not None and new_mode != (processed_mode or "single")
+    full_run = (not has_transcript) or language_changed or mode_changed
+
+    if full_run:
+        # Bei Sprachwechsel ist der alte Text in der falschen Sprache -> verwerfen.
+        if language_changed:
+            repo.delete_segments(ctx.db, session_id)
+        repo.update_session(
+            ctx.db,
+            session_id,
+            status="queued",
+            stage_message="Erneute Verarbeitung eingeplant ...",
+            error="",
+            progress=1,
+        )
+        ctx.runner.start(session_id)
+    else:
+        hint = new_speakers if new_speakers is not None else processed_speakers
+        repo.update_session(
+            ctx.db,
+            session_id,
+            status="queued",
+            stage_message="Sprecher werden neu berechnet ...",
+            error="",
+            progress=1,
+        )
+        ctx.runner.start_speakers_only(session_id, speaker_hint=hint)
+    return session_detail(request, session_id)
+
+
+@router.post("/{session_id}/rediarize", status_code=status.HTTP_202_ACCEPTED)
+async def rediarize(
+    request: Request, session_id: str, payload: RediarizeRequest | None = None
+) -> dict:
+    """Sprecher neu berechnen – ohne das Transkript neu zu transkribieren.
+
+    ``word_alignment=true`` erzwingt einmalig die wort-genaue Variante (mit
+    Wort-Zeitstempeln); das bisherige Ergebnis bleibt erhalten und umschaltbar.
+    """
+    session = _require_session(request, session_id)
+    ctx = context(request)
+    if session["status"] in ACTIVE_STATUSES:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Session wird bereits verarbeitet.")
+    if not (_variant_exists(ctx.db, session_id, "fast") or _variant_exists(ctx.db, session_id, "word")):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Noch kein Transkript vorhanden – bitte zuerst verarbeiten.",
+        )
+    options = payload or RediarizeRequest()
+    hint: int | None = None
+    if options.speakers is not None:
+        hint = _clamp_speakers(options.speakers)
+        repo.update_session(ctx.db, session_id, speaker_count=hint)
+        repo.add_event(
+            ctx.db,
+            session_id,
+            "Sprecher-Vorgabe geändert: "
+            + ("automatisch." if hint == 0 else f"{hint} Sprecher."),
+        )
     repo.update_session(
         ctx.db,
         session_id,
         status="queued",
-        stage_message="Erneute Verarbeitung eingeplant ...",
+        stage_message="Sprecher werden neu berechnet ...",
         error="",
         progress=1,
     )
-    ctx.runner.start(session_id)
+    ctx.runner.start_speakers_only(
+        session_id, word_alignment=bool(options.word_alignment), speaker_hint=hint
+    )
     return session_detail(request, session_id)
 
 

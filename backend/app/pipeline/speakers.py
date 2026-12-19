@@ -89,6 +89,83 @@ def assign_speakers(
     return assignments
 
 
+def _nearest_speaker(segment: TranscriptSegment, turns: list[DiarizationTurn]) -> str:
+    """Sprecher mit dem geringsten Zeitabstand (Fallback ohne Overlap)."""
+    return min(
+        turns,
+        key=lambda t: max(0.0, t.start - segment.end, segment.start - t.end),
+    ).speaker
+
+
+def assign_segments_by_words(
+    segments: list[TranscriptSegment],
+    turns: list[DiarizationTurn],
+    *,
+    fallback: str = "S1",
+    pad: float = 0.12,
+) -> list[AssignedSegment]:
+    """Wort-genaue Zuordnung: jedes Wort -> Turn mit größtem Overlap.
+
+    Innerhalb eines Whisper-Segments werden aufeinanderfolgende Wörter mit
+    gleichem Sprecher zu einem neuen (feineren) Abschnitt gebündelt; bei einem
+    Sprecherwechsel entsteht eine neue Zeile. Segmente **ohne** Wort-Zeitstempel
+    (z. B. Mock-Engine oder Live-Vorschau) werden wie mit
+    :func:`assign_speakers` behandelt. Ohne Turns bekommt alles ``fallback``.
+    """
+    merged = _distinct_turns(turns)
+    if not merged:
+        return [AssignedSegment(segment=segment, speaker=fallback) for segment in segments]
+
+    latest_ends = list(accumulate((turn.end for turn in merged), max))
+
+    def word_speaker(start: float, end: float) -> str:
+        scores: dict[str, float] = {}
+        for index in range(bisect_right(latest_ends, start), len(merged)):
+            turn = merged[index]
+            if turn.start >= end:
+                break
+            overlap = _overlap(start, end, turn.start, turn.end)
+            if overlap > 0:
+                scores[turn.speaker] = scores.get(turn.speaker, 0.0) + overlap
+        if scores:
+            return max(scores, key=scores.__getitem__)
+        return _nearest_speaker(TranscriptSegment(start, end, ""), merged)
+
+    assignments: list[AssignedSegment] = []
+    for segment in segments:
+        if not segment.words:
+            assignments.extend(assign_speakers([segment], turns, fallback=fallback, pad=pad))
+            continue
+        run_speaker: str | None = None
+        run_start = 0.0
+        run_end = 0.0
+        run_words: list[str] = []
+
+        def flush() -> None:
+            if run_speaker is not None and run_words and run_end > run_start:
+                assignments.append(
+                    AssignedSegment(
+                        segment=TranscriptSegment(
+                            run_start, run_end, " ".join(run_words), language=segment.language
+                        ),
+                        speaker=run_speaker,
+                    )
+                )
+
+        for word in segment.words:
+            speaker = word_speaker(word.start, word.end)
+            if run_speaker is not None and speaker != run_speaker:
+                flush()
+                run_words = []
+            if not run_words:
+                run_start = word.start
+            run_speaker = speaker
+            run_end = word.end
+            run_words.append(word.text)
+        flush()
+    return assignments
+
+
 def assignment_stats(assignments: list[AssignedSegment]) -> dict[str, dict[str, int]]:
     """Anzahl Segmente und Gesamtdauer je Sprecher (für die Cluster-Tabelle)."""
     stats: dict[str, dict[str, int]] = {}

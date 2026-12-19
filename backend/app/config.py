@@ -273,6 +273,17 @@ class Settings(BaseSettings):
     # Sprecher derselben Spur zugeschlagen.
     min_speaker_segment_ms: int = 800
     owner_label: str = "Ich"
+    # Wort-genaue Sprecherzuordnung („wer sagt was“): ``auto`` = bei kurzen
+    # Aufnahmen wort-genau, ``always`` = immer, ``never`` = nie (schnell).
+    # Wort-Zeitstempel kosten ~15–30 % STT-Zeit und greifen nur bei diarisierten
+    # Spuren mit verfügbarem Diarization-Modell.
+    speaker_word_alignment: str = "auto"
+    # Ab dieser Aufnahmelänge schaltet ``auto`` auf den schnellen Modus um.
+    speaker_word_alignment_max_minutes: int = 30
+    # Obergrenze für die mehrsprachige Erkennung (Sprache je Abschnitt). Darüber
+    # wird die Erkennung abgebrochen und die restlichen Abschnitte fallen auf die
+    # dominante Sprache zurück. Default: 3 Stunden.
+    language_multilingual_max_minutes: int = 180
 
     # --- LLM ----------------------------------------------------------------
     llm_backend: str = "ollama"  # ollama | openai | mock (Default-Provider-Typ)
@@ -369,6 +380,14 @@ class Settings(BaseSettings):
     @classmethod
     def _normalize_engine_name(cls, value: str) -> str:
         return value.strip().lower()
+
+    @field_validator("speaker_word_alignment")
+    @classmethod
+    def _validate_word_alignment(cls, value: str) -> str:
+        mode = (value or "").strip().lower()
+        if mode not in {"auto", "always", "never"}:
+            raise ValueError("speaker_word_alignment muss 'auto', 'always' oder 'never' sein.")
+        return mode
 
     @field_validator("cookie_secure")
     @classmethod
@@ -502,6 +521,25 @@ class Settings(BaseSettings):
             for ext in self.allowed_audio_extensions.split(",")
             if ext.strip()
         )
+
+    def word_alignment_for(self, duration_ms: int) -> bool:
+        """Wort-genaue Zuordnung für eine Aufnahme dieser Länge nutzen?
+
+        ``always``/``never`` gewinnen; ``auto`` nutzt Wort-Zeitstempel nur bis
+        ``speaker_word_alignment_max_minutes``. Die Verfügbarkeit des
+        Diarization-Modells prüft der Aufrufer (Runner).
+        """
+        mode = (self.speaker_word_alignment or "auto").strip().lower()
+        if mode == "always":
+            return True
+        if mode == "never":
+            return False
+        limit_ms = max(0, int(self.speaker_word_alignment_max_minutes)) * 60_000
+        return int(duration_ms or 0) <= limit_ms
+
+    def multilingual_limit_ms(self) -> int:
+        """Obergrenze (ms) für die mehrsprachige Erkennung je Abschnitt."""
+        return max(0, int(self.language_multilingual_max_minutes)) * 60_000
 
     @property
     def public_origin_url(self) -> str:

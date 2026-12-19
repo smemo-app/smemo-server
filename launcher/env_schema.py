@@ -101,6 +101,21 @@ ENV_KEYS: tuple[EnvKey, ...] = (
     EnvKey("SMEMO_OLLAMA_MODEL", "Modelle", "LLM-Modell (Override)"),
     EnvKey("SMEMO_LLM_BACKEND", "Modelle", "ollama | mock"),
     EnvKey("SMEMO_OLLAMA_URL", "Modelle", "Ollama-URL im Compose-Netz"),
+    EnvKey(
+        "SMEMO_SPEAKER_WORD_ALIGNMENT",
+        "Sprecher",
+        "Wort-genaue Zuordnung: auto | always | never",
+    ),
+    EnvKey(
+        "SMEMO_SPEAKER_WORD_ALIGNMENT_MAX_MINUTES",
+        "Sprecher",
+        "Ab dieser Länge nutzt auto den schnellen Modus",
+    ),
+    EnvKey(
+        "SMEMO_LANGUAGE_MULTILINGUAL_MAX_MINUTES",
+        "Sprecher",
+        "Obergrenze der mehrsprachigen Erkennung (je Abschnitt), in Minuten",
+    ),
 )
 
 

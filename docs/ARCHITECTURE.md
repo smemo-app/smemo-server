@@ -94,13 +94,27 @@ Basisdatei übernommen, die Appliance-Besonderheiten in den Override.
 ### C) Pipeline (pro Session)
 
 ```
-preparing (3 %) → transcribing (8–68 %) → diarizing (70 %) → speichern (92 %) → completed (100 %)
+preparing (3 %) → transcribing (8–68 %) → Sprache (69 %) → diarizing (…) → speichern (92 %) → completed (100 %)
                 │              │
-                │              ├── Diarization je „fremder“ Spur (system/mixed/upload)
+                │              ├── Sprechertrennung startet PARALLEL zur STT (eigener Prozess),
+                │              │   Ergebnisse werden vor dem Mapping eingesammelt
                 │              ├── Cluster-Gruppierung + Glättung, Profil-Abgleich
                 │              └── Segmente mit Sprecher-Label speichern
                 └── STT je Spur (Mikrofon-Spur = „Ich“); Fortschritt aus Whisper-Zeitstempeln
 ```
+
+Optimierungen (Phase „lokal schlank“):
+
+* **Sprechertrennung ∥ Transkription:** `diarize_async` (nicht-blockierendes Future)
+  startet die Diarization schon während der STT; getrennte Spuren laufen im
+  `ProcessPoolExecutor` (2 Worker) parallel.
+* **Kein Audio-Doppel-Dekodieren:** 16-kHz-Samples werden je Lauf einmal geladen und
+  für Diarization, Abschnitts-Spracherkennung und Embeddings wiederverwendet.
+* **Sprache:** Ist die Sprache fest gesetzt, entfällt jede Audio-Erkennung. Im
+  automatischen Einsprach-Modus liefert Whisper die Sprache ohnehin (`info.language`);
+  im mehrsprachigen Modus wird je Abschnitt erkannt (siehe Abschnitt 5).
+* **Fortschritt:** `diarizing` hat keine echte Prozentzahl und nutzt daher den
+  animierten (indeterminate) Balken.
 
 Fehler werden als `status=failed` + `error` + Event gespeichert (kein stiller Abbruch).
 Beim Start markiert das Backend unterbrochene Jobs als `failed` (keine Zombie-Sessions).
@@ -143,7 +157,13 @@ Local-Only-Guard: Remote-URLs nur mit `SMEMO_ALLOW_REMOTE_LLM=true`.
    werden dem zeitlich nächsten Sprecher derselben Spur zugeordnet. Gibt es in der
    Spur keinen Vergleichssprecher, bleibt alles unverändert (kein Audio geht verloren).
 5. **Mapping auf Transkript**: Segment ↔ Turn mit maximaler zeitlicher Überlappung
-   (`pipeline/speakers.py`).
+   (`pipeline/speakers.py`). Optional **wort-genau**: Mit
+   `speaker_word_alignment` (`auto` | `always` | `never`, Default `auto`) liefert
+   die Transkription Wort-Zeitstempel; `assign_segments_by_words` ordnet dann jedes
+   Wort dem Turn mit dem größten Overlap zu und zerlegt ein Segment an
+   Sprecherwechseln. `auto` nutzt das nur bis
+   `speaker_word_alignment_max_minutes` (Default 30) – Wort-Zeitstempel kosten
+   ~15–30 % STT-Zeit und greifen nur bei diarisierten Spuren mit verfügbarem Modell.
 6. **Voice-Profile**: Das gemittelte Gruppen-Embedding wird gegen gespeicherte Profile
    geprüft (Cosine, `SMEMO_SPEAKER_MATCH_THRESHOLD`); Treffer → Name statt „Sprecher N“.
 7. **Manuelle Korrektur** (persistiert):
@@ -152,6 +172,48 @@ Local-Only-Guard: Remote-URLs nur mit `SMEMO_ALLOW_REMOTE_LLM=true`.
    * `PATCH /api/sessions/{id}/segments/{segment_id}` → einzelnen Abschnitt einer
      anderen Person zuordnen
    * `POST /api/sessions/{id}/speakers/merge` → zwei Sprecher zu einer Person machen
+
+### Varianten (schnell vs. wort-genau)
+
+Segmente tragen eine `variant` (`fast` | `word`); die Session merkt sich in
+`sessions.active_variant`, welche angezeigt wird. So bleibt ein älteres Ergebnis
+erhalten und ist ohne Neurechnung umschaltbar (`PATCH /api/sessions/{id}` mit
+`active_variant`).
+
+* `POST /api/sessions/{id}/reprocess` – voller Lauf **inkl. STT**. Ist nur die
+  Sprecherzahl geändert (Sprache gleich), wird das Transkript wiederverwendet und
+  STT übersprungen.
+* `POST /api/sessions/{id}/rediarize` – Sprecher **ohne STT** neu berechnen
+  (gespeichertes Transkript wird wiederverwendet). `word_alignment=true` erzwingt
+  einmalig die wort-genaue Variante (mit Wort-Zeitstempeln) und behält die alte.
+
+Für die Knopf-Logik speichert die Session die zuletzt verarbeiteten Einstellungen
+(`processed_language`, `processed_language_mode`, `processed_speaker_count`).
+
+### Sprach-Auswahl (fest / automatisch einsprachig / automatisch mehrsprachig)
+
+Die Sprachauswahl hat drei Gruppen:
+
+1. **Feste Sprache** (alle Codes aus `languages.LANGUAGE_LABELS`) → `sessions.language`
+   wird gesetzt; es läuft **keine** Audio-Erkennung.
+2. **Automatisch erkennen – einsprachig** (`language=""`, `language_mode='single'`):
+   Whisper erkennt die Sprache beim Transkribieren ohnehin und meldet sie über
+   `transcribe(..., on_language=...)` (`info.language`). Die erkannte Sprache wird
+   gesetzt – als hätte der Nutzer sie gewählt. Fehlt der Rückruf, dient
+   `detect_languages` als Fallback.
+3. **Automatisch erkennen – mehrsprachig** (`language=""`, `language_mode='multi'`):
+   Für **jeden Abschnitt** wird die Sprache erkannt (`detect_language` auf dem
+   Audioausschnitt) und in `segments.language` gespeichert; die UI zeigt sie je Zeile.
+   Das ist deutlich langsamer und wird nach `language_multilingual_max_minutes`
+   (Default **180** = 3 h) abgebrochen; restliche Abschnitte fallen auf die dominante
+   Sprache zurück (Event mit Hinweis).
+
+In Web und Mobile weist beim Wählen einer Auto-Variante ein Dialog darauf hin, dass
+eine feste Sprache schneller ist, und bietet die direkte Sprachwahl an.
+
+`POST /api/sessions` und `POST /api/uploads` nehmen dafür `language` **und**
+`language_mode` entgegen; `POST /api/sessions/{id}/reprocess` akzeptiert zusätzlich
+`language_mode` (Wechsel des Modus löst einen vollen Lauf aus).
 
 Alle Änderungen liegen in SQLite (Cluster-Zeilen je Spur, Segmente, Profile) und sind
 beim erneuten Öffnen der Session unverändert vorhanden.

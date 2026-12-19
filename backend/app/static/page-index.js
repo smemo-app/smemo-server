@@ -36,6 +36,104 @@
   // Anzahl der Aufnahmen im Schnellzugriff oberhalb des Baums.
   const LATEST_COUNT = 5;
 
+  // Sprachen: feste Codes bzw. "auto:single"/"auto:multi". Die Auswahl wird
+  // beim Upload in ``language`` + ``language_mode`` zerlegt (siehe ``parseLanguage``).
+  const languageInput = document.getElementById("language-input");
+  const FIXED_LANGUAGES = [
+    { code: "de", flag: "🇩🇪", label: "Deutsch" },
+    { code: "gsw", flag: "🇨🇭", label: "Schweizerdeutsch (Mundart)" },
+    { code: "en", flag: "🇬🇧", label: "Englisch" },
+    { code: "fr", flag: "🇫🇷", label: "Französisch" },
+    { code: "it", flag: "🇮🇹", label: "Italienisch" },
+    { code: "es", flag: "🇪🇸", label: "Spanisch" },
+    { code: "pt", flag: "🇵🇹", label: "Portugiesisch" },
+    { code: "nl", flag: "🇳🇱", label: "Niederländisch" },
+    { code: "pl", flag: "🇵🇱", label: "Polnisch" },
+    { code: "tr", flag: "🇹🇷", label: "Türkisch" },
+    { code: "ru", flag: "🇷🇺", label: "Russisch" },
+    { code: "uk", flag: "🇺🇦", label: "Ukrainisch" },
+    { code: "zh", flag: "🇨🇳", label: "Chinesisch" },
+    { code: "ja", flag: "🇯🇵", label: "Japanisch" },
+    { code: "ar", flag: "🇸🇦", label: "Arabisch" },
+  ];
+
+  // Select-Wert -> Backend-Felder. Feste Codes sind immer einsprachig.
+  function parseLanguage(value) {
+    const text = String(value || "");
+    if (text === "auto:multi") return { language: "", mode: "multi" };
+    if (text.indexOf("auto:") === 0) return { language: "", mode: "single" };
+    return { language: text, mode: "single" };
+  }
+
+  // Bestätigungs-Modal beim Umschalten auf die automatische Erkennung: Wer die
+  // Sprache kennt, kann sie direkt festlegen – das spart Zeit. Ohne Auswahl
+  // bleibt es automatisch (Esc/Hintergrund/"Trotzdem automatisch").
+  let languageModal = null;
+  let languageModalSelect = null;
+
+  function buildLanguageModal() {
+    if (languageModal) return;
+    languageModalSelect = S.el("select", {});
+    languageModalSelect.appendChild(S.el("option", {
+      value: "", text: S.t("lang.confirm_default", "Automatisch lassen"),
+    }));
+    FIXED_LANGUAGES.forEach(function (item) {
+      languageModalSelect.appendChild(S.el("option", {
+        value: item.code, text: item.flag + " " + item.label,
+      }));
+    });
+    const card = S.el("div", { class: "modal-card" },
+      S.el("header", { class: "modal-head" },
+        S.el("strong", { text: S.t("lang.confirm_title") })
+      ),
+      S.el("p", { class: "muted", text: S.t("lang.confirm_hint") }),
+      S.el("label", {}, S.t("session.language_label", "Sprache"), languageModalSelect),
+      S.el("div", { class: "row wrap mt-12" },
+        S.el("button", {
+          type: "button", class: "button primary", text: S.t("lang.confirm_use"),
+          onclick: function () {
+            const value = languageModalSelect.value;
+            if (value && languageInput) languageInput.value = value;
+            closeLanguageModal();
+          },
+        }),
+        S.el("button", {
+          type: "button", class: "button ghost", text: S.t("lang.confirm_keep"),
+          onclick: closeLanguageModal,
+        })
+      )
+    );
+    languageModal = S.el("div", {
+      class: "modal hidden", role: "dialog", "aria-modal": "true",
+    }, card);
+    languageModal.addEventListener("mousedown", function (event) {
+      if (event.target === languageModal) closeLanguageModal();
+    });
+    document.body.appendChild(languageModal);
+  }
+
+  function openLanguageModal() {
+    buildLanguageModal();
+    if (languageModalSelect) languageModalSelect.value = "";
+    languageModal.classList.remove("hidden");
+  }
+
+  function closeLanguageModal() {
+    if (languageModal) languageModal.classList.add("hidden");
+  }
+
+  if (languageInput) {
+    // Nur bei der automatischen Erkennung nachfragen – feste Sprache nie blockieren.
+    languageInput.addEventListener("change", function () {
+      if (String(languageInput.value).indexOf("auto:") === 0) openLanguageModal();
+    });
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && languageModal && !languageModal.classList.contains("hidden")) {
+      closeLanguageModal();
+    }
+  });
+
   function setFile(file) {
     if (!file) return;
     fileLabel.textContent = file.name + " (" + Math.round(file.size / 1024) + " kB)";
@@ -102,6 +200,7 @@
       size: file.size,
       title: meta.title,
       language: meta.language,
+      language_mode: meta.languageMode,
       speakers: meta.speakers,
       auto_analyze: meta.autoAnalyze,
     });
@@ -131,7 +230,7 @@
     const file = fileInput.files && fileInput.files[0];
     if (!file) { S.toast(S.t("index.choose_file"), "error"); return; }
     const title = document.getElementById("title-input").value;
-    const language = document.getElementById("language-input").value;
+    const parsed = parseLanguage(languageInput ? languageInput.value : "auto:single");
     const autoAnalyze = document.getElementById("auto-analyze-input").checked;
     const speakers = Math.max(0, Number(document.getElementById("speakers-input").value || 0) || 0);
     uploadButton.disabled = true;
@@ -143,13 +242,19 @@
       let detail;
       if (file.size >= 20 * 1024 * 1024) {
         detail = await uploadResumable(
-          file, { title: title, language: language, speakers: speakers, autoAnalyze: autoAnalyze }, setProgress
+          file,
+          {
+            title: title, language: parsed.language, languageMode: parsed.mode,
+            speakers: speakers, autoAnalyze: autoAnalyze,
+          },
+          setProgress
         );
       } else {
         const data = new FormData();
         data.append("file", file);
         data.append("title", title);
-        data.append("language", language);
+        data.append("language", parsed.language);
+        data.append("language_mode", parsed.mode);
         data.append("auto_analyze", autoAnalyze ? "true" : "false");
         data.append("speakers", String(speakers));
         detail = await uploadFormData(data, setProgress);

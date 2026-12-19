@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     original_filename TEXT NOT NULL DEFAULT '',
     diarization_used INTEGER NOT NULL DEFAULT 0,
     speaker_count    INTEGER NOT NULL DEFAULT 0,
+    speaker_mode     TEXT NOT NULL DEFAULT '',
+    active_variant   TEXT NOT NULL DEFAULT 'fast',
+    processed_language TEXT NOT NULL DEFAULT '',
+    processed_speaker_count INTEGER NOT NULL DEFAULT 0,
+    language_mode    TEXT NOT NULL DEFAULT 'single',
+    processed_language_mode TEXT NOT NULL DEFAULT '',
     favorite         INTEGER NOT NULL DEFAULT 0,
     notes            TEXT NOT NULL DEFAULT '',
     user_id          TEXT,
@@ -70,7 +76,9 @@ CREATE TABLE IF NOT EXISTS segments (
     text          TEXT NOT NULL,
     speaker_key   TEXT NOT NULL DEFAULT '',
     speaker_label TEXT NOT NULL DEFAULT '',
-    is_partial    INTEGER NOT NULL DEFAULT 0
+    is_partial    INTEGER NOT NULL DEFAULT 0,
+    variant       TEXT NOT NULL DEFAULT 'fast',
+    language      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_segments_session ON segments(session_id, start_ms);
 
@@ -542,6 +550,26 @@ class Database:
             self.execute(
                 "ALTER TABLE sessions ADD COLUMN speaker_count INTEGER NOT NULL DEFAULT 0"
             )
+        # Sprecher-Varianten (schnell vs. wort-genau) + zuletzt verarbeitete
+        # Einstellungen (für die Knopf-Logik „Neu verarbeiten“).
+        for column, ddl in (
+            ("speaker_mode", "TEXT NOT NULL DEFAULT ''"),
+            ("active_variant", "TEXT NOT NULL DEFAULT 'fast'"),
+            ("processed_language", "TEXT NOT NULL DEFAULT ''"),
+            ("processed_speaker_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("language_mode", "TEXT NOT NULL DEFAULT 'single'"),
+            ("processed_language_mode", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in session_columns:
+                self.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl}")
+
+        # Segmente: Variante (fast | word), damit beide Ergebnisse umschaltbar bleiben.
+        segment_columns = {row["name"] for row in self.query("PRAGMA table_info(segments)")}
+        if segment_columns and "variant" not in segment_columns:
+            self.execute("ALTER TABLE segments ADD COLUMN variant TEXT NOT NULL DEFAULT 'fast'")
+        # Erkannte Sprache je Abschnitt (mehrsprachiger Modus).
+        if segment_columns and "language" not in segment_columns:
+            self.execute("ALTER TABLE segments ADD COLUMN language TEXT NOT NULL DEFAULT ''")
         # Erkannte Sprache + Sprachbericht (Sprachen/Dialekt je Aufnahme).
         if "detected_language" not in session_columns:
             self.execute(

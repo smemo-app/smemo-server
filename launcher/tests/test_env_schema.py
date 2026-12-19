@@ -39,6 +39,7 @@ def test_schema_has_unique_keys_and_expected_groups() -> None:
         "Modelle",
         "Netzwerk",
         "Sicherheit",
+        "Sprecher",
         "Zugang",
     }
 

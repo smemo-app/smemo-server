@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from ..config import Settings
 from ..crypto import CryptoError
 from ..db import Database
 from ..engines import DiarizationTurn, EngineError, Engines, TranscriptSegment
-from ..languages import build_report, describe_report, normalize_language
+from ..languages import build_report, describe_report, label, normalize_language
 from ..profiles import normalize_voice
 from ..storage import Storage
 from ..utils import utcnow_iso
@@ -41,6 +42,7 @@ from .speaker_groups import (
 )
 from .speakers import (
     PROFILE_MIN_MARGIN,
+    assign_segments_by_words,
     assign_speakers,
     best_profile_match,
     collect_cluster_audio,
@@ -147,12 +149,178 @@ class PipelineRunner:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("RAG-Indexierung fehlgeschlagen (%s)", type(exc).__name__)
 
+    def start_speakers_only(
+        self,
+        session_id: str,
+        *,
+        word_alignment: bool = False,
+        speaker_hint: int | None = None,
+    ) -> asyncio.Task:
+        """Startet „Sprecher neu berechnen“ im Hintergrund (ohne STT)."""
+        task = asyncio.create_task(
+            self.run_speakers_only(
+                session_id, word_alignment=word_alignment, speaker_hint=speaker_hint
+            )
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def run_speakers_only(
+        self,
+        session_id: str,
+        *,
+        word_alignment: bool = False,
+        speaker_hint: int | None = None,
+    ) -> None:
+        """Sprecher neu zuordnen, ohne das Transkript neu zu transkribieren.
+
+        Standardmäßig wird der gespeicherte Text wiederverwendet (schnell). Nur
+        für die wort-genaue Variante (``word_alignment=True``) läuft einmalig eine
+        Transkription mit Wort-Zeitstempeln.
+        """
+        async with self._lock:
+            try:
+                await self._run_speakers_only(
+                    session_id, word_alignment=word_alignment, speaker_hint=speaker_hint
+                )
+            except PipelineError as exc:
+                logger.warning("Sprecher-Neuberechnung %s fehlgeschlagen: %s", session_id, exc)
+                repo.update_session(
+                    self.db, session_id, status="failed", stage_message="", error=str(exc)
+                )
+                repo.add_event(self.db, session_id, str(exc), "error")
+            except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
+                logger.exception("Unerwarteter Fehler bei der Sprecher-Neuberechnung %s", session_id)
+                repo.update_session(
+                    self.db,
+                    session_id,
+                    status="failed",
+                    stage_message="",
+                    error=f"Unerwarteter Fehler: {exc}",
+                )
+                repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
+
+    async def _run_speakers_only(
+        self,
+        session_id: str,
+        *,
+        word_alignment: bool = False,
+        speaker_hint: int | None = None,
+    ) -> None:
+        session = repo.get_session(self.db, session_id)
+        if session is None:
+            return
+        language = normalize_language(session.get("language") or "") or None
+        hint = (
+            max(0, int(speaker_hint))
+            if speaker_hint is not None
+            else max(0, int(session.get("speaker_count") or 0))
+        )
+        repo.add_event(
+            self.db,
+            session_id,
+            "Sprecher werden neu berechnet"
+            + (" (wort-genau, mit Wort-Zeitstempeln)." if word_alignment else " (ohne Transkription)."),
+        )
+        repo.update_session(
+            self.db,
+            session_id,
+            status="diarizing",
+            stage_message="Sprecher werden neu berechnet ...",
+            progress=70,
+            error="",
+        )
+        prepared = await self.worker.run(self._prepare_tracks, session_id)
+        if not prepared:
+            raise PipelineError("Keine Audiodaten gefunden (leere Aufnahme?).")
+
+        diarization_ready = self.engines.diarization.status().available
+        transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]] = []
+        use_words: set[str] = set()
+        for item in prepared:
+            role = str(item.track["role"])
+            track_id = str(item.track["id"])
+            if word_alignment and role in DIARIZED_ROLES and diarization_ready:
+                segments = await self.worker.run(
+                    self.engines.stt.transcribe,
+                    item.wav,
+                    language=language,
+                    word_timestamps=True,
+                )
+                use_words.add(track_id)
+            else:
+                segments = self._stored_segments(session_id, track_id)
+            transcribed.append((item, segments))
+
+        if not any(segments for _item, segments in transcribed):
+            raise PipelineError("Kein gespeichertes Transkript gefunden – bitte neu verarbeiten.")
+
+        rows, diarization_used, word_used = await self.worker.run(
+            self._build_rows, session_id, transcribed, hint, use_words=use_words
+        )
+        mode = "word" if word_used else "fast"
+        repo.delete_segments(self.db, session_id, variant=mode)
+        repo.insert_segments(self.db, session_id, [{**row, "variant": mode} for row in rows])
+        repo.update_session(
+            self.db,
+            session_id,
+            status="completed",
+            stage_message="",
+            error="",
+            progress=100,
+            diarization_used=int(diarization_used),
+            speaker_mode=mode,
+            active_variant=mode,
+            processed_speaker_count=hint,
+            processed_language_mode=(
+                "multi" if str(session.get("language_mode") or "single").lower() == "multi" else "single"
+            ),
+            completed_at=utcnow_iso(),
+        )
+        repo.add_event(
+            self.db,
+            session_id,
+            f"Sprecher neu berechnet: {len(rows)} Segmente ({'wort-genau' if word_used else 'schnell'}).",
+        )
+
+    def _stored_segments(self, session_id: str, track_id: str) -> list[TranscriptSegment]:
+        """Gespeichertes Transkript einer Spur wiederverwenden (ohne STT).
+
+        Bevorzugt die grobe ``fast``-Variante; existiert sie nicht, wird die
+        aktive Variante genutzt. So bleibt die Neuberechnung auch dann möglich,
+        wenn bisher nur wort-genaue Zeilen vorliegen.
+        """
+        rows = repo.list_segments(self.db, session_id, variant="fast")
+        if not rows:
+            rows = repo.list_segments(self.db, session_id)
+        return [
+            TranscriptSegment(
+                float(row["start_ms"]) / 1000.0,
+                float(row["end_ms"]) / 1000.0,
+                str(row.get("text") or ""),
+                language=str(row.get("language") or ""),
+            )
+            for row in rows
+            if str(row.get("track_id")) == track_id and str(row.get("text") or "").strip()
+        ]
+
+    def _track_use_words(self, role: str, duration_ms: int, diarization_ready: bool) -> bool:
+        """Wort-genaue Zuordnung für eine Spur? (Rolle, Diarization, Länge)."""
+        if role not in DIARIZED_ROLES or not diarization_ready:
+            return False
+        return self.settings.word_alignment_for(duration_ms)
+
     # -- Schritte ------------------------------------------------------------
     async def _run(self, session_id: str) -> None:
         session = repo.get_session(self.db, session_id)
         if session is None:
             return
-        language = normalize_language(session.get("language") or "") or None
+        language = normalize_language(session.get("language") or "")
+        language_mode = (
+            "multi" if str(session.get("language_mode") or "single").lower() == "multi" else "single"
+        )
+        auto_language = not language
         speaker_hint = max(0, int(session.get("speaker_count") or 0))
         repo.add_event(self.db, session_id, "Pipeline gestartet.")
         repo.update_session(
@@ -178,8 +346,18 @@ class PipelineRunner:
         )
         repo.delete_segments(self.db, session_id, partial_only=True)
 
+        diarization_ready = self.engines.diarization.status().available
+        track_hint = self._track_speaker_hint(speaker_hint, [(item, []) for item in prepared])
+        # Sprechertrennung läuft in einem eigenen Prozess: parallel zur
+        # Transkription starten und erst vor dem Sprecher-Mapping einsammeln.
+        pending_diarization = await self.worker.run(
+            self._start_diarization, session_id, prepared, track_hint, diarization_ready
+        )
+
         transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]] = []
         track_count = max(1, len(prepared))
+        use_words: set[str] = set()
+        detected: list[str] = []
         for index, item in enumerate(prepared):
             repo.update_session(
                 self.db,
@@ -195,12 +373,20 @@ class PipelineRunner:
                 span=span,
                 total_seconds=max(0.1, int(item.track.get("duration_ms") or total_ms) / 1000.0),
             )
+            track_id = str(item.track["id"])
+            word_timestamps = self._track_use_words(
+                str(item.track["role"]), int(item.track.get("duration_ms") or 0), diarization_ready
+            )
+            if word_timestamps:
+                use_words.add(track_id)
             try:
                 segments = await self.worker.run(
                     self.engines.stt.transcribe,
                     item.wav,
-                    language=language,
+                    language=language or None,
                     on_segment=on_segment,
+                    word_timestamps=word_timestamps,
+                    on_language=(detected.append if auto_language else None),
                 )
             except EngineError as exc:
                 raise PipelineError(f"Spracherkennung fehlgeschlagen: {exc}") from exc
@@ -222,8 +408,51 @@ class PipelineRunner:
             stage_message="Sprache wird erkannt ...",
             progress=69,
         )
-        await self.worker.run(self._language_report, session_id, transcribed, language or "")
+        probabilities: dict[str, float] = {}
+        if auto_language and language_mode == "single":
+            # Einsprachig: erkannte Sprache wie eine manuelle Auswahl setzen.
+            base = await self.worker.run(
+                self._detect_single_language, session_id, transcribed, detected
+            )
+            if base:
+                probabilities = {base: 1.0}
+        elif auto_language and language_mode == "multi":
+            repo.update_session(
+                self.db, session_id, stage_message="Sprachen je Abschnitt werden erkannt ..."
+            )
+            counts = await self.worker.run(
+                self._annotate_segment_languages,
+                session_id,
+                transcribed,
+                pending_diarization,
+                total_ms,
+            )
+            total = sum(counts.values()) or 1
+            probabilities = {code: value / total for code, value in counts.items()}
 
+        report = await self.worker.run(
+            self._language_report,
+            session_id,
+            transcribed,
+            language,
+            probabilities=probabilities,
+        )
+
+        final_language = language
+        if auto_language and language_mode == "single":
+            resolved = normalize_language(str(report.get("resolved") or ""))
+            if resolved:
+                final_language = resolved
+                repo.update_session(self.db, session_id, language=resolved)
+                repo.add_event(
+                    self.db,
+                    session_id,
+                    f"Sprache automatisch erkannt: {label(resolved)} (wie manuell gewählt).",
+                )
+
+        diarized = await self.worker.run(
+            self._collect_diarization, session_id, pending_diarization
+        )
         repo.update_session(
             self.db,
             session_id,
@@ -231,15 +460,23 @@ class PipelineRunner:
             stage_message="Sprecher werden erkannt und zugeordnet ...",
             progress=70,
         )
-        rows, diarization_used = await self.worker.run(
-            self._build_rows, session_id, transcribed, speaker_hint
+        rows, diarization_used, word_used = await self.worker.run(
+            self._build_rows,
+            session_id,
+            transcribed,
+            speaker_hint,
+            use_words=use_words,
+            diarized=diarized,
         )
 
+        mode = "word" if word_used else "fast"
         repo.update_session(
             self.db, session_id, progress=92, stage_message="Ergebnisse werden gespeichert ..."
         )
-        repo.delete_segments(self.db, session_id)
-        repo.insert_segments(self.db, session_id, rows)
+        # Nur die eigene Variante ersetzen – eine zuvor berechnete andere bleibt
+        # erhalten und ist per Umschalter weiterhin verfügbar.
+        repo.delete_segments(self.db, session_id, variant=mode)
+        repo.insert_segments(self.db, session_id, [{**row, "variant": mode} for row in rows])
         repo.update_session(
             self.db,
             session_id,
@@ -249,13 +486,19 @@ class PipelineRunner:
             progress=100,
             duration_ms=total_ms,
             diarization_used=int(diarization_used),
+            speaker_mode=mode,
+            active_variant=mode,
+            processed_language=normalize_language(final_language or ""),
+            processed_language_mode=language_mode,
+            processed_speaker_count=speaker_hint,
             completed_at=utcnow_iso(),
         )
         repo.add_event(
             self.db,
             session_id,
             f"Fertig: {len(rows)} Segmente"
-            + (" (mit Sprechertrennung)." if diarization_used else "."),
+            + (" (mit Sprechertrennung)." if diarization_used else ".")
+            + (" Wort-genaue Zuordnung aktiv." if word_used else ""),
         )
 
         if self.settings.auto_analyze_template:
@@ -266,41 +509,131 @@ class PipelineRunner:
                     self.db, session_id, f"Auto-Analyse nicht gestartet: {exc}", "warning"
                 )
 
+    # -- Sprache -------------------------------------------------------------
+    def _detect_single_language(
+        self,
+        session_id: str,
+        transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]],
+        detected: list[str],
+    ) -> str:
+        """Sprache für den automatischen Einsprach-Modus bestimmen.
+
+        Bevorzugt die von Whisper ohnehin gelieferte Erkennung (kostenlos);
+        fehlt sie, wird die erste befüllte Spur per Audio erkannt.
+        """
+        for code in detected:
+            normalized = normalize_language(code)
+            if normalized:
+                return normalized
+        for item, segments in transcribed:
+            if not segments:
+                continue
+            try:
+                values = self.engines.stt.detect_languages(item.wav)
+            except Exception as exc:  # noqa: BLE001 - Erkennung ist optional
+                logger.warning("Spracherkennung (%s) fehlgeschlagen: %s", item.track["role"], exc)
+                continue
+            ranked = sorted(
+                ((normalize_language(code) or "", float(value)) for code, value in values.items()),
+                key=lambda entry: entry[1],
+                reverse=True,
+            )
+            for code, _value in ranked:
+                if code:
+                    return code
+        return ""
+
+    def _track_samples(
+        self, item: PreparedTrack, cache: dict[str, np.ndarray | None]
+    ) -> np.ndarray | None:
+        """16-kHz-Samples einer Spur – einmal dekodieren, dann wiederverwenden."""
+        track_id = str(item.track["id"])
+        if track_id in cache:
+            return cache[track_id]
+        try:
+            samples: np.ndarray | None = load_mono_16k(item.wav)
+        except Exception as exc:  # noqa: BLE001 - nur Sprach-Erkennung, nie fatal
+            logger.warning("Audio für Sprach-Erkennung nicht lesbar (%s): %s", track_id, exc)
+            samples = None
+        cache[track_id] = samples
+        return samples
+
+    def _annotate_segment_languages(
+        self,
+        session_id: str,
+        transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]],
+        diarization: dict[str, tuple[list[DiarizationTurn], np.ndarray | None]] | None,
+        total_ms: int,
+    ) -> dict[str, int]:
+        """Mehrsprachiger Modus: Sprache je Abschnitt erkennen und setzen.
+
+        Liefert die Häufigkeit je Sprache (für die dominante Sprache der
+        Session). Nach ``language_multilingual_max_minutes`` wird abgebrochen,
+        damit sehr lange Aufnahmen nicht endlos laufen.
+        """
+        counts: dict[str, int] = {}
+        limit_ms = self.settings.multilingual_limit_ms()
+        used_ms = 0
+        capped = False
+        cache: dict[str, np.ndarray | None] = {
+            track_id: entry[1] for track_id, entry in (diarization or {}).items()
+        }
+        for item, segments in transcribed:
+            if not segments:
+                continue
+            samples = self._track_samples(item, cache)
+            if samples is None or not samples.size:
+                continue
+            for segment in segments:
+                if limit_ms > 0 and used_ms >= limit_ms:
+                    capped = True
+                    break
+                start = max(0, int(segment.start * SAMPLE_RATE))
+                end = min(samples.size, int(segment.end * SAMPLE_RATE))
+                if end - start >= int(0.2 * SAMPLE_RATE):
+                    try:
+                        code = self.engines.stt.detect_language(samples[start:end], SAMPLE_RATE)
+                    except Exception as exc:  # noqa: BLE001 - Erkennung ist optional
+                        logger.warning("Sprach-Erkennung (Abschnitt) fehlgeschlagen: %s", exc)
+                        code = ""
+                    if code:
+                        segment.language = code
+                        counts[code] = counts.get(code, 0) + 1
+                used_ms += int(max(0.0, segment.end - segment.start) * 1000)
+            if capped:
+                break
+        if capped:
+            repo.add_event(
+                self.db,
+                session_id,
+                "Mehrsprachige Erkennung nach "
+                f"{self.settings.language_multilingual_max_minutes} min abgebrochen – "
+                "restliche Abschnitte in der dominanten Sprache.",
+                "warning",
+            )
+        return counts
+
     def _language_report(
         self,
         session_id: str,
         transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]],
         requested: str,
+        *,
+        probabilities: dict[str, float] | None = None,
+        per_track: dict[str, dict[str, float]] | None = None,
     ) -> dict[str, Any]:
-        """Sprachen je Spur erkennen, Dialekt einschätzen und speichern.
+        """Sprachbericht aus bereits erkannter Sprache bauen und speichern.
 
-        Die Audio-Erkennung (Whisper) liefert Sprachwahrscheinlichkeiten; die
-        Mundart-Einschätzung (Deutsch vs. Schweizerdeutsch) läuft zusätzlich über
-        typische Wortmarker im Transkript. Fehler sind nie fatal.
+        Die Audio-Erkennung selbst läuft schon in der Pipeline (Whisper bzw.
+        je Abschnitt); hier wird nur noch der Bericht inkl. Mundart-Einschätzung
+        erstellt. Ist die Sprache fest vorgegeben, entfällt jede Erkennung.
         """
-        probabilities: dict[str, float] = {}
-        per_track: dict[str, dict[str, float]] = {}
-        for item, segments in transcribed:
-            if not segments:
-                continue
-            role = str(item.track["role"])
-            try:
-                values = self.engines.stt.detect_languages(item.wav)
-            except Exception as exc:  # noqa: BLE001 - Erkennung ist optional
-                logger.warning("Spracherkennung (%s) fehlgeschlagen: %s", role, exc)
-                continue
-            if not values:
-                continue
-            per_track[role] = {str(code): float(value) for code, value in values.items()}
-            for code, value in per_track[role].items():
-                probabilities[code] = max(probabilities.get(code, 0.0), value)
-
         texts = [segment.text for _item, segments in transcribed for segment in segments]
         report = build_report(
             requested=requested,
-            probabilities=probabilities,
+            probabilities=probabilities or {},
             texts=texts,
-            tracks=per_track,
+            tracks=per_track or {},
         )
         detected = str(report.get("resolved") or "")
         repo.update_session(
@@ -410,7 +743,10 @@ class PipelineRunner:
         session_id: str,
         transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]],
         speaker_hint: int = 0,
-    ) -> tuple[list[dict[str, Any]], bool]:
+        *,
+        use_words: set[str] | None = None,
+        diarized: dict[str, tuple[list[DiarizationTurn], np.ndarray | None]] | None = None,
+    ) -> tuple[list[dict[str, Any]], bool, bool]:
         """Sprecher erkennen, gruppieren und DB-Zeilen für Segmente/Cluster bauen.
 
         Ablauf: Diarization je Spur -> Cluster-Embeddings -> Cluster zu Personen
@@ -421,10 +757,17 @@ class PipelineRunner:
         (0 = automatisch). Bei getrennten Spuren (Mikrofon + System) zählt die
         Mikrofon-Spur als „Ich“, daher wird die Vorgabe für die Fremdspur um
         eins reduziert.
+
+        ``use_words`` sind Track-IDs, für die wort-genaue Zuordnung gewünscht
+        ist (nur wirksam, wenn die Transkription Wort-Zeitstempel geliefert hat).
+        ``diarized`` enthält bereits (parallel zur Transkription) berechnete
+        Sprecher-Turns je Track. Rückgabe: ``(rows, diarization_used, word_used)``.
         """
         rows: list[dict[str, Any]] = []
         drafts: list[ClusterDraft] = []
         diarization_used = False
+        word_used = False
+        use_words = use_words or set()
         profiles = self._load_profiles(session_id)
         embedding_ready = self.engines.embedding.status().available
         diarization_ready = self.engines.diarization.status().available
@@ -448,9 +791,12 @@ class PipelineRunner:
             track = item.track
             track_id = str(track["id"])
             role = str(track["role"])
-            turns, samples = self._diarize_track(
-                session_id, item, segments, role, diarization_ready, track_hint
-            )
+            if diarized is not None and track_id in diarized and segments:
+                turns, samples = diarized[track_id]
+            else:
+                turns, samples = self._diarize_track(
+                    session_id, item, segments, role, diarization_ready, track_hint
+                )
             if turns:
                 diarization_used = True
             elif role in DIARIZED_ROLES:
@@ -461,7 +807,12 @@ class PipelineRunner:
                     "info",
                 )
 
-            assignments = assign_speakers(segments, turns)
+            if track_id in use_words and any(segment.words for segment in segments):
+                assignments = assign_segments_by_words(segments, turns)
+                if turns:
+                    word_used = True
+            else:
+                assignments = assign_speakers(segments, turns)
             if not assignments:
                 continue
             audio_by_speaker: dict[str, np.ndarray] = {}
@@ -554,11 +905,85 @@ class PipelineRunner:
                             "speaker_key": group.key,
                             "speaker_label": label,
                             "is_partial": False,
+                            "language": assignment.segment.language,
                         }
                     )
 
         rows.sort(key=lambda row: (row["start_ms"], row["end_ms"]))
-        return rows, diarization_used
+        return rows, diarization_used, word_used
+
+    def _start_diarization(
+        self,
+        session_id: str,
+        prepared: list[PreparedTrack],
+        track_hint: int | None,
+        diarization_ready: bool,
+    ) -> dict[str, tuple[Future, np.ndarray, str]]:
+        """Sprechertrennung für alle diarisierbaren Spuren anstoßen (nicht blockierend)."""
+        pending: dict[str, tuple[Future, np.ndarray, str]] = {}
+        if not diarization_ready:
+            return pending
+        for item in prepared:
+            role = str(item.track["role"])
+            if role not in DIARIZED_ROLES:
+                continue
+            track_id = str(item.track["id"])
+            try:
+                samples = load_mono_16k(item.wav)
+            except Exception as exc:  # noqa: BLE001 - Fehler pro Spur protokollieren
+                repo.add_event(
+                    self.db,
+                    session_id,
+                    f"Sprechertrennung fehlgeschlagen ({role}): Audio nicht lesbar ({exc})",
+                    "warning",
+                )
+                continue
+            if not samples.size:
+                continue
+            try:
+                future = self.engines.diarization.diarize_async(
+                    samples, SAMPLE_RATE, num_speakers=track_hint
+                )
+            except Exception as exc:  # noqa: BLE001
+                repo.add_event(
+                    self.db,
+                    session_id,
+                    f"Sprechertrennung fehlgeschlagen ({role}): {exc}",
+                    "warning",
+                )
+                continue
+            pending[track_id] = (future, samples, role)
+        return pending
+
+    def _collect_diarization(
+        self,
+        session_id: str,
+        pending: dict[str, tuple[Future, np.ndarray, str]],
+    ) -> dict[str, tuple[list[DiarizationTurn], np.ndarray | None]]:
+        """Ergebnisse der parallel gestarteten Sprechertrennung einsammeln."""
+        result: dict[str, tuple[list[DiarizationTurn], np.ndarray | None]] = {}
+        for track_id, (future, samples, role) in pending.items():
+            try:
+                turns = list(future.result())
+            except (EngineError, ValueError) as exc:
+                repo.add_event(
+                    self.db,
+                    session_id,
+                    f"Sprechertrennung fehlgeschlagen ({role}): {exc}",
+                    "warning",
+                )
+                turns = []
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Diarization-Fehler")
+                repo.add_event(
+                    self.db,
+                    session_id,
+                    f"Sprechertrennung fehlgeschlagen: {exc}",
+                    "warning",
+                )
+                turns = []
+            result[track_id] = (turns, samples)
+        return result
 
     def _stt_progress_callback(
         self,

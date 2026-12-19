@@ -7,6 +7,7 @@ Entwicklung ohne heruntergeladene Whisper-/sherpa-Modelle.
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +31,12 @@ class MockSTT:
         *,
         language: str | None = None,
         on_segment: Callable[[TranscriptSegment], None] | None = None,
+        word_timestamps: bool = False,
+        on_language: Callable[[str], None] | None = None,
     ) -> list[TranscriptSegment]:
+        # Automatischer Modus: die (Mock-)Erkennung liefert Deutsch.
+        if not language and on_language is not None:
+            on_language("de")
         samples, rate = read_audio(wav_path)
         duration = samples.size / float(max(1, rate))
         segments: list[TranscriptSegment] = []
@@ -55,6 +61,10 @@ class MockSTT:
     def detect_languages(self, wav_path: Path) -> dict[str, float]:
         """Mock-Spracherkennung: Deutsch, damit die Pipeline vollständig testbar ist."""
         return {"de": 0.9, "en": 0.05}
+
+    def detect_language(self, samples: np.ndarray, sample_rate: int) -> str:
+        """Mock-Sprachschätzung je Abschnitt: immer Deutsch."""
+        return "de" if np.asarray(samples).size else ""
 
 
 class MockDiarization:
@@ -91,6 +101,20 @@ class MockDiarization:
             index += 1
             start = end
         return turns
+
+    def diarize_async(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        *,
+        num_speakers: int | None = None,
+    ) -> Future[list[DiarizationTurn]]:
+        future: Future[list[DiarizationTurn]] = Future()
+        try:
+            future.set_result(self.diarize(samples, sample_rate, num_speakers=num_speakers))
+        except Exception as exc:  # noqa: BLE001 - wie ein Prozess-Future weiterreichen
+            future.set_exception(exc)
+        return future
 
 
 class MockEmbedding:

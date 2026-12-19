@@ -88,3 +88,16 @@ def test_unknown_keys_are_ignored(tmp_path: Path) -> None:
     path = config_path(tmp_path)
     path.write_text(json.dumps({"whisper_model": "tiny", "unbekannt": 5}), encoding="utf-8")
     assert load_config(tmp_path)["whisper_model"] == "tiny"
+
+
+def test_word_alignment_fields() -> None:
+    assert DEFAULTS["speaker_word_alignment"] == "auto"
+    assert DEFAULTS["speaker_word_alignment_max_minutes"] == 30
+    assert DEFAULTS["language_multilingual_max_minutes"] == 180
+    assert coerce(FIELDS_BY_KEY["speaker_word_alignment"], "always") == "always"
+    assert coerce(FIELDS_BY_KEY["speaker_word_alignment_max_minutes"], "90") == 90
+    assert coerce(FIELDS_BY_KEY["language_multilingual_max_minutes"], "120") == 120
+    with pytest.raises(ValueError):
+        coerce(FIELDS_BY_KEY["speaker_word_alignment"], "manchmal")
+    with pytest.raises(ValueError):
+        coerce(FIELDS_BY_KEY["speaker_word_alignment_max_minutes"], "0")
