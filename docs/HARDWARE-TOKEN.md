@@ -1,9 +1,24 @@
 # Hardware-Token zum Anmelden – Machbarkeit & Umsetzung
 
-**Status:** Variante **A (WebAuthn/FIDO2 als zweiter Faktor) ist umgesetzt**
-(Registrierung, Anmeldung, Verwaltung, Admin-Reset, Tests). Der **passwortlose**
-Login (Phase 2) und ein Hardware-Token im nativen PC-Client (Phase 3) sind noch
-nicht implementiert – die Grundlagen sind vorhanden.
+**Status:** Variante **A (WebAuthn/FIDO2)** ist umgesetzt – als **zweiter Faktor**
+und als **passwortlose Anmeldung (Passkeys)**. Neu hinzugekommen (Umsetzung):
+
+* Beim Registrieren wird der **Verwendungszweck** gewählt: **zweiter Faktor**
+  (nach dem Passwort, nicht-discoverable) oder **passwortlos** (Passkey,
+  discoverable).
+* **Passwortlos = Kontomodus:** Das Konto meldet sich dann **nur** noch per
+  Passkey an; die Anmeldung mit Benutzername + Passwort ist gesperrt (das
+  Passwort wird entwertet). Dabei werden automatisch **Wiederherstellungscodes**
+  erzeugt.
+* **Wiederherstellungscodes** (Notfallzugang): für alle Konten verfügbar, für
+  passwortlose Konten der Notausgang. Einmalig gültig, nur gehasht gespeichert.
+* **Passkey-Anmeldung mit Benutzername:** Der Benutzername ist Pflicht und grenzt
+  die Auswahl auf das eigene Konto ein (mehrere Personen am selben Gerät).
+* **Deaktivieren:** Nutzer oder Admin können „passwortlos“ beenden; dabei wird ein
+  neues Passwort gesetzt und gefragt, ob die Passkeys als 2FA-Schlüssel bleiben.
+* Wird derselbe Schlüssel erst als 2FA und dann als Passkey registriert, wird er
+  beim Aktivieren von „passwortlos“ automatisch umgestellt.
+
 Gilt für das Web-UI im Repo `smemo-server` (`backend/app`).
 
 ## 0. Was bereits funktioniert

@@ -1,4 +1,4 @@
-/* Konto (Passwort ändern) und Benutzerverwaltung für Admins. */
+/* Konto (Passwort, 2FA, Hardware-Schlüssel/Passkeys, Recovery) + Benutzerverwaltung. */
 (function () {
   "use strict";
   const S = window.Smemo;
@@ -7,6 +7,9 @@
   const userList = document.getElementById("user-list");
   const userForm = document.getElementById("user-form");
   const userHint = document.getElementById("user-hint");
+  const passwordForm = document.getElementById("password-form");
+  const passwordlessDisableForm = document.getElementById("passwordless-disable-form");
+  const totpActions = document.getElementById("totp-actions");
   const totpStatusLine = document.getElementById("totp-status");
   const totpStart = document.getElementById("totp-start");
   const totpDisableOpen = document.getElementById("totp-disable-open");
@@ -19,10 +22,38 @@
   const webauthnStatus = document.getElementById("webauthn-status");
   const webauthnAdd = document.getElementById("webauthn-add");
   const webauthnList = document.getElementById("webauthn-list");
+  const webauthnForm = document.getElementById("webauthn-form");
+  const webauthnUsage = document.getElementById("webauthn-usage");
+  const webauthnUsageField = document.getElementById("webauthn-usage-field");
+  const webauthnLabel = document.getElementById("webauthn-label");
+  const webauthnPasswordField = document.getElementById("webauthn-password-field");
+  const webauthnPassword = document.getElementById("webauthn-password");
+  const webauthnTotpField = document.getElementById("webauthn-totp-field");
+  const webauthnTotp = document.getElementById("webauthn-totp");
+  const webauthnWarning = document.getElementById("webauthn-warning");
+  const webauthnCodesBox = document.getElementById("webauthn-codes");
+  const webauthnCodesList = document.getElementById("webauthn-codes-list");
+  const recoveryStatus = document.getElementById("recovery-status");
+  const recoveryCodesBox = document.getElementById("recovery-codes-box");
+  const recoveryCodesList = document.getElementById("recovery-codes-list");
   let me = null;
 
   function formatTime(value) {
     return value ? String(value).replace("T", " ").slice(0, 16) : "–";
+  }
+
+  function usageLabel(usage) {
+    if (usage === "passwordless") return S.t("users.hardware_usage_passwordless");
+    return S.t("users.hardware_usage_2fa");
+  }
+
+  function renderCodes(listEl, boxEl, codes) {
+    if (!listEl || !boxEl) return;
+    listEl.replaceChildren();
+    (codes || []).forEach(function (code) {
+      listEl.appendChild(S.el("li", { text: code }));
+    });
+    boxEl.classList.toggle("hidden", !(codes && codes.length));
   }
 
   async function loadMe() {
@@ -35,8 +66,10 @@
     const role = me.role === "admin" ? S.t("users.admin") : S.t("users.user");
     const last = me.last_login ? String(me.last_login).replace("T", " ").slice(0, 16) : "–";
     info.textContent = (me.username || "?") + " · " + role + " · " + S.t("users.last_login_prefix") + " " + last;
+    applyModeUi();
     await loadSecurity();
     await loadWebauthn();
+    await loadRecovery();
     await loadLogins();
     if (me.role === "admin") {
       adminPanel.classList.remove("hidden");
@@ -44,7 +77,41 @@
     }
   }
 
-  document.getElementById("password-form").addEventListener("submit", async function (event) {
+  function applyModeUi() {
+    const passwordless = me && me.auth_mode === "passwordless";
+    if (passwordForm) passwordForm.classList.toggle("hidden", passwordless);
+    if (passwordlessDisableForm) passwordlessDisableForm.classList.toggle("hidden", !passwordless);
+    if (totpActions) totpActions.classList.toggle("hidden", passwordless);
+    if (passwordless) {
+      hideTotpSetup();
+      if (totpDisableForm) totpDisableForm.classList.add("hidden");
+    }
+    if (webauthnUsage) {
+      if (passwordless) {
+        webauthnUsage.value = "passwordless";
+        webauthnUsage.disabled = true;
+        if (webauthnUsageField) webauthnUsageField.classList.add("hidden");
+      } else {
+        webauthnUsage.disabled = false;
+        if (webauthnUsageField) webauthnUsageField.classList.remove("hidden");
+      }
+    }
+    if (webauthnPasswordField) webauthnPasswordField.classList.toggle("hidden", passwordless);
+    if (webauthnTotpField) {
+      webauthnTotpField.classList.toggle("hidden", passwordless || !(me && me.totp_enabled));
+    }
+    updateWebauthnWarning();
+  }
+
+  function updateWebauthnWarning() {
+    if (!webauthnWarning || !webauthnUsage) return;
+    webauthnWarning.classList.toggle("hidden", webauthnUsage.value !== "passwordless");
+  }
+
+  if (webauthnUsage) webauthnUsage.addEventListener("change", updateWebauthnWarning);
+
+  // -- Passwort ändern / Passwortlos deaktivieren ----------------------------
+  if (passwordForm) passwordForm.addEventListener("submit", async function (event) {
     event.preventDefault();
     const current = document.getElementById("current-password").value;
     const first = document.getElementById("new-password").value;
@@ -63,10 +130,33 @@
     }
   });
 
+  if (passwordlessDisableForm) passwordlessDisableForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const password = document.getElementById("passwordless-disable-password").value;
+    if (!password) { S.toast(S.t("users.fill_all"), "error"); return; }
+    const keep = !!(document.getElementById("passwordless-keep-keys") || {}).checked;
+    try {
+      await S.jsonPost("/api/auth/passwordless/disable", {
+        new_password: password,
+        keep_as_second_factor: keep,
+      });
+      S.toast(S.t("users.passwordless_disabled"), "ok");
+      window.setTimeout(function () { window.location.href = "/login"; }, 1200);
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  });
+
   // -- Zwei-Faktor-Authentifizierung -----------------------------------------
   async function loadSecurity() {
     try {
       const data = await S.api("/api/auth/totp");
+      if (me && me.auth_mode === "passwordless") {
+        totpStatusLine.textContent = S.t("users.passwordless_active");
+        totpStart.classList.add("hidden");
+        totpDisableOpen.classList.add("hidden");
+        return;
+      }
       if (data.enabled) {
         const since = data.confirmed_at ? " (" + S.t("users.since") + " " + formatTime(data.confirmed_at) + ")" : "";
         totpStatusLine.textContent = S.t("users.totp_active") + since + ".";
@@ -250,6 +340,7 @@
     const table = S.el("table");
     table.appendChild(S.el("thead", {}, S.el("tr", {},
       S.el("th", { text: S.t("users.hardware") }),
+      S.el("th", { text: S.t("users.hardware_usage") }),
       S.el("th", { text: S.t("users.hardware_registered") }),
       S.el("th", { text: S.t("users.hardware_last_used") }),
       S.el("th", { text: "" })
@@ -258,6 +349,10 @@
     items.forEach(function (item) {
       body.appendChild(S.el("tr", {},
         S.el("td", { text: item.label || "–" }),
+        S.el("td", {}, S.el("span", {
+          class: item.usage === "passwordless" ? "badge badge-ok" : "badge",
+          text: usageLabel(item.usage),
+        })),
         S.el("td", { text: formatTime(item.created_at) }),
         S.el("td", { text: formatTime(item.last_used_at) }),
         S.el("td", {}, S.el("div", { class: "row" },
@@ -276,29 +371,55 @@
     webauthnList.appendChild(table);
   }
 
-  if (webauthnAdd) webauthnAdd.addEventListener("click", async function () {
+  if (webauthnForm) webauthnForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
     if (!supportsWebauthn()) {
       S.toast(S.t("users.hardware_unsupported"), "error");
       return;
     }
-    const label = window.prompt(S.t("users.hardware_name_prompt"), "");
-    if (label === null) return;
+    const usage = (webauthnUsage && webauthnUsage.value) || "second_factor";
+    const body = { usage: usage };
+    if (me && me.auth_mode !== "passwordless") {
+      body.password = webauthnPassword ? webauthnPassword.value : "";
+    }
+    if (me && me.totp_enabled && webauthnTotp && webauthnTotp.value.trim()) {
+      body.totp = webauthnTotp.value.trim();
+    }
+    if (webauthnAdd) webauthnAdd.disabled = true;
     try {
-      const started = await S.api("/api/auth/webauthn/register/begin", { method: "POST" });
+      const started = await S.api("/api/auth/webauthn/register/begin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
       const publicKey = (started.options && started.options.publicKey) || {};
       const credential = await navigator.credentials.create({ publicKey: creationOptions(publicKey) });
-      await S.jsonPost("/api/auth/webauthn/register/finish", {
+      const result = await S.jsonPost("/api/auth/webauthn/register/finish", {
         challenge_id: started.challenge_id,
         credential: publicKeyToJson(credential),
-        label: (label || "").trim(),
+        label: (webauthnLabel && webauthnLabel.value.trim()) || "",
       });
-      S.toast(S.t("users.hardware_added"), "ok");
-      await loadWebauthn();
+      const saved = (result && result.credential) || {};
+      if (saved.converted) {
+        S.toast(S.t("users.hardware_converted"), "ok");
+      } else {
+        S.toast(S.t("users.hardware_added"), "ok");
+      }
+      if (saved.recovery_codes && saved.recovery_codes.length) {
+        renderCodes(webauthnCodesList, webauthnCodesBox, saved.recovery_codes);
+        S.toast(S.t("users.recovery_generated"), "ok");
+      }
+      if (webauthnPassword) webauthnPassword.value = "";
+      if (webauthnTotp) webauthnTotp.value = "";
+      if (webauthnLabel) webauthnLabel.value = "";
+      await loadMe();
     } catch (error) {
       const message = error && error.name === "NotAllowedError"
         ? S.t("users.hardware_cancelled")
         : (error && error.message) || S.t("users.hardware_cancelled");
       S.toast(message, "error");
+    } finally {
+      if (webauthnAdd) webauthnAdd.disabled = !supportsWebauthn();
     }
   });
 
@@ -325,6 +446,48 @@
     }
   }
 
+  // -- Wiederherstellungscodes ----------------------------------------------
+  async function loadRecovery() {
+    if (!recoveryStatus) return;
+    try {
+      const data = await S.api("/api/auth/recovery");
+      if (data.total) {
+        recoveryStatus.textContent = S.t("users.recovery_status")
+          .replace("{remaining}", data.remaining)
+          .replace("{total}", data.total);
+      } else {
+        recoveryStatus.textContent = S.t("users.recovery_none");
+      }
+    } catch (error) {
+      recoveryStatus.textContent = error.message;
+    }
+  }
+
+  const recoveryGenerate = document.getElementById("recovery-generate");
+  const recoveryClear = document.getElementById("recovery-clear");
+  if (recoveryGenerate) recoveryGenerate.addEventListener("click", async function () {
+    try {
+      const data = await S.api("/api/auth/recovery", { method: "POST" });
+      renderCodes(recoveryCodesList, recoveryCodesBox, data.codes || []);
+      S.toast(S.t("users.recovery_generated"), "ok");
+      await loadRecovery();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  });
+  if (recoveryClear) recoveryClear.addEventListener("click", async function () {
+    if (!window.confirm(S.t("users.confirm_recovery_clear"))) return;
+    try {
+      await S.api("/api/auth/recovery", { method: "DELETE" });
+      renderCodes(recoveryCodesList, recoveryCodesBox, []);
+      S.toast(S.t("users.recovery_cleared"), "ok");
+      await loadRecovery();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  });
+
+  // -- Anmelde-Verlauf -------------------------------------------------------
   async function loadLogins() {
     try {
       const data = await S.api("/api/auth/logins?limit=100");
@@ -343,9 +506,13 @@
       token: S.t("users.method_token"),
       register: S.t("users.method_register"),
       webauthn: S.t("users.method_webauthn"),
+      passkey: S.t("users.method_passkey"),
+      recovery: S.t("users.method_recovery"),
       "admin-password-reset": S.t("users.method_admin_password_reset"),
       "admin-totp-reset": S.t("users.method_admin_totp_reset"),
       "admin-webauthn-reset": S.t("users.method_admin_webauthn_reset"),
+      "admin-passwordless-disable": S.t("users.method_admin_webauthn_reset"),
+      "admin-recovery-reset": S.t("users.method_recovery"),
     };
     return labels[method] || method || "–";
   }
@@ -414,6 +581,7 @@
     loginHistory.appendChild(pager);
   }
 
+  // -- Benutzerverwaltung (Admin) -------------------------------------------
   async function loadUsers() {
     try {
       const data = await S.api("/api/users");
@@ -441,6 +609,7 @@
     const body = S.el("tbody");
     users.forEach(function (user) {
       const isSelf = me && user.id === me.id;
+      const passwordless = user.auth_mode === "passwordless";
       const roleSelect = S.el("select", { class: "speaker-select" },
         S.el("option", { value: "user", text: S.t("users.user") }),
         S.el("option", { value: "admin", text: S.t("users.admin") }));
@@ -458,11 +627,15 @@
           class: "button ghost", type: "button", text: S.t("users.set_password"),
           onclick: function () { resetPassword(user); },
         }),
-        user.totp_enabled ? S.el("button", {
+        !passwordless && user.totp_enabled ? S.el("button", {
           class: "button ghost", type: "button", text: S.t("users.reset_2fa"),
           onclick: function () { resetTotp(user); },
         }) : null,
-        user.webauthn_count ? S.el("button", {
+        passwordless ? S.el("button", {
+          class: "button ghost", type: "button", text: S.t("users.admin_passwordless_disable"),
+          onclick: function () { disablePasswordless(user); },
+        }) : null,
+        !passwordless && user.webauthn_count ? S.el("button", {
           class: "button ghost", type: "button", text: S.t("users.reset_hardware"),
           onclick: function () { resetHardware(user); },
         }) : null,
@@ -472,6 +645,22 @@
           onclick: function () { removeUser(user); },
         })
       );
+      const twoFactor = S.el("td", {},
+        passwordless ? S.el("span", {
+          class: "badge badge-ok", title: S.t("users.passwordless_active"),
+          text: "🔑 " + S.t("users.passwordless_disable"),
+        }) : S.el("span", {
+          class: user.totp_enabled ? "badge badge-ok" : "badge",
+          text: user.totp_enabled ? S.t("users.totp_on") : S.t("users.totp_off"),
+        })
+      );
+      if (!passwordless && user.webauthn_count) {
+        twoFactor.appendChild(S.el("span", {
+          class: "badge badge-ok", style: "margin-left:6px",
+          text: "🔑 " + user.webauthn_count,
+          title: S.t("users.hardware"),
+        }));
+      }
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("strong", { text: user.username }),
           isSelf ? S.el("span", { class: "muted", text: S.t("users.you") }) : null),
@@ -480,14 +669,7 @@
           class: user.is_active ? "badge badge-ok" : "badge badge-error",
           text: user.is_active ? S.t("users.active") : S.t("users.inactive"),
         })),
-        S.el("td", {}, S.el("span", {
-          class: user.totp_enabled ? "badge badge-ok" : "badge",
-          text: user.totp_enabled ? S.t("users.totp_on") : S.t("users.totp_off"),
-        }), user.webauthn_count ? S.el("span", {
-          class: "badge badge-ok", style: "margin-left:6px",
-          text: "🔑 " + user.webauthn_count,
-          title: S.t("users.hardware"),
-        }) : null),
+        twoFactor,
         S.el("td", { text: (user.last_login || "").replace("T", " ").slice(0, 16) || "–" }),
         S.el("td", {}, actions)
       ));
@@ -517,6 +699,33 @@
     const ok = await patch(user, { password: password });
     if (ok) {
       S.toast(S.t("users.password_set"), "ok");
+    }
+  }
+
+  async function disablePasswordless(user) {
+    if (!window.confirm(
+      S.t("users.confirm_passwordless_disable").replace("{username}", user.username) + " " + S.t("users.passwordless_disable_extra")
+    )) return;
+    const password = window.prompt(
+      S.t("users.new_password_prompt").replace("{username}", user.username)
+    );
+    if (!password) return;
+    const reason = window.prompt(S.t("users.passwordless_disable_reason"), S.t("users.device_lost"));
+    if (reason === null) return;
+    const keep = window.confirm(S.t("users.passwordless_keep_keys"));
+    try {
+      await S.api("/api/users/" + user.id + "/passwordless/disable", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Smemo-Reason": (reason.trim() || "Passwortlos deaktiviert"),
+        },
+        body: JSON.stringify({ new_password: password, keep_as_second_factor: keep }),
+      });
+      S.toast(S.t("users.passwordless_disabled"), "ok");
+      await loadUsers();
+    } catch (error) {
+      S.toast(error.message, "error");
     }
   }
 

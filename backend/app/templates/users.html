@@ -25,12 +25,29 @@
         <span class="muted">{{ t("users.logout_after") }}</span>
       </div>
     </form>
+
+    <form id="passwordless-disable-form" class="hidden">
+      <p class="muted">{{ t("users.passwordless_active") }}</p>
+      <p class="muted">{{ t("users.passwordless_disable_hint") }}</p>
+      <div class="grid-3">
+        <label>{{ t("users.passwordless_new_password") }}
+          <input type="password" id="passwordless-disable-password" autocomplete="new-password" minlength="10" />
+        </label>
+      </div>
+      <label class="checkbox-label">
+        <input type="checkbox" id="passwordless-keep-keys" checked />
+        {{ t("users.passwordless_keep_keys") }}
+      </label>
+      <div class="row">
+        <button type="submit" class="button danger">{{ t("users.passwordless_disable") }}</button>
+      </div>
+    </form>
   </section>
 
   <section class="panel">
     <h2>{{ t("users.security") }}</h2>
     <p class="muted" id="totp-status">{{ t("users.loading_2fa") }}</p>
-    <div class="row wrap">
+    <div class="row wrap" id="totp-actions">
       <button type="button" id="totp-start" class="button">{{ t("users.setup_2fa") }}</button>
       <button type="button" id="totp-disable-open" class="button ghost hidden">{{ t("users.disable_2fa") }}</button>
     </div>
@@ -69,10 +86,48 @@
     <h3>{{ t("users.hardware") }}</h3>
     <p class="muted">{{ t("users.hardware_hint") }}</p>
     <p class="muted" id="webauthn-status">{{ t("users.hardware_loading") }}</p>
-    <div class="row wrap">
-      <button type="button" id="webauthn-add" class="button">{{ t("users.hardware_add") }}</button>
-    </div>
+    <form id="webauthn-form" class="form">
+      <div class="grid-3">
+        <label id="webauthn-usage-field">{{ t("users.hardware_mode") }}
+          <select id="webauthn-usage">
+            <option value="second_factor">{{ t("users.hardware_mode_2fa") }}</option>
+            <option value="passwordless">{{ t("users.hardware_mode_passwordless") }}</option>
+          </select>
+        </label>
+        <label>{{ t("users.hardware_add_label") }}
+          <input type="text" id="webauthn-label" maxlength="80" />
+        </label>
+        <label id="webauthn-password-field">{{ t("users.hardware_reauth_password") }}
+          <input type="password" id="webauthn-password" autocomplete="current-password" />
+        </label>
+        <label id="webauthn-totp-field" class="hidden">{{ t("users.hardware_reauth_totp") }}
+          <input type="text" id="webauthn-totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+        </label>
+      </div>
+      <p class="muted hidden" id="webauthn-warning">{{ t("users.passwordless_warning") }}</p>
+      <div class="row wrap">
+        <button type="submit" class="button" id="webauthn-add">{{ t("users.hardware_add_submit") }}</button>
+        <span class="muted">{{ t("users.hardware_mode_hint") }}</span>
+      </div>
+    </form>
     <div id="webauthn-list" class="table-wrap"></div>
+    <div id="webauthn-codes" class="hidden">
+      <h4>{{ t("users.recovery") }}</h4>
+      <p class="muted">{{ t("users.recovery_generated") }}</p>
+      <ol class="recovery-codes" id="webauthn-codes-list"></ol>
+    </div>
+
+    <h3>{{ t("users.recovery") }}</h3>
+    <p class="muted">{{ t("users.recovery_hint") }}</p>
+    <p class="muted" id="recovery-status">{{ t("users.recovery_none") }}</p>
+    <div id="recovery-codes-box" class="hidden">
+      <p class="muted">{{ t("users.recovery_generated") }}</p>
+      <ol class="recovery-codes" id="recovery-codes-list"></ol>
+    </div>
+    <div class="row wrap">
+      <button type="button" id="recovery-generate" class="button">{{ t("users.recovery_regenerate") }}</button>
+      <button type="button" id="recovery-clear" class="button ghost">{{ t("users.recovery_clear") }}</button>
+    </div>
 
     <h3>{{ t("users.login_history") }}</h3>
     <p class="muted">{{ t("users.login_history_hint") }}</p>

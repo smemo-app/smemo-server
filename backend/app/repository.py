@@ -1370,7 +1370,15 @@ def delete_custom_chat_skill(db: Database, key: str) -> None:
 
 
 # --- Hardware-Schlüssel (FIDO2/WebAuthn) ------------------------------------
-WEBAUTHN_CREDENTIAL_FIELDS = {"sign_count", "last_used_at", "label", "transports"}
+WEBAUTHN_CREDENTIAL_FIELDS = {
+    "public_key",
+    "aaguid",
+    "sign_count",
+    "last_used_at",
+    "label",
+    "transports",
+    "usage",
+}
 
 
 def create_webauthn_credential(
@@ -1383,6 +1391,7 @@ def create_webauthn_credential(
     sign_count: int = 0,
     transports: str = "",
     label: str = "",
+    usage: str = "second_factor",
     credential_pk: str | None = None,
 ) -> dict[str, Any]:
     identifier = credential_pk or new_id()
@@ -1390,8 +1399,8 @@ def create_webauthn_credential(
     db.execute(
         """
         INSERT INTO webauthn_credentials (id, user_id, owner_id, credential_id,
-            public_key, aaguid, sign_count, transports, label, created_at, last_used_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            public_key, aaguid, sign_count, transports, label, usage, created_at, last_used_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -1403,6 +1412,7 @@ def create_webauthn_credential(
             int(sign_count or 0),
             str(transports or ""),
             _seal(db, "webauthn_credentials", "label", str(label or ""), owner_id=str(user_id)),
+            str(usage or "second_factor"),
             now,
             "",
         ),
@@ -1440,6 +1450,25 @@ def list_all_webauthn_credentials(db: Database) -> list[dict[str, Any]]:
     """Alle Schlüssel (für den passwortlosen Login ohne Benutzernamen)."""
     rows = db.query("SELECT * FROM webauthn_credentials ORDER BY created_at")
     return _open_rows(db, "webauthn_credentials", rows)
+
+
+def list_webauthn_credentials_by_usage(
+    db: Database, user_id: str, usage: str
+) -> list[dict[str, Any]]:
+    """Schlüssel eines Kontos mit bestimmtem Verwendungszweck."""
+    rows = db.query(
+        "SELECT * FROM webauthn_credentials WHERE user_id = ? AND usage = ? ORDER BY created_at",
+        (str(user_id), str(usage)),
+    )
+    return _open_rows(db, "webauthn_credentials", rows)
+
+
+def count_webauthn_credentials_by_usage(db: Database, user_id: str, usage: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM webauthn_credentials WHERE user_id = ? AND usage = ?",
+        (str(user_id), str(usage)),
+    )
+    return int((row or {}).get("total") or 0)
 
 
 def count_webauthn_credentials(db: Database, user_id: str) -> int:
@@ -1518,6 +1547,56 @@ def purge_expired_webauthn_challenges(db: Database, now_iso: str) -> int:
         "SELECT COUNT(*) AS total FROM webauthn_challenges WHERE expires_at < ?", (str(now_iso),)
     )
     db.execute("DELETE FROM webauthn_challenges WHERE expires_at < ?", (str(now_iso),))
+    return int((row or {}).get("total") or 0)
+
+
+# --- Wiederherstellungscodes (Notfallzugang) --------------------------------
+def create_recovery_code(
+    db: Database, *, user_id: str, code_hash: str, code_pk: str | None = None
+) -> dict[str, Any]:
+    identifier = code_pk or new_id()
+    db.execute(
+        "INSERT INTO recovery_codes (id, user_id, code_hash, created_at, used_at)"
+        " VALUES (?, ?, ?, ?, '')",
+        (identifier, str(user_id), str(code_hash), utcnow_iso()),
+    )
+    return db.query_one("SELECT * FROM recovery_codes WHERE id = ?", (identifier,)) or {}
+
+
+def list_recovery_codes(db: Database, user_id: str) -> list[dict[str, Any]]:
+    return db.query(
+        "SELECT * FROM recovery_codes WHERE user_id = ? ORDER BY created_at",
+        (str(user_id),),
+    )
+
+
+def list_unused_recovery_codes(db: Database, user_id: str) -> list[dict[str, Any]]:
+    return db.query(
+        "SELECT * FROM recovery_codes WHERE user_id = ? AND used_at = '' ORDER BY created_at",
+        (str(user_id),),
+    )
+
+
+def count_unused_recovery_codes(db: Database, user_id: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM recovery_codes WHERE user_id = ? AND used_at = ''",
+        (str(user_id),),
+    )
+    return int((row or {}).get("total") or 0)
+
+
+def mark_recovery_code_used(db: Database, identifier: str) -> None:
+    db.execute(
+        "UPDATE recovery_codes SET used_at = ? WHERE id = ?",
+        (utcnow_iso(), str(identifier)),
+    )
+
+
+def delete_recovery_codes_for_user(db: Database, user_id: str) -> int:
+    row = db.query_one(
+        "SELECT COUNT(*) AS total FROM recovery_codes WHERE user_id = ?", (str(user_id),)
+    )
+    db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (str(user_id),))
     return int((row or {}).get("total") or 0)
 
 
@@ -1671,6 +1750,7 @@ USER_FIELDS = {
     "totp_enabled",
     "totp_confirmed_at",
     "context_latest_limit",
+    "auth_mode",
 }
 
 
@@ -1733,6 +1813,7 @@ def delete_user(db: Database, user_id: str) -> None:
     db.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
     # Anmeldeverlauf gehört zum Konto und wird mitgelöscht (Datensparsamkeit).
     db.execute("DELETE FROM login_events WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .. import repository as repo
-from ..auth import ROLE_ADMIN, ROLE_USER, AuthError
+from ..auth import ROLE_ADMIN, ROLE_USER, AuthError, public_user
 from ..clientinfo import describe_client, ip_scope
 from .deps import context, current_user, is_admin, require_admin
 
@@ -23,6 +23,13 @@ class UserUpdate(BaseModel):
     role: str | None = Field(default=None, pattern="^(admin|user)$")
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=256)
+
+
+class PasswordlessDisableAdmin(BaseModel):
+    """Passwortlose Anmeldung eines Kontos deaktivieren (Admin)."""
+
+    new_password: str = Field(min_length=8, max_length=256)
+    keep_as_second_factor: bool = True
 
 
 def _require_enabled(request: Request) -> None:
@@ -139,6 +146,50 @@ async def reset_user_webauthn(
     reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Hardware-Schlüssel zurückgesetzt"
     _log_admin_change(request, user, method="admin-webauthn-reset", reason=reason)
     return {"ok": True, "user": user}
+
+
+@router.post("/{user_id}/passwordless/disable")
+async def disable_user_passwordless(
+    request: Request,
+    user_id: str,
+    payload: PasswordlessDisableAdmin,
+    _admin: None = Depends(require_admin),
+) -> dict:
+    """Passwortlose Anmeldung eines Kontos beenden (Admin) und Passwort setzen.
+
+    Die vorhandenen Passkeys können dabei als 2FA-Schlüssel behalten oder
+    gelöscht werden. Danach ist wieder der Passwort-Login aktiv.
+    """
+    ctx = context(request)
+    _require_enabled(request)
+    try:
+        user = ctx.auth.disable_passwordless(
+            user_id,
+            new_password=payload.new_password,
+            keep_as_second_factor=bool(payload.keep_as_second_factor),
+            revoke_sessions=True,
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Passwortlose Anmeldung deaktiviert"
+    _log_admin_change(request, user, method="admin-passwordless-disable", reason=reason)
+    return {"ok": True, "user": user}
+
+
+@router.delete("/{user_id}/recovery")
+async def reset_user_recovery(
+    request: Request,
+    user_id: str,
+    _admin: None = Depends(require_admin),
+) -> dict:
+    """Admin-Reset: Wiederherstellungscodes eines Kontos verwerfen."""
+    ctx = context(request)
+    _require_enabled(request)
+    removed = ctx.auth.delete_recovery_codes(user_id)
+    user = public_user(repo.get_user(ctx.db, user_id) or {})
+    reason = (request.headers.get("X-Smemo-Reason") or "").strip() or "Wiederherstellungscodes verworfen"
+    _log_admin_change(request, user, method="admin-recovery-reset", reason=reason)
+    return {"ok": True, "removed": removed, "user": user}
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

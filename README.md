@@ -736,12 +736,17 @@ Jede `/api/*`-Route verlangt eine gültige Sitzung. Brute-Force-Versuche werden 
 Kontosperre (`SMEMO_LOGIN_MAX_FAILED_ATTEMPTS`) und Rate-Limit begrenzt.
 
 **Hardware-Token & Passkeys:** Im Konto (`/users` → **Hardware-Schlüssel**) lassen
-sich FIDO2/WebAuthn-Schlüssel (YubiKey, Windows Hello, Touch ID …) registrieren;
-sie wirken als zweiter Faktor nach dem Passwort. Auf der Login-Seite gibt es
-zusätzlich **🔑 Mit Passkey anmelden** für den **passwortlosen** Login (optional
-mit Benutzername). TOTP-Hardware-Token funktionieren weiterhin über die 2FA.
-Details, Voraussetzungen (HTTPS) und Phasen:
-[`docs/HARDWARE-TOKEN.md`](docs/HARDWARE-TOKEN.md).
+sich FIDO2/WebAuthn-Schlüssel (YubiKey, Windows Hello, Touch ID …) registrieren –
+entweder als **zweiter Faktor** nach dem Passwort oder als **Passkey für die
+passwortlose Anmeldung**. Beim Registrieren wird vorab das Passwort (bzw. der
+2FA-Code) verlangt. Ein passwortloses Konto meldet sich danach **nur** noch per
+Passkey oder **Wiederherstellungscode** an (Benutzername Pflicht; die
+Passwort-Eingabe ist gesperrt). Wiederherstellungscodes werden beim Aktivieren
+automatisch erzeugt und sind im Konto jederzeit neu erzeugbar. „Passwortlos“ lässt
+sich durch Nutzer oder Admin wieder deaktivieren – dabei wird ein neues Passwort
+gesetzt und gefragt, ob die Passkeys als 2FA-Schlüssel bleiben. TOTP bleibt als
+Alternative für Clients ohne WebAuthn (PC/Mobile). Details, Voraussetzungen
+(HTTPS) und Phasen: [`docs/HARDWARE-TOKEN.md`](docs/HARDWARE-TOKEN.md).
 
 ### Aufnahme-Client (Mikrofon + Systemaudio)
 

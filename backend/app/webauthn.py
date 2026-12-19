@@ -92,16 +92,33 @@ def credentials_from_rows(rows: list[dict[str, Any]]) -> list[AttestedCredential
 
 # --- Zeremonien --------------------------------------------------------------
 def register_begin(
-    server: Fido2Server, user: dict[str, Any], credentials: list[AttestedCredentialData]
+    server: Fido2Server,
+    user: dict[str, Any],
+    credentials: list[AttestedCredentialData],
+    *,
+    passwordless: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Registrierung starten. ``residentKey: required`` macht den Schlüssel zu
-    einem **Passkey** (Discoverable Credential) – Voraussetzung für den
-    passwortlosen Login ohne Benutzernamen."""
+    """Registrierung starten.
+
+    ``passwordless=True`` erzeugt einen **Passkey** (Discoverable Credential,
+    ``residentKey: required`` + Benutzerverifikation Pflicht) – Voraussetzung für
+    den passwortlosen Login. ``passwordless=False`` registriert einen
+    klassischen **zweiten Faktor** (nicht discoverable), der nicht in der
+    Passkey-Liste des Geräts auftaucht.
+    """
     options, state = server.register_begin(
         user_entity(str(user.get("id") or ""), str(user.get("username") or "")),
         credentials=credentials,
-        resident_key_requirement=ResidentKeyRequirement.REQUIRED,
-        user_verification=UserVerificationRequirement.PREFERRED,
+        resident_key_requirement=(
+            ResidentKeyRequirement.REQUIRED
+            if passwordless
+            else ResidentKeyRequirement.DISCOURAGED
+        ),
+        user_verification=(
+            UserVerificationRequirement.REQUIRED
+            if passwordless
+            else UserVerificationRequirement.PREFERRED
+        ),
     )
     return dict(options), state
 

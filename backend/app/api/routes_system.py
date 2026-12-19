@@ -23,7 +23,9 @@ from ..auth import (
     CSRF_COOKIE,
     ROLE_ADMIN,
     SESSION_COOKIE,
+    USAGE_SECOND_FACTOR,
     AuthError,
+    RecoveryPasswordRequired,
     TotpRequired,
     WebAuthnRequired,
 )
@@ -87,6 +89,8 @@ class LoginRequest(BaseModel):
     password: str = Field(default=None, max_length=256)
     # Optionaler TOTP-Code (nur nötig, wenn für das Konto aktiviert).
     totp: str | None = Field(default=None, max_length=16)
+    # Optionaler Wiederherstellungscode (ersetzt den zweiten Faktor).
+    recovery_code: str | None = Field(default=None, max_length=64)
 
 
 class PasswordChange(BaseModel):
@@ -119,6 +123,14 @@ class WebAuthnCredentialPayload(BaseModel):
     credential: dict = Field(default_factory=dict)
 
 
+class WebAuthnRegisterBegin(BaseModel):
+    """Registrierung starten: Verwendungszweck + Re-Auth mit Passwort/2FA."""
+
+    usage: str = Field(default=USAGE_SECOND_FACTOR, pattern="^(second_factor|passwordless)$")
+    password: str | None = Field(default=None, max_length=256)
+    totp: str | None = Field(default=None, max_length=16)
+
+
 class WebAuthnRegisterFinish(WebAuthnCredentialPayload):
     label: str = Field(default="", max_length=80)
 
@@ -128,9 +140,25 @@ class WebAuthnRename(BaseModel):
 
 
 class PasswordlessBegin(BaseModel):
-    """Passwortloser Login: Benutzername ist optional (Discoverable Credential)."""
+    """Passwortloser Login: Benutzername ist Pflicht (Konto-Zuordnung)."""
 
-    username: str | None = Field(default=None, max_length=64)
+    username: str = Field(default="", max_length=64)
+
+
+class RecoveryLogin(BaseModel):
+    """Notfall-Anmeldung mit Wiederherstellungscode."""
+
+    username: str = Field(default="", max_length=64)
+    code: str = Field(default="", max_length=64)
+    # Nur für Konten mit Passwort nötig.
+    password: str | None = Field(default=None, max_length=256)
+
+
+class PasswordlessDisable(BaseModel):
+    """Passwortlose Anmeldung beenden und ein (neues) Passwort setzen."""
+
+    new_password: str = Field(min_length=8, max_length=256)
+    keep_as_second_factor: bool = True
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -328,7 +356,10 @@ async def login(request: Request, payload: LoginRequest) -> Response:
     rp_id = webauthn_util.rp_id_from(settings.public_origin_url, request)
     try:
         user, token, csrf = ctx.auth.login(
-            payload.username or "", payload.password or "", totp_code=payload.totp
+            payload.username or "",
+            payload.password or "",
+            totp_code=payload.totp,
+            recovery_code=payload.recovery_code,
         )
     except WebAuthnRequired as exc:
         # Passwort korrekt – nächster Schritt ist der Hardware-Schlüssel
@@ -450,16 +481,30 @@ async def login_webauthn(request: Request, payload: WebAuthnCredentialPayload) -
 
 @public_router.post("/auth/webauthn/passwordless/begin")
 async def passwordless_begin(request: Request, payload: PasswordlessBegin) -> dict:
-    """Passwortlosen Login starten (Passkey)."""
+    """Passwortlosen Login starten (Benutzername Pflicht)."""
     ctx = context(request)
     if not ctx.settings.multi_user:
         return {"ok": True, "multi_user": False}
+    if not (payload.username or "").strip():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="Bitte den Benutzernamen eingeben."
+        )
     _check_auth_limit(request, "login")
     rp_id = webauthn_util.rp_id_from(ctx.settings.public_origin_url, request)
     try:
         started = ctx.auth.begin_passwordless_login(payload.username or "", rp_id)
     except AuthError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        _log_login(
+            request,
+            username=payload.username or "",
+            success=False,
+            method="passkey",
+            reason=str(exc),
+        )
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, detail=GENERIC_LOGIN_FAILED
+        ) from exc
     return {
         "challenge_id": started["challenge_id"],
         "options": started["options"],
@@ -502,6 +547,105 @@ async def passwordless_finish(
     )
     _set_auth_cookies(response, request, token, csrf)
     return response
+
+
+@public_router.post("/auth/login/recovery")
+async def login_recovery(request: Request, payload: RecoveryLogin) -> Response:
+    """Notfall-Anmeldung mit Wiederherstellungscode.
+
+    Passwortlose Konten melden sich allein mit dem Code an. Für Konten mit
+    Passwort bleibt das Passwort nötig – fehlt es, liefert die Antwort
+    ``next: "password"`` (kein Fehlversuch) und die UI blendet das Feld ein.
+    """
+    ctx = context(request)
+    settings = ctx.settings
+    if not settings.multi_user:
+        return JSONResponse({"ok": True, "multi_user": False})
+    _check_auth_limit(request, "login")
+    try:
+        user, token, csrf = ctx.auth.login_with_recovery(
+            payload.username or "", payload.code or "", password=payload.password
+        )
+    except RecoveryPasswordRequired:
+        return JSONResponse({"ok": False, "next": "password", "multi_user": True})
+    except AuthError as exc:
+        _register_auth_failure(request, "login")
+        _log_login(
+            request,
+            username=payload.username or "",
+            success=False,
+            method="recovery",
+            reason=str(exc),
+        )
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, detail=GENERIC_LOGIN_FAILED
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - keine rohen Serverfehler nach außen
+        logger.exception("Recovery-Anmeldung fehlgeschlagen (unerwarteter Serverfehler)")
+        _register_auth_failure(request, "login")
+        _log_login(
+            request,
+            username=payload.username or "",
+            success=False,
+            method="recovery",
+            reason="Serverfehler",
+        )
+        await asyncio.sleep(0.2)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=SERVER_ERROR_LOGIN
+        ) from exc
+    _reset_auth_limit(request, "login")
+    _log_login(request, user=user, success=True, method="recovery")
+    response = JSONResponse(
+        {"ok": True, "multi_user": True, "user": user, "csrf_token": csrf}
+    )
+    _set_auth_cookies(response, request, token, csrf)
+    return response
+
+
+@router.get("/auth/recovery")
+async def recovery_status(request: Request) -> dict:
+    """Status der Wiederherstellungscodes des eigenen Kontos."""
+    user = _account_user(request)
+    try:
+        return context(request).auth.recovery_status(str(user["id"]))
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/auth/recovery")
+async def recovery_generate(request: Request) -> dict:
+    """Neue Wiederherstellungscodes erzeugen (Klartext nur einmalig zurück)."""
+    user = _account_user(request)
+    try:
+        codes = context(request).auth.generate_recovery_codes(str(user["id"]))
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, "codes": codes}
+
+
+@router.delete("/auth/recovery", status_code=status.HTTP_204_NO_CONTENT)
+async def recovery_delete(request: Request) -> Response:
+    """Alle Wiederherstellungscodes verwerfen."""
+    user = _account_user(request)
+    context(request).auth.delete_recovery_codes(str(user["id"]))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/auth/passwordless/disable")
+async def passwordless_disable(request: Request, payload: PasswordlessDisable) -> dict:
+    """Passwortlose Anmeldung beenden und ein (neues) Passwort setzen."""
+    user = _account_user(request)
+    try:
+        updated = context(request).auth.disable_passwordless(
+            str(user["id"]),
+            new_password=payload.new_password,
+            keep_as_second_factor=bool(payload.keep_as_second_factor),
+        )
+    except AuthError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, "user": updated}
 
 
 @router.post("/auth/password")
@@ -615,14 +759,21 @@ async def webauthn_status(request: Request) -> dict:
 
 
 @router.post("/auth/webauthn/register/begin")
-async def webauthn_register_begin(request: Request) -> dict:
+async def webauthn_register_begin(
+    request: Request, payload: WebAuthnRegisterBegin
+) -> dict:
     """Registrierung starten (Options + Challenge für den Browser)."""
     user = _account_user(request)
     ctx = context(request)
     rp_id = webauthn_util.rp_id_from(ctx.settings.public_origin_url, request)
     try:
         return ctx.auth.start_webauthn_registration(
-            str(user["id"]), str(user.get("username") or ""), rp_id
+            str(user["id"]),
+            str(user.get("username") or ""),
+            rp_id,
+            usage=payload.usage,
+            password=payload.password,
+            totp_code=payload.totp,
         )
     except AuthError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

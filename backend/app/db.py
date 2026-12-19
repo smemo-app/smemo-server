@@ -114,6 +114,9 @@ CREATE TABLE IF NOT EXISTS users (
     totp_enabled   INTEGER NOT NULL DEFAULT 0,
     totp_confirmed_at TEXT NOT NULL DEFAULT '',
     context_latest_limit INTEGER NOT NULL DEFAULT 5,
+    -- Anmeldemodus: 'password' (Passwort, optional 2FA) oder 'passwordless'
+    -- (nur Passkey/Recovery; das Passwort ist dabei entwertet).
+    auth_mode      TEXT NOT NULL DEFAULT 'password',
     created_at     TEXT NOT NULL,
     last_login     TEXT
 );
@@ -158,6 +161,9 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
     sign_count    INTEGER NOT NULL DEFAULT 0,
     transports    TEXT NOT NULL DEFAULT '',
     label         TEXT NOT NULL DEFAULT '',
+    -- Verwendungszweck: 'second_factor' (nach dem Passwort) oder
+    -- 'passwordless' (Passkey für die passwortlose Anmeldung).
+    usage         TEXT NOT NULL DEFAULT 'second_factor',
     created_at    TEXT NOT NULL,
     last_used_at  TEXT NOT NULL DEFAULT ''
 );
@@ -173,6 +179,17 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
     expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
+
+-- Wiederherstellungscodes (Notfallzugang). Codes werden nur gehasht gespeichert
+-- und sind einmalig gültig ('' = unbenutzt, sonst Zeitpunkt der Einlösung).
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    code_hash  TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    used_at    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id);
 
 -- Schlüssel-Hierarchie (Envelope-Verschlüsselung pro Owner/Objekt)
 CREATE TABLE IF NOT EXISTS keyrings (
@@ -529,9 +546,37 @@ class Database:
             ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
             ("totp_confirmed_at", "TEXT NOT NULL DEFAULT ''"),
             ("context_latest_limit", "INTEGER NOT NULL DEFAULT 5"),
+            ("auth_mode", "TEXT NOT NULL DEFAULT 'password'"),
         ):
             if column not in user_columns:
                 self.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
+
+        # Hardware-Schlüssel: Verwendungszweck (2FA vs. passwortlos) nachrüsten.
+        # Bestands-Schlüssel gelten als 2FA; die passwortlose Anmeldung muss
+        # bewusst neu aktiviert werden (Kontomodus bleibt 'password').
+        webauthn_columns = {
+            row["name"] for row in self.query("PRAGMA table_info(webauthn_credentials)")
+        }
+        if webauthn_columns and "usage" not in webauthn_columns:
+            self.execute(
+                "ALTER TABLE webauthn_credentials ADD COLUMN usage TEXT NOT NULL DEFAULT 'second_factor'"
+            )
+
+        # Wiederherstellungscodes (Notfallzugang) für ältere Datenbanken.
+        self.execute(
+            """
+            CREATE TABLE IF NOT EXISTS recovery_codes (
+                id         TEXT PRIMARY KEY,
+                user_id    TEXT NOT NULL,
+                code_hash  TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                used_at    TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        self.execute(
+            "CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id)"
+        )
 
         analysis_columns = {row["name"] for row in self.query("PRAGMA table_info(analyses)")}
         if "provider" not in analysis_columns:
