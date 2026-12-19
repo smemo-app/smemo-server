@@ -163,3 +163,19 @@ def test_device_page_renders_for_user(device_client: TestClient) -> None:
     assert page.status_code == 200
     assert 'id="device-code-input"' in page.text
     assert "ABCD-EFGH" in page.text
+
+
+def test_device_page_is_never_collapsed(device_client: TestClient) -> None:
+    """Die Gerätebestätigung darf kein einklappbarer Abschnitt sein.
+
+    Wird sie wie andere Panels behandelt, liegt das Formular im eingeklappten
+    Body und der Toggle darin – im Browser ist dann nichts mehr zu sehen.
+    """
+    _login(device_client)
+    page = device_client.get("/device?code=ABCD-EFGH")
+    assert "panel login-panel" in page.text
+    script = device_client.get("/static/page-device.js")
+    assert script.status_code == 200
+    assert "collapsed" in script.text
+    app_js = device_client.get("/static/app.js")
+    assert 'classList.contains("login-panel")' in app_js.text

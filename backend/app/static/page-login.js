@@ -7,6 +7,18 @@
   const hint = document.getElementById("login-hint");
   const labels = form.dataset;
 
+  // Das Anmeldeformular muss immer sichtbar bleiben (kein Ein-/Ausklappen, auch
+  // nicht durch einen alten Cookie-Zustand).
+  const panel = form.closest(".panel");
+  if (panel) {
+    panel.classList.remove("collapsed", "collapsible");
+    const collapseBody = panel.querySelector(".collapsible-body");
+    if (collapseBody) {
+      while (collapseBody.firstChild) panel.insertBefore(collapseBody.firstChild, collapseBody);
+      collapseBody.remove();
+    }
+  }
+
   const usernameInput = document.getElementById("username-input");
   const usernameError = document.getElementById("username-error");
   const passwordField = document.getElementById("password-field");

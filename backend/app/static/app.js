@@ -476,16 +476,42 @@
       });
     }
     // Anmelde- und Gerätebestätigungsseite müssen immer sichtbar bleiben
-    // (kein Ein-/Ausklappen des Dialogs).
+    // (kein Ein-/Ausklappen des Dialogs). Ein alter Ein-/Ausklapp-Zustand aus
+    // dem Cookie (aus einer früheren Version) wird hier zusätzlich aufgehoben.
     const fixedPage = document.body.dataset.page;
-    if (fixedPage === "login" || fixedPage === "device") return;
+    if (fixedPage === "login" || fixedPage === "device") {
+      document.querySelectorAll(".login-panel").forEach(expandPanel);
+      return;
+    }
     // Abschnitte standardmäßig ein-/ausklappbar machen (nicht auf der Chat-Seite:
     // dort nur bei aktivem Chat sinnvoll – siehe page-chat.js).
     document.querySelectorAll("section.panel").forEach(function (section) {
       if (document.body.dataset.page === "chat") return;
+      // Anmelde-/Gerätebestätigungs-Dialoge nie einklappen.
+      if (section.classList.contains("login-panel")) return;
       const header = section.querySelector(".panel-head") || section.querySelector("h1, h2, h3");
       makeCollapsible(section, header);
     });
+  }
+
+  // Hebt ein versehentlich eingeklapptes Panel wieder auf (Body auspacken,
+  // Klassen/Toggle entfernen). Wird für Login- und Gerätebestätigungsseite
+  // genutzt, damit dort immer alles sichtbar ist.
+  function expandPanel(container) {
+    if (!container) return;
+    container.classList.remove("collapsed", "collapsible");
+    delete container.dataset.collapsible;
+    delete container.dataset.collapseKey;
+    const body = container.querySelector(".collapsible-body");
+    if (body) {
+      while (body.firstChild) container.insertBefore(body.firstChild, body);
+      body.remove();
+    }
+    Array.prototype.slice
+      .call(container.querySelectorAll(".collapse-toggle"))
+      .forEach(function (toggle) {
+        toggle.remove();
+      });
   }
 
   // Macht einen Container über einen Header ein-/ausklappbar (Pfeil oben rechts).

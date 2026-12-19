@@ -4,6 +4,18 @@
   const S = window.Smemo;
   const form = document.getElementById("device-form");
   if (!form) return;
+
+  // Sicherstellen, dass die Gerätebestätigung nie eingeklappt ist (auch wenn ein
+  // alter Ein-/Ausklapp-Zustand aus dem Cookie stammt).
+  const panel = form.closest(".panel");
+  if (panel) {
+    panel.classList.remove("collapsed", "collapsible");
+    const collapseBody = panel.querySelector(".collapsible-body");
+    if (collapseBody) {
+      while (collapseBody.firstChild) panel.insertBefore(collapseBody.firstChild, collapseBody);
+      collapseBody.remove();
+    }
+  }
   const labels = form.dataset;
   const input = document.getElementById("device-code-input");
   const errorLine = document.getElementById("device-error");

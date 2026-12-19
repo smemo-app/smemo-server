@@ -753,6 +753,12 @@ button.nav-link:hover { color: var(--text); }
 .collapse-toggle:hover { color: var(--text); background: var(--panel-2); }
 .collapsible.collapsed .collapsible-body { display: none; }
 
+/* Anmeldung und Gerätebestätigung bleiben immer vollständig sichtbar – auch
+   wenn (z. B. durch ein altes Cookie) versehentlich ein Ein-/Ausklapp-Zustand
+   gesetzt wurde. */
+.login-panel.collapsible .collapsible-body { display: block !important; }
+.login-panel .collapse-toggle { display: none !important; }
+
 /* Sprachauswahl (Dropdown) */
 .lang-select {
   background: var(--panel-2);
