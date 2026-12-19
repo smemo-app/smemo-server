@@ -21,6 +21,7 @@
   const batchMoveTarget = document.getElementById("batch-move-target");
   const batchMoveButton = document.getElementById("batch-move");
   const fileTree = document.getElementById("file-tree");
+  const latestList = document.getElementById("latest-list");
   const folderHint = document.getElementById("folder-selection-hint");
   const selected = new Set();
   let pollTimer = null;
@@ -32,6 +33,8 @@
   let sessions = [];
   let selectedFolder = "";
   let dragSessionId = "";
+  // Anzahl der Aufnahmen im Schnellzugriff oberhalb des Baums.
+  const LATEST_COUNT = 5;
 
   function setFile(file) {
     if (!file) return;
@@ -442,6 +445,45 @@
     return wrap;
   }
 
+  // Schnellzugriff außerhalb des Baums: die zuletzt erstellten Aufnahmen,
+  // damit eine Aufnahme auch ohne Ordner-Suche sofort gefunden wird.
+  function folderNames() {
+    const map = new Map();
+    folders.forEach(function (folder) { map.set(folder.id, folder.name || ""); });
+    return map;
+  }
+
+  function renderLatest() {
+    if (!latestList) return;
+    latestList.replaceChildren();
+    const recent = sessions.slice().sort(function (a, b) {
+      return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    }).slice(0, LATEST_COUNT);
+    if (!recent.length) {
+      latestList.appendChild(S.el("p", { class: "muted", text: S.t("index.latest_none") }));
+      return;
+    }
+    const names = folderNames();
+    recent.forEach(function (session) {
+      const row = S.el("div", { class: "tree-row session-row latest-row" });
+      row.appendChild(starButton(session));
+      row.appendChild(S.el("a", {
+        class: "tree-label", href: "/sessions/" + session.id,
+        text: session.title || S.t("index.untitled"),
+      }));
+      row.appendChild(statusBadge(session));
+      row.appendChild(S.el("span", { class: "muted tree-meta", text: S.formatDuration(session.duration_ms) }));
+      row.appendChild(S.el("span", {
+        class: "muted tree-meta", text: (session.created_at || "").replace("T", " ").slice(0, 16),
+      }));
+      const folderName = session.folder_id ? names.get(session.folder_id) : "";
+      if (folderName) {
+        row.appendChild(S.el("span", { class: "muted tree-meta", text: "\ud83d\udcc1 " + folderName }));
+      }
+      latestList.appendChild(row);
+    });
+  }
+
   function renderTree() {
     if (!fileTree) return;
     fileTree.replaceChildren();
@@ -507,6 +549,7 @@
       sessions = data.sessions || [];
       renderActive(sessions);
       renderTree();
+      renderLatest();
       updateBatchCount();
       const active = sessions.some(function (session) { return S.isActive(session.status); });
       if (active) pollTimer = window.setTimeout(load, 1500);

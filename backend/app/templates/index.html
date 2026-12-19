@@ -127,6 +127,15 @@
       <button type="button" class="button ghost" id="batch-move">{{ t("index.folder_move") }}</button>
     </span>
   </div>
+  <div class="latest-block">
+    <div class="latest-head">
+      <h3>{{ t("index.latest_title") }}</h3>
+      <span class="muted">{{ t("index.latest_hint") }}</span>
+    </div>
+    <div class="file-tree" id="latest-list">
+      <p class="muted">{{ t("common.loading") }}</p>
+    </div>
+  </div>
   <div class="file-tree folder-tree" id="file-tree">
     <p class="muted">{{ t("common.loading") }}</p>
   </div>
