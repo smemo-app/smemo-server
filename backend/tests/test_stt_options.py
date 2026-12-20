@@ -77,11 +77,13 @@ def test_parse_overrides_rejects_unknown_and_empty(tmp_path) -> None:
 # --- Engine-Anbindung -------------------------------------------------------
 
 class _FakeSegment:
-    def __init__(self, start: float, end: float, text: str) -> None:
+    def __init__(self, start: float, end: float, text: str, avg_logprob=None, no_speech_prob=None) -> None:
         self.start = start
         self.end = end
         self.text = text
         self.words = []
+        self.avg_logprob = avg_logprob
+        self.no_speech_prob = no_speech_prob
 
 
 class _FakeModel:
@@ -213,3 +215,137 @@ def test_parallel_tracks_capture(settings, client, wait_for) -> None:
     final = wait_for(client, session_id)
     assert final["session"]["status"] == "completed", final["session"].get("error")
     assert final["stt"]["effective"]["parallel_tracks"] is True
+
+
+# --- Zweiter Durchgang (refine) ---------------------------------------------
+
+class _RefineModel:
+    """Erst unsicher (schlechter Text), beim zweiten Durchgang sicher."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append(kwargs)
+        if len(self.calls) == 1:
+            return iter([_FakeSegment(0.0, 1.0, "schlecht", avg_logprob=-2.0)]), {"language": "de"}
+        return iter([_FakeSegment(0.0, 1.0, "verbessert", avg_logprob=-0.1)]), {"language": "de"}
+
+
+def test_refine_replaces_uncertain_segment(tmp_path, wav_bytes) -> None:
+    settings = _settings(tmp_path)
+    engine = FasterWhisperSTT(settings)
+    model = _RefineModel()
+    engine._model = model
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(wav_bytes(2.0))
+
+    options = resolve_options(settings, {"refine": True, "beam_size": 1})
+    segments = engine.transcribe(wav, options=options)
+
+    assert segments[0].text == "verbessert"
+    assert len(model.calls) == 2  # Hauptlauf + Verfeinerung
+
+
+def test_refine_off_keeps_first_pass(tmp_path, wav_bytes) -> None:
+    settings = _settings(tmp_path)
+    engine = FasterWhisperSTT(settings)
+    model = _RefineModel()
+    engine._model = model
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(wav_bytes(2.0))
+
+    segments = engine.transcribe(wav, options=resolve_options(settings, {"refine": False}))
+    assert segments[0].text == "schlecht"
+    assert len(model.calls) == 1
+
+
+# --- KI-Nachbearbeitung ------------------------------------------------------
+
+class _FakeRouter:
+    """Minimaler LLM-Router-Ersatz: hängt '!' an jede Zeile an."""
+
+    def info(self, provider=None):
+        import types as _types
+
+        return _types.SimpleNamespace(url="")
+
+    def default_model(self, provider=None):
+        return "test-model"
+
+    async def chat(self, messages, *, model=None, **kwargs):
+        import re as _re
+
+        user = next((m.content for m in messages if m.role == "user"), "")
+        out = []
+        for line in user.splitlines():
+            match = _re.match(r"^\s*(\d+)\|\s?(.*)$", line)
+            if match:
+                out.append(f"{match.group(1)}| {match.group(2)}!")
+        return "\n".join(out)
+
+
+def test_postprocess_corrects_segments(tmp_path) -> None:
+    import asyncio
+
+    from app.engines.base import TranscriptSegment
+    from app.pipeline.postprocess import postprocess_segments
+
+    settings = _settings(tmp_path)
+    segments = [TranscriptSegment(0.0, 1.0, "hallo welt"), TranscriptSegment(1.0, 2.0, "test")]
+    changed = asyncio.run(postprocess_segments(_FakeRouter(), settings, segments))
+    assert changed == 2
+    assert segments[0].text == "hallo welt!"
+    assert segments[1].text == "test!"
+
+
+def test_postprocess_ignores_bad_response(tmp_path) -> None:
+    import asyncio
+
+    from app.engines.base import TranscriptSegment
+    from app.pipeline.postprocess import postprocess_segments
+
+    class _BadRouter(_FakeRouter):
+        async def chat(self, messages, *, model=None, **kwargs):
+            return "keine gültige Antwort"
+
+    settings = _settings(tmp_path)
+    segments = [TranscriptSegment(0.0, 1.0, "hallo")]
+    changed = asyncio.run(postprocess_segments(_BadRouter(), settings, segments))
+    assert changed == 0
+    assert segments[0].text == "hallo"
+
+
+# --- Live-Vorschau: eigenes Modell ------------------------------------------
+
+def test_live_preview_uses_own_model(tmp_path) -> None:
+    from app.engines import Engines
+    from app.engines.mock import MockDiarization, MockEmbedding, MockSTT
+    from app.pipeline.live import LiveTranscriber
+
+    settings = _settings(tmp_path, whisper_live_model="tiny")
+    engines = Engines(stt=MockSTT(), diarization=MockDiarization(), embedding=MockEmbedding())
+    live = LiveTranscriber(settings, None, None, engines)
+    try:
+        assert live._stt_options.model == "tiny"
+        assert live._stt_options.beam_size == 1  # schneller Modus für die Vorschau
+    finally:
+        live.shutdown()
+
+
+def test_upload_with_refine_and_postprocess_options(client, wav_bytes, wait_for) -> None:
+    response = client.post(
+        "/api/sessions",
+        files={"file": ("opt.wav", wav_bytes(4.0), "audio/wav")},
+        data={
+            "title": "Optionen",
+            "language": "de",
+            "stt_options": '{"refine": true, "postprocess": true}',
+        },
+    )
+    assert response.status_code == 201, response.text
+    session_id = response.json()["session"]["id"]
+    final = wait_for(client, session_id)
+    assert final["session"]["status"] == "completed", final["session"].get("error")
+    assert final["stt"]["configured"]["refine"] is True
+    assert final["stt"]["configured"]["postprocess"] is True

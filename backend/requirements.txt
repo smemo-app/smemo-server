@@ -14,6 +14,9 @@ qrcode>=7.4,<9
 fido2>=2.0,<3.0
 numpy>=1.26,<3.0
 soundfile>=0.12,<1.0
+# Hochwertiges Resampling (weniger Artefakte als lineare Interpolation).
+# Fehlt das Paket, fällt die Pipeline automatisch auf scipy/lineares Resampling zurück.
+soxr>=0.3,<1.0
 faster-whisper>=1.0,<1.3
 # PyAV dekodiert Dateien/Streams für faster-whisper. Ab PyAV 19 wurde der
 # Parameter `metadata_errors` entfernt, den faster-whisper 1.2.x noch übergibt

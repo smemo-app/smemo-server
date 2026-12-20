@@ -28,12 +28,14 @@ from ..crypto import CryptoError
 from ..db import Database
 from ..engines import DiarizationTurn, EngineError, Engines, TranscriptSegment
 from ..languages import build_report, describe_report, label, normalize_language
+from ..llm import LLMRouter
 from ..profiles import normalize_voice
 from ..stt import describe as describe_stt
 from ..stt import resolve_options
 from ..storage import Storage
 from ..utils import utcnow_iso
 from .analysis import AnalysisService
+from .postprocess import postprocess_segments
 from .rag import RAGService
 from .speaker_groups import (
     ClusterDraft,
@@ -94,6 +96,7 @@ class PipelineRunner:
         *,
         worker: PipelineWorker | None = None,
         rag: RAGService | None = None,
+        llm: LLMRouter | None = None,
     ) -> None:
         self.settings = settings
         self.storage = storage
@@ -101,6 +104,7 @@ class PipelineRunner:
         self.engines = engines
         self.analysis = analysis
         self.rag = rag
+        self.llm = llm
         # CPU-intensive Schritte laufen in einem eigenen, gedrosselten Thread,
         # damit Event-Loop und Web-UI während der Verarbeitung bedienbar bleiben.
         self._owns_worker = worker is None
@@ -511,6 +515,10 @@ class PipelineRunner:
                 "Transkription lieferte keinen Text (stille oder defekte Aufnahme?)."
             )
 
+        if stt_options.postprocess and self.llm is not None:
+            detected_language = language or (detected[0] if detected else "")
+            await self._postprocess_transcript(session_id, transcribed, detected_language)
+
         repo.update_session(
             self.db,
             session_id,
@@ -722,6 +730,46 @@ class PipelineRunner:
                 "warning",
             )
         return counts
+
+    async def _postprocess_transcript(
+        self,
+        session_id: str,
+        transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]],
+        language: str,
+    ) -> int:
+        """Transkript per LLM nachbearbeiten (Zeichensetzung, offensichtliche Fehler).
+
+        Fehler sind nie fatal: Schlägt ein Aufruf fehl, bleibt der Originaltext.
+        """
+        if self.llm is None:
+            return 0
+        repo.update_session(
+            self.db,
+            session_id,
+            stage_message="Transkript wird nachbearbeitet (KI) ...",
+            progress=68,
+        )
+        changed = 0
+        for _item, segments in transcribed:
+            if not segments:
+                continue
+            try:
+                changed += await postprocess_segments(
+                    self.llm, self.settings, segments, language=language or ""
+                )
+            except Exception as exc:  # noqa: BLE001 - Nachbearbeitung ist optional
+                logger.warning("KI-Nachbearbeitung fehlgeschlagen: %s", exc)
+        repo.add_event(
+            self.db,
+            session_id,
+            (
+                f"KI-Nachbearbeitung: {changed} Abschnitt(e) korrigiert."
+                if changed
+                else "KI-Nachbearbeitung ohne Änderungen."
+            ),
+            "info",
+        )
+        return changed
 
     def _language_report(
         self,

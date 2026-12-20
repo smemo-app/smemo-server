@@ -917,6 +917,9 @@ async def system_info(
             "whisper_compute_type": settings.whisper_compute_type,
             "whisper_condition_on_previous_text": settings.whisper_condition_on_previous_text,
             "whisper_parallel_tracks": settings.whisper_parallel_tracks,
+            "whisper_live_model": settings.whisper_live_model,
+            "stt_refine": settings.stt_refine,
+            "stt_postprocess": settings.stt_postprocess,
             "whisper_vad_min_silence_ms": settings.whisper_vad_min_silence_ms,
             "whisper_vad_speech_pad_ms": settings.whisper_vad_speech_pad_ms,
             # Effektiv genutztes Gerät (cuda kann zur Laufzeit auf cpu fallen).

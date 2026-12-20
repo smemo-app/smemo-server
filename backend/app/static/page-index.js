@@ -162,6 +162,10 @@
     else if (words === "false") stt.word_timestamps = false;
     const parallel = document.getElementById("stt-parallel");
     if (parallel && parallel.checked) stt.parallel_tracks = true;
+    const refine = document.getElementById("stt-refine");
+    if (refine && refine.checked) stt.refine = true;
+    const postprocess = document.getElementById("stt-postprocess");
+    if (postprocess && postprocess.checked) stt.postprocess = true;
     return stt;
   }
 

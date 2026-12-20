@@ -381,7 +381,7 @@
   let sttTouched = false;
   const STT_CONTROL_IDS = [
     "stt-quality", "stt-model", "stt-device", "stt-compute", "stt-beam",
-    "stt-words", "stt-parallel",
+    "stt-words", "stt-parallel", "stt-refine", "stt-postprocess",
   ];
 
   function collectSessionStt() {
@@ -405,6 +405,10 @@
     else if (words === "false") stt.word_timestamps = false;
     const parallel = document.getElementById("stt-parallel");
     if (parallel && parallel.checked) stt.parallel_tracks = true;
+    const refine = document.getElementById("stt-refine");
+    if (refine && refine.checked) stt.refine = true;
+    const postprocess = document.getElementById("stt-postprocess");
+    if (postprocess && postprocess.checked) stt.postprocess = true;
     return stt;
   }
 
@@ -423,6 +427,10 @@
       : data.word_timestamps === false ? "false" : "auto");
     const parallel = document.getElementById("stt-parallel");
     if (parallel) parallel.checked = !!data.parallel_tracks;
+    const refine = document.getElementById("stt-refine");
+    if (refine) refine.checked = !!data.refine;
+    const postprocess = document.getElementById("stt-postprocess");
+    if (postprocess) postprocess.checked = !!data.postprocess;
   }
 
   STT_CONTROL_IDS.forEach(function (id) {

@@ -147,6 +147,73 @@ FIELDS: tuple[SettingField, ...] = (
             "(mehrere Kerne/GPU; mehr Speicher)."
         ),
     ),
+    SettingField(
+        "whisper_live_model",
+        "Modell für Live-Vorschau",
+        "Modelle",
+        "choice",
+        "",
+        ("", "tiny", "base", "small", "medium", "large-v3"),
+        help="Leer = Hauptmodell. Kleiner = flüssigere Vorschau während der Aufnahme.",
+    ),
+    SettingField(
+        "stt_refine",
+        "Zweiter Durchgang",
+        "Modelle",
+        "bool",
+        False,
+        help=(
+            "Unsichere Abschnitte (niedrige Konfidenz) mit höherem Beam neu "
+            "transkribieren. Genauer, etwas langsamer."
+        ),
+    ),
+    SettingField(
+        "stt_refine_min_logprob",
+        "Zweiter Durchgang ab Logprob",
+        "Modelle",
+        "float",
+        -1.0,
+        minimum=-10.0,
+        maximum=0.0,
+        help="Abschnitte unter diesem Wert gelten als unsicher (Standard -1.0).",
+    ),
+    SettingField(
+        "stt_postprocess",
+        "KI-Nachbearbeitung",
+        "Modelle",
+        "bool",
+        False,
+        help=(
+            "Transkript per LLM nachbearbeiten (Zeichensetzung, offensichtliche "
+            "Fehler). Kostet Zeit; benötigt ein erreichbares Modell."
+        ),
+    ),
+    SettingField(
+        "stt_postprocess_batch_size",
+        "Nachbearbeitung: Abschnitte je Aufruf",
+        "Modelle",
+        "int",
+        20,
+        minimum=1,
+        maximum=200,
+    ),
+    SettingField(
+        "stt_postprocess_max_segments",
+        "Nachbearbeitung: max. Abschnitte",
+        "Modelle",
+        "int",
+        200,
+        minimum=1,
+        maximum=100000,
+    ),
+    SettingField(
+        "stt_postprocess_prompt",
+        "Nachbearbeitung: Zusatz-Prompt",
+        "Modelle",
+        "text",
+        "",
+        help="Eigene Anweisung an das LLM (leer = Standard).",
+    ),
     # -- Sprecher ------------------------------------------------------------
     SettingField(
         "diarization_engine",

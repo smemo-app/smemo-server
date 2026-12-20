@@ -15,6 +15,7 @@ from ..audio.wav import pcm16_to_float32, write_wav
 from ..config import Settings
 from ..db import Database
 from ..engines import Engines
+from ..stt import resolve_options
 from ..storage import Storage
 from .worker import PipelineWorker
 
@@ -48,6 +49,11 @@ class LiveTranscriber:
         self._pending = 0
         self._counter_lock = asyncio.Lock()
         self._tasks: set[asyncio.Task] = set()
+        # Live-Vorschau: eigenes (meist kleineres) Modell und schneller Modus.
+        overrides: dict[str, object] = {"quality": "fast"}
+        if (settings.whisper_live_model or "").strip():
+            overrides["model"] = settings.whisper_live_model.strip()
+        self._stt_options = resolve_options(settings, overrides)
 
     def shutdown(self) -> None:
         """Gibt den Arbeits-Thread frei (nur, wenn selbst erzeugt)."""
@@ -103,7 +109,10 @@ class LiveTranscriber:
             async with self._semaphore:
                 write_wav(wav, pcm16_to_float32(chunk), sample_rate)
                 segments = await self.worker.run(
-                    self.engines.stt.transcribe, wav, language=language
+                    self.engines.stt.transcribe,
+                    wav,
+                    language=language,
+                    options=self._stt_options,
                 )
                 rows = [
                     {

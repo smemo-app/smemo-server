@@ -122,6 +122,10 @@ class SttOptions:
     vad_speech_pad_ms: int = 200
     quality: str = "auto"
     parallel_tracks: bool = False
+    #: Zweiter Durchgang: unsichere Abschnitte mit höherem Beam neu transkribieren.
+    refine: bool = False
+    #: Transkript nach der Erkennung per LLM nachbearbeiten (Zeichensetzung …).
+    postprocess: bool = False
     #: ``True``, wenn die Werte nicht aus einer expliziten Nutzer-Vorgabe kamen.
     automatic: bool = True
 
@@ -180,6 +184,8 @@ def parse_overrides(raw: Any) -> dict[str, Any]:
         "vad_speech_pad_ms",
         "quality",
         "parallel_tracks",
+        "refine",
+        "postprocess",
     }
     return {
         key: value
@@ -242,6 +248,8 @@ def resolve_options(settings: Settings, overrides: Any = None) -> SttOptions:
     parallel = _as_bool(
         raw.get("parallel_tracks"), bool(settings.whisper_parallel_tracks)
     )
+    refine = _as_bool(raw.get("refine"), bool(settings.stt_refine))
+    postprocess = _as_bool(raw.get("postprocess"), bool(settings.stt_postprocess))
 
     return SttOptions(
         model=model,
@@ -254,6 +262,8 @@ def resolve_options(settings: Settings, overrides: Any = None) -> SttOptions:
         vad_speech_pad_ms=vad_pad,
         quality=quality,
         parallel_tracks=parallel,
+        refine=refine,
+        postprocess=postprocess,
         automatic=automatic,
     )
 
@@ -267,6 +277,10 @@ def describe(options: SttOptions) -> str:
         parts.append("Kontext")
     if options.quality != "auto":
         parts.append(options.quality)
+    if options.refine:
+        parts.append("2. Durchgang")
+    if options.postprocess:
+        parts.append("KI-Nachbearbeitung")
     if options.automatic:
         parts.append("auto")
     return " · ".join(parts)

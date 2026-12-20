@@ -1309,6 +1309,9 @@ einstellbar über den Launcher → **Einstellungen**.
 | VAD-Feinschliff | 500 / 200 ms | `whisper_vad_min_silence_ms`, `whisper_vad_speech_pad_ms` |
 | Eigener Startprompt | – | `whisper_initial_prompt` (Eigennamen/Fachbegriffe) |
 | Spuren parallel | `false` | `whisper_parallel_tracks` (mehrere Kerne/GPU) |
+| Live-Vorschau-Modell | Hauptmodell | `whisper_live_model` (z. B. `tiny`) |
+| Zweiter Durchgang | `false` | `stt_refine`, `stt_refine_min_logprob` |
+| KI-Nachbearbeitung | `false` | `stt_postprocess`, `stt_postprocess_batch_size`, `stt_postprocess_max_segments`, `stt_postprocess_prompt` |
 
 ### STT je Aufnahme erzwingen (Debug/Test)
 
@@ -1337,6 +1340,26 @@ tatsächlich gelaufen ist. Die Vorgabe einer Aufnahme liegt in
 
 Fällt eine angeforderte GPU zur Laufzeit aus, wechselt die Engine automatisch auf
 CPU/int8 – der Dienst bleibt erreichbar.
+
+### Genauigkeit weiter erhöhen
+
+* **Zweiter Durchgang** (`stt_refine`): Abschnitte mit niedriger Konfidenz
+  (`avg_logprob < stt_refine_min_logprob`, Standard −1.0) werden mit höherem Beam
+  gezielt neu transkribiert. Nur ein *besserer* Wert ersetzt den alten Text.
+* **KI-Nachbearbeitung** (`stt_postprocess`): Das Transkript wird nach der
+  Erkennung per LLM korrigiert (Zeichensetzung, Gross-/Kleinschreibung,
+  offensichtliche Erkennungsfehler) – Inhalte werden nicht verändert. Die
+  Rückzuordnung ist robust: stimmt die Zeilenzahl nicht, bleibt der Originaltext.
+  Remote-LLMs nur mit `allow_remote_llm`.
+* **Live-Vorschau-Modell** (`whisper_live_model`): Während der Aufnahme rechnet die
+  Vorschau mit einem kleineren Modell (`tiny`/`base`) und im schnellen Modus; die
+  finale Transkription nutzt weiter das volle Modell.
+* **Besseres Resampling**: Mit `soxr` (in den Requirements) werden Sample-Rate-
+  Wechsel artefaktärmer; ohne das Paket greift scipy bzw. lineares Resampling.
+
+Die beiden Schalter **Zweiter Durchgang** und **KI-Nachbearbeitung** sind auch im
+Web-UI (Upload-Formular und Session-Kopf) wählbar. `whisper_parallel_tracks` bleibt
+bewusst standardmässig **aus**.
 
 
 Ohne Diarization-Modelle läuft alles weiter: die Pipeline fällt auf einen Sprecher

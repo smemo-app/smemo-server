@@ -36,6 +36,10 @@ class TranscriptSegment:
     words: list[Word] = field(default_factory=list)
     # Erkannte Sprache des Abschnitts (nur im mehrsprachigen Modus gefüllt).
     language: str = ""
+    # Konfidenz des Modells (nur von Engines gefüllt, die sie liefern).
+    # ``avg_logprob`` nahe 0 = sicher; sehr negativ = unsicher (Zweiter Durchgang).
+    avg_logprob: float | None = None
+    no_speech_prob: float | None = None
 
 
 @dataclass(slots=True)

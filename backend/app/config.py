@@ -275,6 +275,18 @@ class Settings(BaseSettings):
     # Getrennte Spuren (Mikrofon + System) parallel transkribieren. Nur sinnvoll
     # mit mehreren Kernen/GPU; standardmässig aus (Ressourcen-schonend).
     whisper_parallel_tracks: bool = False
+    # Modell nur für die Live-Vorschau (leer = Hauptmodell). Kleiner = flüssiger.
+    whisper_live_model: str = ""
+    # Zweiter Durchgang: unsichere Abschnitte (niedrige avg_logprob) mit höherem
+    # Beam neu transkribieren. Etwas langsamer, dafür genauer. Standard: aus.
+    stt_refine: bool = False
+    stt_refine_min_logprob: float = -1.0
+    # Transkript nach der Erkennung per LLM nachbearbeiten (Zeichensetzung,
+    # Füllwörter, offensichtliche ASR-Fehler). Standard: aus (kostet Zeit).
+    stt_postprocess: bool = False
+    stt_postprocess_batch_size: int = 20
+    stt_postprocess_max_segments: int = 200
+    stt_postprocess_prompt: str = ""
 
     # --- Sprechererkennung --------------------------------------------------
     diarization_engine: str = "sherpa_onnx"  # sherpa_onnx | none | mock

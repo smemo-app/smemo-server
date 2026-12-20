@@ -50,6 +50,15 @@ def _extract_words(raw: object) -> list[Word]:
     return words
 
 
+def _raw_float(raw: object, name: str) -> float | None:
+    """Numerisches Attribut robust lesen (z. B. ``avg_logprob``)."""
+    value = getattr(raw, name, None)
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 def _info_language(info: object) -> str:
     """Erkannte Sprache aus dem ``info``-Objekt lesen (Objekt oder Dict)."""
     if info is None:
@@ -241,9 +250,16 @@ class FasterWhisperSTT:
                         continue
                     words = _extract_words(raw) if want_words else []
                     segment = TranscriptSegment(float(raw.start), float(raw.end), text, words)
+                    segment.avg_logprob = _raw_float(raw, "avg_logprob")
+                    segment.no_speech_prob = _raw_float(raw, "no_speech_prob")
                     segments.append(segment)
                     if on_segment is not None:
                         on_segment(segment)
+                # Zweiter Durchgang: unsichere Abschnitte gezielt verbessern.
+                if opts.refine and segments:
+                    self._refine(
+                        model, audio, segments, whisper_code, prompt, want_words, opts
+                    )
             except TypeError as exc:  # z. B. inkompatible faster-whisper-Version
                 raise EngineError(
                     "faster-whisper akzeptiert kein numpy-Array mehr – bitte "
@@ -253,6 +269,65 @@ class FasterWhisperSTT:
                 logger.exception("faster-whisper-Transkription fehlgeschlagen")
                 raise EngineError(f"Transkription fehlgeschlagen: {exc}") from exc
         return segments
+
+    def _refine(
+        self,
+        model,
+        audio: np.ndarray,
+        segments: list[TranscriptSegment],
+        whisper_code: str | None,
+        prompt: str | None,
+        want_words: bool,
+        opts: SttOptions,
+    ) -> None:
+        """Unsichere Abschnitte mit höherem Beam erneut transkribieren.
+
+        Läuft **innerhalb** des Transkriptions-Locks (das Modell ist nicht
+        threadsicher). Ein Abschnitt gilt als unsicher, wenn ``avg_logprob``
+        unter ``stt_refine_min_logprob`` liegt oder der Stille-Anteil hoch ist.
+        Nur ein *besserer* neuer Wert ersetzt den alten Text.
+        """
+        rate = 16_000
+        threshold = float(self.settings.stt_refine_min_logprob)
+        improved = 0
+        for segment in segments:
+            if segment.avg_logprob is None:
+                continue
+            if segment.avg_logprob >= threshold and (segment.no_speech_prob or 0.0) <= 0.6:
+                continue
+            start = max(0, int(segment.start * rate))
+            end = min(int(audio.size), int(segment.end * rate))
+            if end - start < int(0.3 * rate):
+                continue
+            try:
+                iterator, _info = model.transcribe(
+                    audio[start:end],
+                    language=whisper_code,
+                    initial_prompt=prompt,
+                    beam_size=max(int(opts.beam_size), 5),
+                    vad_filter=True,
+                    condition_on_previous_text=True,
+                    word_timestamps=bool(want_words),
+                )
+                candidates = [item for item in iterator if (item.text or "").strip()]
+            except Exception as exc:  # noqa: BLE001 - Verfeinerung ist optional
+                logger.warning("Zweiter Durchgang fehlgeschlagen: %s", exc)
+                continue
+            if not candidates:
+                continue
+            best = max(
+                candidates, key=lambda item: _raw_float(item, "avg_logprob") or -9.9
+            )
+            best_score = _raw_float(best, "avg_logprob")
+            if best_score is not None and best_score > (segment.avg_logprob or -9.9):
+                segment.text = (best.text or "").strip()
+                if want_words:
+                    segment.words = _extract_words(best)
+                segment.avg_logprob = best_score
+                segment.no_speech_prob = _raw_float(best, "no_speech_prob")
+                improved += 1
+        if improved:
+            logger.info("Zweiter Durchgang: %d Abschnitt(e) verbessert.", improved)
 
     # -- Spracherkennung -----------------------------------------------------
     def detect_language(self, samples: np.ndarray, sample_rate: int) -> str:
