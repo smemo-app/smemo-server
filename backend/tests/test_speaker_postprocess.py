@@ -170,6 +170,43 @@ def test_analyze_speakers_llm_blocks_remote(settings) -> None:
         )
     )
     assert result.empty
+    assert result.notice, "Blockier-Grund sollte für die UI gesetzt sein"
+
+
+def test_settings_patch_enables_speaker_postprocess_at_runtime(
+    client, wav_bytes, wait_for
+) -> None:
+    """Global per PATCH aktiviert -> wirkt sofort in der Pipeline (ohne Neustart)."""
+    client.app.state.context.engines.embedding = _DistinctEmbedding()
+    _install_llm(
+        client,
+        {
+            "speakers": [
+                {"key": "S1", "name": "Sophie", "role": "Kursleitung", "confidence": 0.95}
+            ],
+            "merges": [],
+        },
+    )
+    response = client.patch(
+        "/api/settings",
+        json={"stt_postprocess_speakers": True, "stt_postprocess_min_confidence": 80},
+    )
+    assert response.status_code == 200, response.text
+    # Der laufende Runner muss die Änderung sehen (kein Neustart nötig).
+    assert client.app.state.context.runner.settings.stt_postprocess_speakers is True
+
+    # Upload OHNE session-eigene stt_options -> globale Einstellung greift.
+    upload = client.post(
+        "/api/sessions",
+        files={"file": ("meeting.wav", wav_bytes(16.0), "audio/wav")},
+        data={"title": "Runtime-Settings", "language": "de"},
+    )
+    assert upload.status_code == 201, upload.text
+    session_id = upload.json()["session"]["id"]
+    final = wait_for(client, session_id)
+    assert final["session"]["status"] == "completed", final["session"].get("error")
+    clusters = {item["cluster_key"]: item for item in final["clusters"]}
+    assert clusters["S1"]["label"] == "Sophie"
 
 
 # --- End-to-End über die Pipeline -------------------------------------------

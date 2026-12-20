@@ -53,18 +53,29 @@ SPEAKER_SYSTEM_PROMPT = (
 _LINE = re.compile(r"^\s*(\d+)\s*[|.):\-]\s?(.*)$")
 
 
-def _remote_blocked(
+def remote_block_reason(
     llm: LLMRouter, settings: Settings, provider: str | None
-) -> bool:
-    """Remote-LLM nur mit ausdrücklicher Freigabe (Transkripte bleiben lokal)."""
+) -> str:
+    """Blockier-Grund für ein Remote-LLM oder ``""`` (erlaubt/lokal).
+
+    Remote-Endpunkte bleiben nur mit ausdrücklicher Freigabe nutzbar, damit
+    Transkripte standardmässig lokal verarbeitet werden.
+    """
     info = llm.info(provider)
     if not info.url:
-        return False
+        return ""
     allowed, reason = is_local_llm_url(info.url, allow_remote=settings.allow_remote_llm)
-    if not allowed:
+    return "" if allowed else reason
+
+
+def _remote_blocked(
+    llm: LLMRouter, settings: Settings, provider: str | None
+) -> str:
+    """Wie :func:`remote_block_reason`, protokolliert den Grund aber als Warnung."""
+    reason = remote_block_reason(llm, settings, provider)
+    if reason:
         logger.warning("KI-Nachbearbeitung übersprungen: %s", reason)
-        return True
-    return False
+    return reason
 
 
 def _build_prompt(batch: list[tuple[int, str]], custom: str) -> str:
@@ -162,6 +173,8 @@ class SpeakerRefinement:
     speakers: list[dict] = field(default_factory=list)
     merges: list[dict] = field(default_factory=list)
     reassignments: list[dict] = field(default_factory=list)
+    #: Grund, warum nichts ermittelt wurde (blockiert/Fehler) – für UI/Events.
+    notice: str = ""
 
     @property
     def empty(self) -> bool:
@@ -308,8 +321,9 @@ async def analyze_speakers_llm(
     }
     if not valid_keys or not rows:
         return SpeakerRefinement()
-    if _remote_blocked(llm, settings, provider):
-        return SpeakerRefinement()
+    blocked = _remote_blocked(llm, settings, provider)
+    if blocked:
+        return SpeakerRefinement(notice=f"Remote-LLM blockiert: {blocked}")
 
     prompt, used_rows = _build_speaker_prompt(
         rows,
@@ -333,10 +347,10 @@ async def analyze_speakers_llm(
         )
     except LLMError as exc:
         logger.warning("Sprecher-Nachbearbeitung fehlgeschlagen: %s", exc)
-        return SpeakerRefinement()
+        return SpeakerRefinement(notice=f"LLM-Fehler: {exc}")
     except Exception as exc:  # noqa: BLE001 - Nachbearbeitung ist optional
         logger.warning("Sprecher-Nachbearbeitung fehlgeschlagen (%s)", type(exc).__name__)
-        return SpeakerRefinement()
+        return SpeakerRefinement(notice=f"LLM-Fehler ({type(exc).__name__})")
     result = parse_refinement(response, valid_keys, len(used_rows))
     # Zeilennummern der Antwort auf konkrete Segment-IDs abbilden.
     mapped: list[dict] = []

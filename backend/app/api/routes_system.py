@@ -1208,14 +1208,19 @@ async def update_settings(
 
     new_settings, changed = _apply_settings_patch(settings, patch)
 
-    # Settings-Objekt tauschen – das globale ``get_settings()`` liest dann die
-    # neuen Werte, solange der Prozess am Leben ist.
-    ctx.settings = new_settings
+    # Werte in das bereits verdrahtete Objekt übernehmen (statt ``ctx.settings``
+    # auszutauschen): ``PipelineRunner``, ``AnalysisService`` & Co. halten eine
+    # eigene Referenz auf dasselbe ``Settings``-Objekt. Ein bloßes Austauschen
+    # würde dort nicht ankommen – Einstellungen wie die KI-Sprecher-Nachbearbeitung
+    # wirkten dann erst nach einem Neustart. In-Place-Mutation erreicht alle.
+    for name in changed:
+        setattr(settings, name, getattr(new_settings, name))
+    ctx.settings = settings
 
     # Dauerhaft in config.json ablegen, damit die Werte einen Neustart überleben.
     persisted: str | None = None
     if changed:
-        values = {name: getattr(new_settings, name) for name in changed}
+        values = {name: getattr(settings, name) for name in changed}
         target = persist_config_values(values)
         persisted = str(target) if target is not None else None
 

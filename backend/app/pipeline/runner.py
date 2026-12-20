@@ -829,8 +829,29 @@ class PipelineRunner:
             )
         except Exception as exc:  # noqa: BLE001 - Nachbearbeitung ist optional
             logger.warning("Sprecher-Nachbearbeitung fehlgeschlagen: %s", exc)
+            repo.add_event(
+                self.db,
+                session_id,
+                f"KI-Sprecher-Nachbearbeitung fehlgeschlagen ({type(exc).__name__}).",
+                "warning",
+            )
+            return
+        if refinement.notice:
+            repo.add_event(
+                self.db,
+                session_id,
+                f"KI-Sprecher-Nachbearbeitung übersprungen: {refinement.notice}",
+                "warning",
+            )
             return
         if refinement.empty:
+            repo.add_event(
+                self.db,
+                session_id,
+                "KI-Sprecher-Nachbearbeitung: keine Vorschläge (Modell lieferte "
+                "keine verwertbaren Namen/Rollen/Zuordnungen).",
+                "info",
+            )
             return
 
         threshold = max(0, min(100, int(getattr(stt_options, "postprocess_min_confidence", 80))))
