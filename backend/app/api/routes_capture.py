@@ -8,7 +8,8 @@ Protokoll des nativen Clients (siehe ``client/``):
 
 from __future__ import annotations
 
-from typing import Literal
+import json
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ from .. import repository as repo
 from ..audio import SAMPLE_RATE, pcm16_duration_ms
 from ..languages import normalize_language
 from ..storage import is_valid_session_id
+from ..stt import parse_overrides
 from .deps import can_access_session, context, record_activity, session_owner_id
 from .routes_sessions import session_detail
 
@@ -37,6 +39,8 @@ class CaptureCreate(BaseModel):
     language: str = Field(default="", max_length=16)
     # Erwartete Sprecherzahl inklusive der aufnehmenden Person (0 = automatisch).
     speakers: int = Field(default=0, ge=0, le=20)
+    # STT-Vorgabe (Modell/Gerät/Berechnung/Qualität) – primär für Debug/Test.
+    stt: dict[str, Any] | None = None
 
 
 def _require_capturing(request: Request, session_id: str) -> dict:
@@ -57,6 +61,7 @@ def _require_capturing(request: Request, session_id: str) -> dict:
 async def create_capture(request: Request, payload: CaptureCreate) -> dict:
     ctx = context(request)
     roles = SOURCE_ROLES[payload.source]
+    stt_clean = parse_overrides(payload.stt)
     session = repo.create_session(
         ctx.db,
         title=payload.title.strip()[:200] or "Live-Aufnahme",
@@ -66,6 +71,7 @@ async def create_capture(request: Request, payload: CaptureCreate) -> dict:
         live=payload.live,
         language=normalize_language(payload.language),
         speaker_count=payload.speakers,
+        stt_options=json.dumps(stt_clean, ensure_ascii=False) if stt_clean else "",
         user_id=session_owner_id(request),
     )
     session_id = session["id"]

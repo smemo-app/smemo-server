@@ -24,6 +24,8 @@ from ..pipeline.speaker_groups import combine_embeddings
 from ..profiles import MIN_VOICE_SAMPLE_MS, remember_voice, voice_sample_seconds
 from ..security import store_upload, validate_upload_name
 from ..storage import is_valid_session_id
+from ..stt import describe as describe_stt
+from ..stt import parse_overrides, resolve_options
 from .deps import (
     can_access_session,
     context,
@@ -71,6 +73,8 @@ class ReprocessRequest(BaseModel):
     language: str | None = Field(default=None, max_length=16)
     # Automatik-Modus: einsprachig (schnell) oder mehrsprachig (je Abschnitt).
     language_mode: str | None = Field(default=None, pattern=r"^(single|multi)$")
+    # STT-Vorgabe (Modell/Gerät/Berechnung/Qualität) – primär für Debug/Test.
+    stt: dict[str, Any] | None = None
 
 
 class RediarizeRequest(BaseModel):
@@ -151,10 +155,18 @@ def session_detail(request: Request, session_id: str) -> dict:
     segments = repo.list_segments(ctx.db, session_id, include_partial=include_partial)
     tracks = repo.list_tracks(ctx.db, session_id)
     pauses = json.loads(session.pop("recording_pauses", "") or "[]")
+    stt_effective = resolve_options(ctx.settings, session.get("stt_options") or "")
     return {
         "session": session,
         "recording_pauses": pauses,
         "language_report": _language_report(session),
+        # STT-Konfiguration: gesetzt (Vorgabe), zuletzt genutzt, aktuell wirksam.
+        "stt": {
+            "configured": parse_overrides(session.get("stt_options") or ""),
+            "processed": parse_overrides(session.get("processed_stt_options") or ""),
+            "effective": stt_effective.as_dict(),
+            "label": describe_stt(stt_effective),
+        },
         "tags": repo.list_entity_tags(
             ctx.db,
             owner_id=session.get("user_id"),
@@ -285,12 +297,14 @@ async def create_session(
     language_mode: str = Form("single"),
     auto_analyze: bool = Form(False),
     speakers: int = Form(0),
+    stt_options: str = Form(""),
 ) -> dict:
     """Datei-Upload: validieren, dekodieren (16 kHz mono) und Pipeline starten."""
     ctx = context(request)
     settings = ctx.settings
     extension, display_name = validate_upload_name(file.filename or "", settings)
     fallback_title = Path(display_name).stem[:120] or "Upload"
+    stt_clean = parse_overrides(stt_options)
     session = repo.create_session(
         ctx.db,
         title=(title or "").strip()[:200] or fallback_title,
@@ -300,6 +314,7 @@ async def create_session(
         language_mode=language_mode,
         original_filename=display_name,
         speaker_count=_clamp_speakers(speakers),
+        stt_options=json.dumps(stt_clean, ensure_ascii=False) if stt_clean else "",
         user_id=session_owner_id(request),
     )
     session_id = session["id"]
@@ -390,9 +405,20 @@ async def reprocess(
     processed_language = str(session.get("processed_language") or "")
     processed_speakers = int(session.get("processed_speaker_count") or 0)
     processed_mode = str(session.get("processed_language_mode") or "")
+    processed_stt = str(session.get("processed_stt_options") or "")
     new_language: str | None = None
     new_speakers: int | None = None
     new_mode: str | None = None
+    new_stt: str | None = None
+    if payload is not None and payload.stt is not None:
+        cleaned = parse_overrides(payload.stt)
+        new_stt = json.dumps(cleaned, ensure_ascii=False) if cleaned else ""
+        repo.update_session(ctx.db, session_id, stt_options=new_stt)
+        repo.add_event(
+            ctx.db,
+            session_id,
+            f"Transkription geändert: {describe_stt(resolve_options(ctx.settings, new_stt))}.",
+        )
     if payload is not None and payload.speakers is not None:
         new_speakers = _clamp_speakers(payload.speakers)
         repo.update_session(ctx.db, session_id, speaker_count=new_speakers)
@@ -440,7 +466,8 @@ async def reprocess(
     # die Sprecherzahl betroffen, reicht die schnelle Neuberechnung ohne STT.
     language_changed = new_language is not None and new_language != processed_language
     mode_changed = new_mode is not None and new_mode != (processed_mode or "single")
-    full_run = (not has_transcript) or language_changed or mode_changed
+    stt_changed = new_stt is not None and new_stt != processed_stt
+    full_run = (not has_transcript) or language_changed or mode_changed or stt_changed
 
     if full_run:
         # Bei Sprachwechsel ist der alte Text in der falschen Sprache -> verwerfen.

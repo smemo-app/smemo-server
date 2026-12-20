@@ -1304,6 +1304,40 @@ einstellbar über den Launcher → **Einstellungen**.
 | Sprecher-Zusammenführung | automatisch (0.72) | `speaker_merge_threshold` |
 | Kurze Cluster | 800 ms | `min_speaker_segment_ms` |
 | Rechenlast der Verarbeitung | 1 Kern bleibt frei, niedrige Priorität | `pipeline_cpu_cores_reserved`, `pipeline_low_priority`, `whisper_cpu_threads` |
+| Qualitätsmodus STT | `auto` | `stt_quality_mode` = `auto`/`fast`/`balanced`/`accurate` |
+| Kontext vorheriger Segmente | `false` | `whisper_condition_on_previous_text` |
+| VAD-Feinschliff | 500 / 200 ms | `whisper_vad_min_silence_ms`, `whisper_vad_speech_pad_ms` |
+| Eigener Startprompt | – | `whisper_initial_prompt` (Eigennamen/Fachbegriffe) |
+| Spuren parallel | `false` | `whisper_parallel_tracks` (mehrere Kerne/GPU) |
+
+### STT je Aufnahme erzwingen (Debug/Test)
+
+Standardmässig ist alles `auto`: Modell, Gerät (CPU/GPU) und Rechenart werden aus
+`config.json` und der erkannten Hardware abgeleitet. Für **Debug- und Testzwecke**
+lässt sich je Aufnahme erzwingen, womit gerechnet wird – im Web-UI vor dem
+Verarbeiten (Upload-Formular → „Erweitert: Transkription“) und beim
+**Neu verarbeiten** einer bestehenden Aufnahme:
+
+* **Qualität** (`fast`/`balanced`/`accurate`) setzt Beam-Size, Kontextnutzung und
+  Wort-Zeitstempel als Paket.
+* **Modell** (`tiny`…`large-v3`), **Gerät** (`auto`/`cpu`/`cuda`),
+  **Berechnung** (`int8`/`float16`/…), **Beam-Size**, **Wort-Zeitstempel** und
+  **Spuren parallel**.
+
+Die API `GET /api/stt/options` liefert die Auswahllisten, die erkannte Hardware
+und die aktuell wirksame Vorgabe; `GET /api/system/info` zeigt zusätzlich, was
+tatsächlich gelaufen ist. Die Vorgabe einer Aufnahme liegt in
+`sessions.stt_options`, das zuletzt genutzte Ergebnis in
+`sessions.processed_stt_options`. Beispiel:
+
+```jsonc
+// POST /api/sessions/…/reprocess  (oder als Feld beim Upload)
+{ "stt": { "model": "medium", "device": "cuda", "compute_type": "float16", "beam_size": 5 } }
+```
+
+Fällt eine angeforderte GPU zur Laufzeit aus, wechselt die Engine automatisch auf
+CPU/int8 – der Dienst bleibt erreichbar.
+
 
 Ohne Diarization-Modelle läuft alles weiter: die Pipeline fällt auf einen Sprecher
 zurück (Status wird im UI angezeigt). `"mock_pipeline": true` erzeugt Demo-Ergebnisse

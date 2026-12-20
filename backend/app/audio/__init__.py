@@ -8,6 +8,8 @@ from .wav import (
     mix_audio_files,
     pcm16_duration_ms,
     read_audio,
+    resample_best,
+    resample_linear,
     write_wav,
 )
 
@@ -21,5 +23,7 @@ __all__ = [
     "mix_audio_files",
     "pcm16_duration_ms",
     "read_audio",
+    "resample_best",
+    "resample_linear",
     "write_wav",
 ]

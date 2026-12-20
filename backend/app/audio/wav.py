@@ -114,10 +114,40 @@ def resample_linear(samples: np.ndarray, source_rate: int, target_rate: int) -> 
     return np.interp(target_positions, source_positions, samples).astype(np.float32)
 
 
+def resample_best(samples: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:
+    """Bestes verfügbares Resampling: soxr -> scipy -> lineare Notlösung.
+
+    Lineare Interpolation erzeugt Aliasing-Artefakte, die Whisper schlechter
+    versteht. Sind ``soxr`` oder ``scipy`` installiert, wird das hochwertigere
+    Verfahren genutzt; sonst bleibt die bewährte lineare Variante aktiv.
+    """
+    if source_rate == target_rate or samples.size == 0:
+        return samples.astype(np.float32)
+    data = np.asarray(samples, dtype=np.float32)
+    try:
+        import soxr  # optionale, hochwertige Abhängigkeit
+
+        return np.asarray(soxr.resample(data, source_rate, target_rate), dtype=np.float32)
+    except Exception:  # noqa: BLE001 - fehlendes soxr ist kein Fehler
+        pass
+    try:
+        from math import gcd
+
+        from scipy.signal import resample_poly
+
+        factor = gcd(int(source_rate), int(target_rate))
+        up = int(target_rate) // factor
+        down = int(source_rate) // factor
+        return np.asarray(resample_poly(data, up, down), dtype=np.float32)
+    except Exception:  # noqa: BLE001 - fehlendes scipy ist kein Fehler
+        pass
+    return resample_linear(data, source_rate, target_rate)
+
+
 def load_mono_16k(path: Path) -> np.ndarray:
     """Lädt beliebiges Audio als 16 kHz mono float32."""
     samples, rate = read_audio(path)
-    return resample_linear(samples, rate, SAMPLE_RATE)
+    return resample_best(samples, rate, SAMPLE_RATE)
 
 
 def mix_audio_files(paths: list[Path], target: Path, sample_rate: int = SAMPLE_RATE) -> Path:

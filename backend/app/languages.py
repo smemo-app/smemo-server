@@ -136,9 +136,20 @@ def whisper_language(code: str | None) -> str | None:
     return WHISPER_LANGUAGE.get(key, key)
 
 
-def initial_prompt(code: str | None) -> str | None:
+def initial_prompt(code: str | None, custom: str | None = None) -> str | None:
+    """Startprompt für Whisper: Mundart-Hinweis und/oder eigene Fachbegriffe.
+
+    ``custom`` (``whisper_initial_prompt``) hilft Whisper bei Eigennamen,
+    Fachbegriffen und Schreibweisen der jeweiligen Domäne. Ohne ``custom`` bleibt
+    das Verhalten unverändert (nur Schweizerdeutsch erhält einen Prompt).
+    """
     key = normalize_language(code)
-    return SWISS_PROMPT if key == "gsw" else None
+    parts: list[str] = []
+    if key == "gsw":
+        parts.append(SWISS_PROMPT)
+    if custom and custom.strip():
+        parts.append(custom.strip())
+    return " ".join(parts) if parts else None
 
 
 def dialect_markers(text: str | None) -> list[str]:

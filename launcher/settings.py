@@ -88,6 +88,65 @@ FIELDS: tuple[SettingField, ...] = (
         maximum=10,
         help="1 = schnell, höher = etwas genauer.",
     ),
+    SettingField(
+        "stt_quality_mode",
+        "Qualitätsmodus",
+        "Modelle",
+        "choice",
+        "auto",
+        ("auto", "fast", "balanced", "accurate"),
+        help=(
+            "Paket aus Genauigkeit/Geschwindigkeit: fast = schnell, "
+            "accurate = Beam 5 + Kontext. auto = übrige Einstellungen."
+        ),
+    ),
+    SettingField(
+        "whisper_condition_on_previous_text",
+        "Kontext vorheriger Segmente",
+        "Modelle",
+        "bool",
+        False,
+        help="Etwas langsamer, dafür konsistenter (weniger Wiederholungen).",
+    ),
+    SettingField(
+        "whisper_initial_prompt",
+        "Startprompt",
+        "Modelle",
+        "text",
+        "",
+        help="Eigennamen/Fachbegriffe, die Whisper kennen soll (leer = aus).",
+    ),
+    SettingField(
+        "whisper_vad_min_silence_ms",
+        "VAD Stille ab (ms)",
+        "Modelle",
+        "int",
+        500,
+        minimum=0,
+        maximum=10000,
+        help="Ab dieser Stillenlänge wird getrennt (VAD).",
+    ),
+    SettingField(
+        "whisper_vad_speech_pad_ms",
+        "VAD Sprache-Puffer (ms)",
+        "Modelle",
+        "int",
+        200,
+        minimum=0,
+        maximum=2000,
+        help="Füllt Wortanfänge etwas auf, damit nichts abgeschnitten wird.",
+    ),
+    SettingField(
+        "whisper_parallel_tracks",
+        "Spuren parallel",
+        "Modelle",
+        "bool",
+        False,
+        help=(
+            "Mikrofon- und Systemspur gleichzeitig transkribieren "
+            "(mehrere Kerne/GPU; mehr Speicher)."
+        ),
+    ),
     # -- Sprecher ------------------------------------------------------------
     SettingField(
         "diarization_engine",

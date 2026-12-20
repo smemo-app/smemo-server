@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field, model_validator
 
 from .. import repository as repo
 from ..security import CONTAINERS_BY_EXTENSION, sniff_audio_container, validate_upload_name
+from ..stt import parse_overrides
 from .deps import can_access_session, context, record_activity, session_owner_id
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
@@ -48,6 +49,8 @@ class UploadCreate(BaseModel):
     language_mode: str = Field(default="single", pattern=r"^(single|multi)$")
     speakers: int = Field(default=0, ge=0, le=20)
     auto_analyze: bool = False
+    # STT-Vorgabe (Modell/Gerät/Berechnung/Qualität) – primär für Debug/Test.
+    stt: dict[str, Any] | None = None
     recording_pauses: list[RecordingPause] = Field(default_factory=list, max_length=1000)
 
 
@@ -72,6 +75,7 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
     extension, display_name = validate_upload_name(payload.filename, ctx.settings)
     fallback_title = Path(display_name).stem[:120] or "Upload"
     owner = session_owner_id(request)
+    stt_clean = parse_overrides(payload.stt)
     session = repo.create_session(
         ctx.db,
         title=(payload.title or "").strip()[:200] or fallback_title,
@@ -81,6 +85,7 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
         language_mode=payload.language_mode,
         original_filename=display_name,
         speaker_count=payload.speakers,
+        stt_options=json.dumps(stt_clean, ensure_ascii=False) if stt_clean else "",
         recording_pauses=json.dumps([pause.model_dump() for pause in payload.recording_pauses])
         if payload.recording_pauses else "",
         user_id=owner,

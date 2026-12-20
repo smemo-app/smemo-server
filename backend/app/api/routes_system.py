@@ -38,6 +38,7 @@ from ..llm import is_local_llm_url
 from ..logs import read_entries
 from ..ratelimit import RateLimiter
 from ..security import extract_session_token
+from ..stt import catalog as stt_catalog
 from ..utils import utcnow, utcnow_iso
 from .deps import (
     AppContext,
@@ -910,9 +911,14 @@ async def system_info(
             "pipeline_worker": ctx.worker.describe(),
             "stt_threads": _stt_threads(ctx.engines.stt, settings.whisper_cpu_threads),
             "stt_engine": settings.stt_engine,
+            "stt_quality_mode": settings.stt_quality_mode,
             "whisper_model": settings.whisper_model,
             "whisper_device": settings.whisper_device,
             "whisper_compute_type": settings.whisper_compute_type,
+            "whisper_condition_on_previous_text": settings.whisper_condition_on_previous_text,
+            "whisper_parallel_tracks": settings.whisper_parallel_tracks,
+            "whisper_vad_min_silence_ms": settings.whisper_vad_min_silence_ms,
+            "whisper_vad_speech_pad_ms": settings.whisper_vad_speech_pad_ms,
             # Effektiv genutztes Gerät (cuda kann zur Laufzeit auf cpu fallen).
             "whisper_effective_device": getattr(
                 ctx.engines.stt, "effective_device", ""
@@ -991,6 +997,16 @@ async def export_formats() -> dict:
             for item in FORMATS.values()
         ]
     }
+
+
+@router.get("/stt/options")
+async def stt_options(request: Request) -> dict:
+    """Auswahllisten + Vorgaben für die STT-Einstellung (Debug/Test).
+
+    Liefert die erlaubten Modelle, Geräte, Rechenarten und Qualitätsmodi sowie
+    die aktuell wirksame ``auto``-Vorgabe und die erkannte Hardware.
+    """
+    return stt_catalog(context(request).settings)
 
 
 # --- Logdatei (Admin-Diagnose im Web) ---------------------------------------

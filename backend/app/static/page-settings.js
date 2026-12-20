@@ -73,6 +73,32 @@
     }
   }
 
+  // STT-Katalog (Hardware, installierte Modelle, wirksame Vorgabe).
+  async function loadStt() {
+    const container = document.getElementById("stt-status");
+    if (!container) return;
+    try {
+      const data = await S.api("/api/stt/options");
+      const defaultInfo = data.default || {};
+      const items = [];
+      items.push(S.el("p", { class: "muted", text: data.cuda_available ? S.t("stt.cuda_yes") : S.t("stt.cuda_no") }));
+      if (defaultInfo.model) {
+        items.push(S.el("p", {
+          class: "muted",
+          text: S.t("stt.effective") + ": " + defaultInfo.model + " · " + defaultInfo.device + "/" + defaultInfo.compute_type
+            + (data.default_label ? " (" + data.default_label + ")" : ""),
+        }));
+      }
+      items.push(S.el("p", {
+        class: "muted",
+        text: S.t("stt.installed") + ": " + ((data.installed_models || []).join(", ") || "–"),
+      }));
+      container.replaceChildren.apply(container, items);
+    } catch (error) {
+      container.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
+    }
+  }
+
   async function loadProfiles() {
     const container = document.getElementById("profile-list");
     try {
@@ -475,6 +501,7 @@
   });
 
   loadInfo();
+  loadStt();
   loadProviders();
   loadProfiles();
   loadPrompts();

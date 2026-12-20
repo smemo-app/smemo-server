@@ -139,6 +139,49 @@
     fileLabel.textContent = file.name + " (" + Math.round(file.size / 1024) + " kB)";
   }
 
+  // Erweiterte STT-Vorgabe (Debug/Test): nur explizit gewählte Werte senden.
+  // Alle Regler stehen auf „auto“ – dann entscheidet der Server.
+  function collectStt() {
+    const value = function (id) {
+      const element = document.getElementById(id);
+      return element ? element.value : "auto";
+    };
+    const stt = {};
+    const quality = value("stt-quality");
+    if (quality && quality !== "auto") stt.quality = quality;
+    const model = value("stt-model");
+    if (model && model !== "auto") stt.model = model;
+    const device = value("stt-device");
+    if (device && device !== "auto") stt.device = device;
+    const compute = value("stt-compute");
+    if (compute && compute !== "auto") stt.compute_type = compute;
+    const beam = value("stt-beam");
+    if (beam && beam !== "auto") stt.beam_size = Number(beam);
+    const words = value("stt-words");
+    if (words === "true") stt.word_timestamps = true;
+    else if (words === "false") stt.word_timestamps = false;
+    const parallel = document.getElementById("stt-parallel");
+    if (parallel && parallel.checked) stt.parallel_tracks = true;
+    return stt;
+  }
+
+  // Modellliste/Defaults aus dem Katalog anzeigen (Hardware, installierte Modelle).
+  async function loadSttCatalog() {
+    const hint = document.getElementById("stt-catalog-hint");
+    if (!hint) return;
+    try {
+      const data = await S.api("/api/stt/options");
+      const parts = [data.cuda_available ? S.t("stt.cuda_yes") : S.t("stt.cuda_no")];
+      if (data.default_label) parts.push(S.t("stt.effective") + ": " + data.default_label);
+      if ((data.installed_models || []).length) {
+        parts.push(S.t("stt.installed") + ": " + data.installed_models.join(", "));
+      }
+      hint.textContent = parts.join(" · ");
+    } catch (error) {
+      /* Katalog ist optional */
+    }
+  }
+
   dropzone.addEventListener("click", function () { fileInput.click(); });
   dropzone.addEventListener("keydown", function (event) {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); fileInput.click(); }
@@ -203,6 +246,7 @@
       language_mode: meta.languageMode,
       speakers: meta.speakers,
       auto_analyze: meta.autoAnalyze,
+      stt: meta.stt || {},
     });
     const uploadId = created.upload_id;
     const CHUNK = 4 * 1024 * 1024;
@@ -233,6 +277,7 @@
     const parsed = parseLanguage(languageInput ? languageInput.value : "auto:single");
     const autoAnalyze = document.getElementById("auto-analyze-input").checked;
     const speakers = Math.max(0, Number(document.getElementById("speakers-input").value || 0) || 0);
+    const stt = collectStt();
     uploadButton.disabled = true;
     uploadButton.textContent = S.t("index.uploading");
     const setProgress = function (fraction) {
@@ -245,7 +290,7 @@
           file,
           {
             title: title, language: parsed.language, languageMode: parsed.mode,
-            speakers: speakers, autoAnalyze: autoAnalyze,
+            speakers: speakers, autoAnalyze: autoAnalyze, stt: stt,
           },
           setProgress
         );
@@ -257,6 +302,7 @@
         data.append("language_mode", parsed.mode);
         data.append("auto_analyze", autoAnalyze ? "true" : "false");
         data.append("speakers", String(speakers));
+        data.append("stt_options", JSON.stringify(stt));
         detail = await uploadFormData(data, setProgress);
       }
       S.toast(S.t("index.upload_ok"), "ok");
@@ -907,6 +953,7 @@
   })();
 
   initFilters();
+  loadSttCatalog();
 })();
 
 /* Browser-Aufnahme (Plan 05): Mikrofon + optional Systemsound, Pegel immer sichtbar. */

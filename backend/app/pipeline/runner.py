@@ -29,6 +29,8 @@ from ..db import Database
 from ..engines import DiarizationTurn, EngineError, Engines, TranscriptSegment
 from ..languages import build_report, describe_report, label, normalize_language
 from ..profiles import normalize_voice
+from ..stt import describe as describe_stt
+from ..stt import resolve_options
 from ..storage import Storage
 from ..utils import utcnow_iso
 from .analysis import AnalysisService
@@ -307,6 +309,7 @@ class PipelineRunner:
             raise PipelineError("Keine Audiodaten gefunden (leere Aufnahme?).")
 
         diarization_ready = self.engines.diarization.status().available
+        stt_options = resolve_options(self.settings, session.get("stt_options") or "")
         transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]] = []
         use_words: set[str] = set()
         for item in prepared:
@@ -318,6 +321,7 @@ class PipelineRunner:
                     item.wav,
                     language=language,
                     word_timestamps=True,
+                    options=stt_options,
                 )
                 use_words.add(track_id)
             else:
@@ -393,7 +397,13 @@ class PipelineRunner:
         )
         auto_language = not language
         speaker_hint = max(0, int(session.get("speaker_count") or 0))
+        stt_options = resolve_options(self.settings, session.get("stt_options") or "")
         repo.add_event(self.db, session_id, "Pipeline gestartet.")
+        repo.add_event(
+            self.db,
+            session_id,
+            f"Transkription: {describe_stt(stt_options)}.",
+        )
         repo.update_session(
             self.db,
             session_id,
@@ -430,44 +440,71 @@ class PipelineRunner:
         track_count = max(1, len(prepared))
         use_words: set[str] = set()
         detected: list[str] = []
-        for index, item in enumerate(prepared):
+        word_flags = {
+            str(item.track["id"]): self._track_use_words(
+                str(item.track["role"]),
+                int(item.track.get("duration_ms") or 0),
+                diarization_ready,
+            )
+            for item in prepared
+        }
+        for item in prepared:
+            if word_flags[str(item.track["id"])]:
+                use_words.add(str(item.track["id"]))
+
+        if stt_options.parallel_tracks and len(prepared) > 1:
+            # Getrennte Spuren parallel transkribieren (eigene Modellinstanz je
+            # Spur). Nur mit ausreichend Kernen/GPU sinnvoll – Standard: aus.
             repo.update_session(
                 self.db,
                 session_id,
-                stage_message=f"Transkription läuft ({item.track['role']}) ...",
+                stage_message="Transkription läuft (Spuren parallel) ...",
             )
-            # Fortschritt: 8 % .. 68 % über alle Spuren (echter Whisper-Fortschritt)
-            base = 8 + int(60 * index / track_count)
-            span = max(1, int(60 / track_count))
-            on_segment = self._stt_progress_callback(
+            transcribed = await self.worker.run(
+                self._transcribe_parallel,
                 session_id,
-                base=base,
-                span=span,
-                total_seconds=max(0.1, int(item.track.get("duration_ms") or total_ms) / 1000.0),
+                prepared,
+                language or None,
+                word_flags,
+                stt_options,
+                detected if auto_language else None,
             )
-            track_id = str(item.track["id"])
-            word_timestamps = self._track_use_words(
-                str(item.track["role"]), int(item.track.get("duration_ms") or 0), diarization_ready
-            )
-            if word_timestamps:
-                use_words.add(track_id)
-            try:
-                segments = await self.worker.run(
-                    self.engines.stt.transcribe,
-                    item.wav,
-                    language=language or None,
-                    on_segment=on_segment,
-                    word_timestamps=word_timestamps,
-                    on_language=(detected.append if auto_language else None),
+        else:
+            for index, item in enumerate(prepared):
+                repo.update_session(
+                    self.db,
+                    session_id,
+                    stage_message=f"Transkription läuft ({item.track['role']}) ...",
                 )
-            except EngineError as exc:
-                raise PipelineError(f"Spracherkennung fehlgeschlagen: {exc}") from exc
-            except Exception as exc:  # noqa: BLE001 - Fehler mit Kontext nach aussen geben
-                logger.exception("Unerwarteter STT-Fehler bei %s", session_id)
-                raise PipelineError(
-                    f"Spracherkennung fehlgeschlagen ({type(exc).__name__}): {exc}"
-                ) from exc
-            transcribed.append((item, segments))
+                # Fortschritt: 8 % .. 68 % über alle Spuren (echter Whisper-Fortschritt)
+                base = 8 + int(60 * index / track_count)
+                span = max(1, int(60 / track_count))
+                on_segment = self._stt_progress_callback(
+                    session_id,
+                    base=base,
+                    span=span,
+                    total_seconds=max(0.1, int(item.track.get("duration_ms") or total_ms) / 1000.0),
+                )
+                track_id = str(item.track["id"])
+                word_timestamps = word_flags[track_id]
+                try:
+                    segments = await self.worker.run(
+                        self.engines.stt.transcribe,
+                        item.wav,
+                        language=language or None,
+                        on_segment=on_segment,
+                        word_timestamps=word_timestamps,
+                        on_language=(detected.append if auto_language else None),
+                        options=stt_options,
+                    )
+                except EngineError as exc:
+                    raise PipelineError(f"Spracherkennung fehlgeschlagen: {exc}") from exc
+                except Exception as exc:  # noqa: BLE001 - Fehler mit Kontext nach aussen geben
+                    logger.exception("Unerwarteter STT-Fehler bei %s", session_id)
+                    raise PipelineError(
+                        f"Spracherkennung fehlgeschlagen ({type(exc).__name__}): {exc}"
+                    ) from exc
+                transcribed.append((item, segments))
 
         if not any(segments for _, segments in transcribed):
             raise PipelineError(
@@ -563,6 +600,7 @@ class PipelineRunner:
             processed_language=normalize_language(final_language or ""),
             processed_language_mode=language_mode,
             processed_speaker_count=speaker_hint,
+            processed_stt_options=json.dumps(stt_options.as_dict(), ensure_ascii=False),
             completed_at=utcnow_iso(),
         )
         repo.add_event(
@@ -1056,6 +1094,55 @@ class PipelineRunner:
                 turns = []
             result[track_id] = (turns, samples)
         return result
+
+    def _transcribe_parallel(
+        self,
+        session_id: str,
+        prepared: list[PreparedTrack],
+        language: str | None,
+        word_flags: dict[str, bool],
+        stt_options: Any,
+        detected: list[str] | None,
+    ) -> list[tuple[PreparedTrack, list[TranscriptSegment]]]:
+        """Mehrere Spuren parallel transkribieren – je Spur eine STT-Instanz.
+
+        faster-whisper-Modelle sind nicht threadsicher; deshalb bekommt jede
+        parallele Spur eine eigene Engine (eigener Modell-Cache). Die CPU-Threads
+        werden geteilt (``thread_divisor``), damit nicht mehr Kerne belegt werden
+        als vorgesehen.
+        """
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        count = max(1, len(prepared))
+        engines = [self.engines.stt] + [self.engines.new_stt() for _ in range(count - 1)]
+        results: list[list[TranscriptSegment] | None] = [None] * count
+
+        def _work(index: int, item: PreparedTrack) -> tuple[int, list[TranscriptSegment]]:
+            engine = engines[index]
+            segments = engine.transcribe(
+                item.wav,
+                language=language,
+                word_timestamps=word_flags.get(str(item.track["id"]), False),
+                on_language=(detected.append if detected is not None else None),
+                options=stt_options,
+                thread_divisor=count,
+            )
+            return index, segments
+
+        with ThreadPoolExecutor(max_workers=count, thread_name_prefix="smemo-stt") as pool:
+            futures = [pool.submit(_work, index, item) for index, item in enumerate(prepared)]
+            for future in as_completed(futures):
+                try:
+                    index, segments = future.result()
+                except EngineError as exc:
+                    raise PipelineError(f"Spracherkennung fehlgeschlagen: {exc}") from exc
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("Unerwarteter STT-Fehler (parallel) bei %s", session_id)
+                    raise PipelineError(
+                        f"Spracherkennung fehlgeschlagen ({type(exc).__name__}): {exc}"
+                    ) from exc
+                results[index] = segments
+        return [(item, results[index] or []) for index, item in enumerate(prepared)]
 
     def _stt_progress_callback(
         self,

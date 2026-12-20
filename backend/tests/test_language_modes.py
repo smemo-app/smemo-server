@@ -17,7 +17,7 @@ def _transcribe_with_language(code: str, text: str):
     """Fake-STT, die beim automatischen Modus ``on_language`` meldet."""
 
     def _run(
-        self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None
+        self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None, **_kwargs
     ):
         if not language and on_language is not None:
             on_language(code)

@@ -33,6 +33,8 @@ class MockSTT:
         on_segment: Callable[[TranscriptSegment], None] | None = None,
         word_timestamps: bool = False,
         on_language: Callable[[str], None] | None = None,
+        options: object | None = None,
+        thread_divisor: int = 1,
     ) -> list[TranscriptSegment]:
         # Automatischer Modus: die (Mock-)Erkennung liefert Deutsch.
         if not language and on_language is not None:

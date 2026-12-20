@@ -376,6 +376,64 @@
     return parseLanguage(languageInput ? languageInput.value : "");
   }
 
+  // -- Erweiterte STT-Vorgabe (Debug/Test) ----------------------------------
+  // Alle Regler stehen auf „auto“; nur explizit gewählte Werte werden gesendet.
+  let sttTouched = false;
+  const STT_CONTROL_IDS = [
+    "stt-quality", "stt-model", "stt-device", "stt-compute", "stt-beam",
+    "stt-words", "stt-parallel",
+  ];
+
+  function collectSessionStt() {
+    const value = function (id) {
+      const element = document.getElementById(id);
+      return element ? element.value : "auto";
+    };
+    const stt = {};
+    const quality = value("stt-quality");
+    if (quality && quality !== "auto") stt.quality = quality;
+    const model = value("stt-model");
+    if (model && model !== "auto") stt.model = model;
+    const device = value("stt-device");
+    if (device && device !== "auto") stt.device = device;
+    const compute = value("stt-compute");
+    if (compute && compute !== "auto") stt.compute_type = compute;
+    const beam = value("stt-beam");
+    if (beam && beam !== "auto") stt.beam_size = Number(beam);
+    const words = value("stt-words");
+    if (words === "true") stt.word_timestamps = true;
+    else if (words === "false") stt.word_timestamps = false;
+    const parallel = document.getElementById("stt-parallel");
+    if (parallel && parallel.checked) stt.parallel_tracks = true;
+    return stt;
+  }
+
+  function applySessionStt(stt) {
+    const data = stt || {};
+    const set = function (id, value) {
+      const element = document.getElementById(id);
+      if (element) element.value = value;
+    };
+    set("stt-quality", data.quality || "auto");
+    set("stt-model", data.model || "auto");
+    set("stt-device", data.device || "auto");
+    set("stt-compute", data.compute_type || "auto");
+    set("stt-beam", data.beam_size ? String(data.beam_size) : "auto");
+    set("stt-words", data.word_timestamps === true ? "true"
+      : data.word_timestamps === false ? "false" : "auto");
+    const parallel = document.getElementById("stt-parallel");
+    if (parallel) parallel.checked = !!data.parallel_tracks;
+  }
+
+  STT_CONTROL_IDS.forEach(function (id) {
+    const element = document.getElementById(id);
+    if (!element) return;
+    element.addEventListener("change", function () {
+      sttTouched = true;
+      if (lastData) updateActionButtons(lastData);
+    });
+  });
+
   // Kleines Sprach-Chip pro Abschnitt (nur im mehrsprachigen Modus sinnvoll).
   function languageChip(code) {
     const key = String(code || "").trim().toLowerCase();
@@ -507,6 +565,24 @@
     // Sprachauswahl nur setzen, solange der Nutzer sie nicht selbst geändert hat.
     if (languageInput && !languageTouched) {
       languageInput.value = languageValueFromSession(session);
+    }
+
+    // STT-Regler nur setzen, solange der Nutzer sie nicht selbst geändert hat.
+    if (!sttTouched) {
+      applySessionStt((data.stt && data.stt.configured) || {});
+    }
+    const sttInfo = document.getElementById("stt-session-info");
+    if (sttInfo) {
+      const info = data.stt || {};
+      const parts = [];
+      const eff = info.effective || {};
+      if (eff.model) {
+        parts.push(S.t("stt.effective") + ": " + eff.model + " · " + eff.device + "/" + eff.compute_type);
+      }
+      if (info.configured && Object.keys(info.configured).length) {
+        parts.push(S.t("stt.configured") + ": " + Object.keys(info.configured).join(", "));
+      }
+      sttInfo.textContent = parts.join(" · ");
     }
 
     const stageLine = document.getElementById("stage-line");
@@ -1192,7 +1268,7 @@
     const langChanged = normalizeLang(chosen.language) !== normalizeLang(session.processed_language);
     const modeChanged = chosen.mode !== processedMode;
     const speakersChanged = currentSpeakers !== processedSpeakers;
-    const changed = langChanged || modeChanged || speakersChanged;
+    const changed = langChanged || modeChanged || speakersChanged || sttTouched;
 
     if (reprocessButton) {
       reprocessButton.disabled = !changed || active;
@@ -1606,9 +1682,11 @@
         speakers: speakers,
         language: chosen.language,
         language_mode: chosen.mode,
+        stt: collectSessionStt(),
       });
       // Auswahl ist verarbeitet – die Anzeige folgt wieder dem Server.
       languageTouched = false;
+      sttTouched = false;
       S.toast(S.t("session.reprocess_started"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }

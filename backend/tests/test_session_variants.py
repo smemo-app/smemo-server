@@ -28,7 +28,7 @@ def _two_tone_wav(seconds: float = 12.0, rate: int = 16_000) -> bytes:
 
 
 def _word_segments(
-    self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None
+    self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None, **_kwargs
 ):
     """Fake-STT mit Wort-Zeitstempeln über einen Sprecherwechsel (6 s) hinweg."""
     words = [

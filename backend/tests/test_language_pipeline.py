@@ -7,7 +7,7 @@ from app.engines.mock import MockSTT
 
 
 def _swiss_segments(
-    self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None
+    self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None, **_kwargs
 ):
     segments = [
         TranscriptSegment(0.0, 2.0, "Grüezi, mir händ hüt öppis Bsunderes beredet."),
@@ -47,7 +47,7 @@ def test_pipeline_keeps_english(client, wav_bytes, wait_for, monkeypatch) -> Non
     monkeypatch.setattr(
         MockSTT,
         "transcribe",
-        lambda self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None: [
+        lambda self, wav_path, *, language=None, on_segment=None, word_timestamps=False, on_language=None, **_kwargs: [
             TranscriptSegment(0.0, 3.0, "This is a short english meeting summary."),
         ],
     )

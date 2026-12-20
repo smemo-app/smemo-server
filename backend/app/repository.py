@@ -145,6 +145,8 @@ SESSION_FIELDS = {
     "processed_speaker_count",
     "language_mode",
     "processed_language_mode",
+    "stt_options",
+    "processed_stt_options",
     "favorite",
     "notes",
     "folder_id",
@@ -180,6 +182,7 @@ def create_session(
     original_filename: str = "",
     speaker_count: int = 0,
     recording_pauses: str = "",
+    stt_options: str = "",
     user_id: str | None = None,
 ) -> dict[str, Any]:
     now = utcnow_iso()
@@ -189,8 +192,8 @@ def create_session(
         INSERT INTO sessions (id, title, status, stage_message, error, language, source,
                               capture_source, live, speaker_count, duration_ms,
                               original_filename, diarization_used, user_id, recording_pauses,
-                              language_mode, created_at, updated_at)
-        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?, ?)
+                              language_mode, stt_options, created_at, updated_at)
+        VALUES (?, ?, ?, '', '', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?)
         """,
         (
             identifier,
@@ -207,6 +210,7 @@ def create_session(
             "multi"
             if (not language and str(language_mode or "single").lower() == "multi")
             else "single",
+            stt_options or "",
             now,
             now,
         ),

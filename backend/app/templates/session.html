@@ -48,6 +48,69 @@
     </div>
     <p class="muted" id="session-meta"></p>
 
+    <details class="details" id="stt-details">
+      <summary>{{ t("stt.title") }}</summary>
+      <p class="muted">{{ t("stt.hint") }}</p>
+      <p class="muted" id="stt-session-info"></p>
+      <div class="grid-3">
+        <label>{{ t("stt.quality") }}
+          <select id="stt-quality">
+            <option value="auto" selected>{{ t("stt.quality_auto") }}</option>
+            <option value="fast">{{ t("stt.quality_fast") }}</option>
+            <option value="balanced">{{ t("stt.quality_balanced") }}</option>
+            <option value="accurate">{{ t("stt.quality_accurate") }}</option>
+          </select>
+        </label>
+        <label>{{ t("stt.model") }}
+          <select id="stt-model">
+            <option value="auto" selected>{{ t("stt.model_auto") }}</option>
+            <option value="tiny">tiny</option>
+            <option value="base">base</option>
+            <option value="small">small</option>
+            <option value="medium">medium</option>
+            <option value="large-v3">large-v3</option>
+          </select>
+        </label>
+        <label>{{ t("stt.device") }}
+          <select id="stt-device">
+            <option value="auto" selected>{{ t("stt.device_auto") }}</option>
+            <option value="cpu">CPU</option>
+            <option value="cuda">GPU (CUDA)</option>
+          </select>
+        </label>
+        <label>{{ t("stt.compute") }}
+          <select id="stt-compute">
+            <option value="auto" selected>{{ t("stt.auto") }}</option>
+            <option value="int8">int8</option>
+            <option value="int8_float16">int8_float16</option>
+            <option value="float16">float16</option>
+            <option value="float32">float32</option>
+          </select>
+        </label>
+        <label>{{ t("stt.beam") }}
+          <select id="stt-beam">
+            <option value="auto" selected>{{ t("stt.beam_auto") }}</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="8">8</option>
+          </select>
+        </label>
+        <label>{{ t("stt.words") }}
+          <select id="stt-words">
+            <option value="auto" selected>{{ t("stt.words_auto") }}</option>
+            <option value="true">{{ t("stt.words_on") }}</option>
+            <option value="false">{{ t("stt.words_off") }}</option>
+          </select>
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="stt-parallel" />
+          {{ t("stt.parallel") }}
+        </label>
+      </div>
+    </details>
+
     <div class="row wrap hidden" id="variant-bar">
       <span class="muted">{{ t("session.variant_label") }}</span>
       <div class="row" id="variant-switcher" role="group" aria-label="{{ t('session.variant_label') }}"></div>

@@ -10,6 +10,11 @@
   </div>
   <div id="engine-list" class="status-grid"><p class="muted">{{ t("settings.loading_status") }}</p></div>
   <p class="muted" id="hardware-hint"></p>
+  <details class="details">
+    <summary>{{ t("stt.title") }}</summary>
+    <p class="muted">{{ t("stt.hint") }}</p>
+    <div id="stt-status"><p class="muted">{{ t("common.loading") }}</p></div>
+  </details>
   <details class="details" open>
     <summary>{{ t("settings.providers_models") }}</summary>
     <div id="llm-provider-list"></div>

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -68,6 +68,8 @@ class STTEngine(Protocol):
         on_segment: Callable[[TranscriptSegment], None] | None = None,
         word_timestamps: bool = False,
         on_language: Callable[[str], None] | None = None,
+        options: Any | None = None,
+        thread_divisor: int = 1,
     ) -> list[TranscriptSegment]:
         """Transkribiert eine 16-kHz-mono-WAV-Datei.
 
@@ -77,6 +79,10 @@ class STTEngine(Protocol):
         Mit ``language=None`` erkennt die Engine die Sprache selbst; erkennt sie
         einen Code, meldet sie ihn einmalig über ``on_language`` (kostenlose
         Sprach-Erkennung für den automatischen Einsprach-Modus).
+
+        ``options`` (``app.stt.SttOptions``) erzwingt Modell/Gerät/Berechnung/
+        Qualität je Aufruf – primär für Debug/Test. ``thread_divisor`` teilt die
+        CPU-Threads, wenn mehrere Spuren parallel laufen.
         """
 
     def detect_languages(self, wav_path: Path) -> dict[str, float]:

@@ -255,10 +255,26 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "int8"
     whisper_language: str = ""
     whisper_beam_size: int = 1
+    # Eigener Startprompt (Eigennamen/Fachbegriffe). Leer = nur Mundart-Prompt.
+    whisper_initial_prompt: str = ""
     whisper_download_root: Path | None = None
     # CPU-Threads für CTranslate2. 0 = automatisch (alle Kerne minus der für den
     # Server reservierten), damit die Web-UI während der Transkription bedienbar bleibt.
     whisper_cpu_threads: int = 0
+    # Qualitätsmodus für die Transkription (auto|fast|balanced|accurate).
+    # ``auto`` nutzt die übrigen Einstellungen; die Modi setzen Beam-Size,
+    # Kontextnutzung und Wort-Zeitstempel als Paket (siehe ``app/stt.py``).
+    stt_quality_mode: str = "auto"
+    # Kontext vorheriger Segmente mitrechnen: etwas langsamer, dafür konsistenter
+    # (weniger Wiederholungen/Halluzinationen). Nur im Modus ``accurate`` automatisch an.
+    whisper_condition_on_previous_text: bool = False
+    # VAD: Stille erst ab dieser Dauer als Trenner werten und Sprache etwas
+    # „auffüllen“, damit Wortanfänge nicht abgeschnitten werden.
+    whisper_vad_min_silence_ms: int = 500
+    whisper_vad_speech_pad_ms: int = 200
+    # Getrennte Spuren (Mikrofon + System) parallel transkribieren. Nur sinnvoll
+    # mit mehreren Kernen/GPU; standardmässig aus (Ressourcen-schonend).
+    whisper_parallel_tracks: bool = False
 
     # --- Sprechererkennung --------------------------------------------------
     diarization_engine: str = "sherpa_onnx"  # sherpa_onnx | none | mock
@@ -376,10 +392,27 @@ class Settings(BaseSettings):
     def _blank_to_none(cls, value: object) -> object:
         return _empty_to_none(value)
 
-    @field_validator("stt_engine", "diarization_engine", "llm_backend")
+    @field_validator("stt_engine", "diarization_engine", "llm_backend", "stt_quality_mode")
     @classmethod
     def _normalize_engine_name(cls, value: str) -> str:
         return value.strip().lower()
+
+    @field_validator("whisper_device")
+    @classmethod
+    def _normalize_whisper_device(cls, value: str) -> str:
+        key = (value or "").strip().lower()
+        if key in {"cpu", "cuda"}:
+            return key
+        if key in {"gpu", "nvidia"}:
+            return "cuda"
+        return "auto"
+
+    @field_validator("whisper_compute_type")
+    @classmethod
+    def _normalize_whisper_compute(cls, value: str) -> str:
+        key = (value or "").strip().lower()
+        allowed = {"int8", "int8_float16", "float16", "float32"}
+        return key if key in allowed else "auto"
 
     @field_validator("speaker_word_alignment")
     @classmethod

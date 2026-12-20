@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     processed_speaker_count INTEGER NOT NULL DEFAULT 0,
     language_mode    TEXT NOT NULL DEFAULT 'single',
     processed_language_mode TEXT NOT NULL DEFAULT '',
+    -- STT-Vorgabe dieser Aufnahme (JSON) + zuletzt genutzte Konfiguration.
+    stt_options      TEXT NOT NULL DEFAULT '',
+    processed_stt_options TEXT NOT NULL DEFAULT '',
     favorite         INTEGER NOT NULL DEFAULT 0,
     notes            TEXT NOT NULL DEFAULT '',
     user_id          TEXT,
@@ -560,6 +563,8 @@ class Database:
             ("processed_speaker_count", "INTEGER NOT NULL DEFAULT 0"),
             ("language_mode", "TEXT NOT NULL DEFAULT 'single'"),
             ("processed_language_mode", "TEXT NOT NULL DEFAULT ''"),
+            ("stt_options", "TEXT NOT NULL DEFAULT ''"),
+            ("processed_stt_options", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in session_columns:
                 self.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl}")
