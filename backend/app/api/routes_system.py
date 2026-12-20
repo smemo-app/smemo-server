@@ -18,6 +18,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from typing import get_type_hints
+
 from .. import repository as repo
 from .. import webauthn as webauthn_util
 from ..audio import ffmpeg_available
@@ -1028,6 +1030,177 @@ async def system_info(
             {"key": item.key, "label": item.label, "extension": item.extension}
             for item in FORMATS.values()
         ],
+    }
+
+
+class SettingsPatch(BaseModel):
+    """Teilweises Aktualisieren von Einstellungen (Admin-only)."""
+
+    # Speech-to-Text Einstellungen
+    whisper_model: str | None = Field(None, description="Whisper Modell (tiny|base|small|medium|large-v3)")
+    whisper_device: str | None = Field(None, description="Gerät: cpu oder cuda")
+    whisper_compute_type: str | None = Field(
+        None, description="Rechenart: int8|int8_float16|float16|float32"
+    )
+    stt_quality_mode: str | None = Field(
+        None, description="Qualitätsmodus: auto|fast|balanced|accurate"
+    )
+    whisper_condition_on_previous_text: bool | None = Field(
+        None, description="Vorherigen Text berücksichtigen"
+    )
+    whisper_vad_min_silence_ms: int | None = Field(
+        None, description="Minimale Stille in ms für VAD"
+    )
+    whisper_vad_speech_pad_ms: int | None = Field(
+        None, description="Sprach-Padding in ms für VAD"
+    )
+    whisper_parallel_tracks: bool | None = Field(
+        None, description="Getrennte Spuren parallel transkribieren"
+    )
+    stt_refine: bool | None = Field(None, description="Zweiten Transkriptions-Durchgang aktivieren")
+    stt_postprocess: bool | None = Field(None, description="LLM-Nachbearbeitung aktivieren")
+    whisper_language: str | None = Field(None, description="Sprachcode (z. B. de, en)")
+
+    # Sprechererkennung
+    diarization_engine: str | None = Field(
+        None, description="Sprechertrennungs-Engine: sherpa_onnx|none|mock"
+    )
+    speaker_match_threshold: float | None = Field(
+        None, description="Schwelle für Sprecher-Zuordnung (0-1)"
+    )
+    speaker_word_alignment: str | None = Field(
+        None, description="Wort-genaue Ausrichtung: auto|always|never"
+    )
+    speaker_word_alignment_max_minutes: int | None = Field(
+        None, description="Max. Minuten für auto-Wortausrichtung"
+    )
+    language_multilingual_max_minutes: int | None = Field(
+        None, description="Max. Minuten für mehrsprachige Erkennung"
+    )
+
+    # LLM Einstellungen
+    ollama_model: str | None = Field(None, description="Ollama Modell-Name")
+    ollama_timeout_seconds: float | None = Field(
+        None, description="Timeout je LLM-Anfrage in Sekunden"
+    )
+    allow_remote_llm: bool | None = Field(None, description="Entfernten LLM-Zugriff erlauben")
+
+    # Allgemein
+    pipeline_cpu_cores_reserved: int | None = Field(
+        None, description="CPU-Kernel für Server reservieren"
+    )
+    pipeline_low_priority: bool | None = Field(
+        None, description="Arbeits-Thread mit niedriger Priorität betreiben"
+    )
+    max_upload_mb: int | None = Field(None, description="Max. Upload-Größe in MB")
+    max_chunk_mb: int | None = Field(None, description="Max. Chunk-Größe in MB")
+
+
+def _apply_settings_patch(settings: Settings, patch: SettingsPatch) -> Settings:
+    """Wende nur die angegebenen Felder an, sonst unverändert lassen.
+
+    Wichtige Regeln:
+    - device/compute_type Änderungen erfordern Engine-Neuladung beim nächsten Transkript
+    - bool Werte können per PATCH auf true/false gesetzt werden
+    - Pfade und Pfade-ähnliche Werte bleiben unverändert per PATCH (sollen über .env/config.json laufen)
+    """
+    import copy
+
+    s = copy.deepcopy(settings)
+    changed: list[str] = []
+
+    def _set_if_not_none(target, value: Any, name: str) -> None:
+        if value is not None:
+            setattr(s, name, value)
+            changed.append(name)
+
+    # STT-Einstellungen
+    _set_if_not_none(s, patch.whisper_model, "whisper_model")
+    _set_if_not_none(s, patch.whisper_device, "whisper_device")
+    _set_if_not_none(s, patch.whisper_compute_type, "whisper_compute_type")
+    _set_if_not_none(s, patch.stt_quality_mode, "stt_quality_mode")
+    _set_if_not_none(
+        s, patch.whisper_condition_on_previous_text, "whisper_condition_on_previous_text"
+    )
+    _set_if_not_none(
+        s, patch.whisper_vad_min_silence_ms, "whisper_vad_min_silence_ms"
+    )
+    _set_if_not_none(
+        s, patch.whisper_vad_speech_pad_ms, "whisper_vad_speech_pad_ms"
+    )
+    _set_if_not_none(s, patch.whisper_parallel_tracks, "whisper_parallel_tracks")
+    _set_if_not_none(s, patch.stt_refine, "stt_refine")
+    _set_if_not_none(s, patch.stt_postprocess, "stt_postprocess")
+    _set_if_not_none(s, patch.whisper_language, "whisper_language")
+
+    # Sprechererkennung
+    _set_if_not_none(s, patch.diarization_engine, "diarization_engine")
+    _set_if_not_none(s, patch.speaker_match_threshold, "speaker_match_threshold")
+    _set_if_not_none(s, patch.speaker_word_alignment, "speaker_word_alignment")
+    _set_if_not_none(
+        s, patch.speaker_word_alignment_max_minutes, "speaker_word_alignment_max_minutes"
+    )
+    _set_if_not_none(
+        s, patch.language_multilingual_max_minutes, "language_multilingual_max_minutes"
+    )
+
+    # LLM
+    _set_if_not_none(s, patch.ollama_model, "ollama_model")
+    _set_if_not_none(s, patch.ollama_timeout_seconds, "ollama_timeout_seconds")
+    _set_if_not_none(s, patch.allow_remote_llm, "allow_remote_llm")
+
+    # Pipeline / Ressourcen
+    _set_if_not_none(
+        s, patch.pipeline_cpu_cores_reserved, "pipeline_cpu_cores_reserved"
+    )
+    _set_if_not_none(s, patch.pipeline_low_priority, "pipeline_low_priority")
+    _set_if_not_none(s, patch.max_upload_mb, "max_upload_mb")
+    _set_if_not_none(s, patch.max_chunk_mb, "max_chunk_mb")
+
+    return s, changed
+
+
+@router.patch("/settings")
+async def update_settings(
+    request: Request,
+    patch: SettingsPatch,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Einstellungen admin-seitig per PATCH ändern.
+
+    Geänderte Werte werden sofort im Speicher wirksam (für den laufenden Prozess).
+    Einstellungen, die ein Neuladen des Engines erfordern (Modell, Gerät), wirken
+    erst beim nächsten Transkriptions-Start.
+
+    Rückgabe listet die tatsächlich änderlichen Schlüssel auf.
+    """
+    ctx = context(request)
+    settings = ctx.settings
+
+    new_settings, changed = _apply_settings_patch(settings, patch)
+
+    # Settings-Objekt tauschen – das globale ``get_settings()`` liest dann die
+    # neuen Werte, solange der Prozess am Leben ist.
+    ctx.settings = new_settings
+
+    # Wenn sich device/compute_type geändert haben, merken wir uns das, damit
+    # die nächste Transkription das neue Modell/lädt. Das globale Cache in
+    # FasterWhisperStT wird beim nächsten Laden neu aufgebaut.
+    # Wir müssen den Engine-Cache nicht jetzt schon leeren – das passiert
+    # automatisch beim ersten Transkriptions-Aufruf nach der Änderung.
+
+    # Events protokollieren (session_id kann im Systemstatus-fehlenden Kontext None sein)
+    repo.add_event(
+        ctx.db,
+        ctx.session_id or "unknown",
+        f"Einstellungen geändert: {', '.join(changed) or 'keine'}.",
+        "info",
+    )
+
+    return {
+        "ok": True,
+        "changed": changed,
+        "message": "Einstellungen wurden aktualisiert. Einige Änderungen (Modell, Gerät) wirken beim nächsten Transkriptions-Start.",
     }
 
 
