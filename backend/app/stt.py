@@ -57,6 +57,9 @@ def cuda_available() -> bool:
 
     Fragt CTranslate2 (die Laufzeit von faster-whisper). Fehlt das Paket oder
     gibt es keinen Treiber, ist das Ergebnis ``False`` – kein Fehler.
+
+    Hinweis: Das prüft nur, ob der **Treiber** eine GPU meldet – nicht, ob die
+    CUDA-Bibliotheken (cuBLAS/cuDNN) vorhanden sind. Dafür :func:`cuda_usable`.
     """
     try:
         import ctranslate2
@@ -64,6 +67,29 @@ def cuda_available() -> bool:
         return int(ctranslate2.get_cuda_device_count()) > 0
     except Exception:  # noqa: BLE001 - fehlende GPU ist kein Fehlerfall
         return False
+
+
+def cuda_compute_types() -> tuple[str, ...]:
+    """Von CTranslate2 auf der GPU unterstützte Rechenarten (z. B. ``float16``).
+
+    Leer, wenn keine GPU **oder** die CUDA-Bibliotheken (cuBLAS/cuDNN) fehlen.
+    Anders als :func:`cuda_available` (nur Treiber) zeigt das, ob Whisper die
+    GPU wirklich nutzen kann – der häufigste Grund für einen CPU-Fallback,
+    obwohl „CUDA verfügbar“ gemeldet wird.
+    """
+    try:
+        import ctranslate2
+
+        values = ctranslate2.get_supported_compute_types("cuda")
+    except Exception:  # noqa: BLE001 - fehlende GPU/Bibliotheken sind kein Fehler
+        return ()
+    return tuple(sorted(str(value) for value in values))
+
+
+def cuda_usable() -> bool:
+    """Kann Whisper die GPU wirklich nutzen? (CUDA-Bibliotheken vorhanden)"""
+    return bool(cuda_compute_types())
+
 
 
 def normalize_model(value: str | None, default: str = "small") -> str:
@@ -305,6 +331,8 @@ def catalog(settings: Settings) -> dict[str, Any]:
         "compute_types": list(STT_COMPUTE_TYPES),
         "quality_modes": list(STT_QUALITY_MODES),
         "cuda_available": cuda_available(),
+        "cuda_compute_types": list(cuda_compute_types()),
+        "cuda_usable": cuda_usable(),
         "installed_models": installed_models(settings),
         "default": default.as_dict(),
         "default_label": describe(default),
@@ -319,6 +347,8 @@ __all__ = [
     "SttOptions",
     "catalog",
     "cuda_available",
+    "cuda_compute_types",
+    "cuda_usable",
     "describe",
     "installed_models",
     "normalize_compute_type",

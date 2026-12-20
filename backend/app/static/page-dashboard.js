@@ -8,6 +8,8 @@
   const storageBox = document.getElementById("dash-storage");
   const modelsBox = document.getElementById("dash-models");
   const eventsBox = document.getElementById("dash-events");
+  const hardwareBox = document.getElementById("dash-hardware");
+  const hardwareInfo = document.getElementById("dash-hardware-info");
   const refresh = document.getElementById("dash-refresh");
   if (!cards) return;
   let timer = null;
@@ -72,6 +74,77 @@
       events.forEach(function (event) {
         eventsBox.appendChild(S.el("li", { class: event.level || "info", text: (event.message || "") }));
       });
+    }
+  }
+
+  function meterRow(label, percent, valueText) {
+    const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+    const fill = S.el("div", { class: "rec-meter-fill" });
+    fill.style.width = pct + "%";
+    return S.el("div", { class: "rec-meter-row" },
+      S.el("span", { class: "muted", text: label }),
+      S.el("div", { class: "rec-meter" }, fill),
+      S.el("span", { text: valueText })
+    );
+  }
+
+  function renderHardware(data) {
+    if (!hardwareBox) return;
+    const gpu = (data && data.gpu) || {};
+    const tr = (data && data.transcription) || {};
+
+    const running = tr.effective_device === "cuda" ? S.t("settings.gpu_cuda") : S.t("settings.cpu");
+    const wanted = tr.wanted_device === "cuda" ? S.t("settings.gpu_cuda") : S.t("settings.cpu");
+    const cudaUsable = tr.cuda_usable ? S.t("settings.yes") : S.t("settings.no");
+
+    const trCard = S.el("div", { class: "status-card" },
+      S.el("strong", { text: S.t("dashboard.transcription") }),
+      S.el("span", { text: S.t("dashboard.running_on") + " " + running +
+        (tr.effective_compute ? " (" + tr.effective_compute + ")" : "") }),
+      S.el("div", { class: "muted", text: S.t("dashboard.wanted_device") + ": " + wanted +
+        " · " + S.t("dashboard.cuda_usable") + ": " + cudaUsable })
+    );
+    if (tr.cuda_available && !tr.cuda_usable) {
+      trCard.appendChild(S.el("div", { class: "error-line", text: S.t("dashboard.cuda_not_usable") }));
+    }
+    if (tr.fallback_reason) {
+      trCard.appendChild(S.el("div", { class: "muted",
+        text: S.t("dashboard.fallback_reason") + ": " + tr.fallback_reason }));
+    }
+
+    const gpuCard = S.el("div", { class: "status-card" });
+    if (gpu.available) {
+      gpuCard.appendChild(S.el("strong", { text: gpu.name || "GPU" }));
+      if (hardwareInfo) {
+        hardwareInfo.textContent = (gpu.count > 1 ? gpu.count + " × " : "") + (gpu.name || "");
+      }
+      gpuCard.appendChild(meterRow(S.t("dashboard.gpu_util"),
+        gpu.utilization_percent,
+        gpu.utilization_percent == null ? "–" : gpu.utilization_percent + " %"));
+      const usedPct = gpu.memory_total_mb
+        ? (100 * (gpu.memory_used_mb || 0)) / gpu.memory_total_mb : 0;
+      gpuCard.appendChild(meterRow(S.t("dashboard.gpu_memory"), usedPct,
+        fmtBytes((gpu.memory_used_mb || 0) * 1024 * 1024) + " / " +
+        fmtBytes((gpu.memory_total_mb || 0) * 1024 * 1024)));
+      if (gpu.temperature_c != null) {
+        gpuCard.appendChild(S.el("div", { class: "muted",
+          text: S.t("dashboard.gpu_temp") + ": " + gpu.temperature_c + " °C" }));
+      }
+    } else {
+      gpuCard.appendChild(S.el("strong", { text: "GPU" }));
+      gpuCard.appendChild(S.el("span", { text: S.t("dashboard.gpu_none") }));
+      if (hardwareInfo) hardwareInfo.textContent = "";
+    }
+
+    hardwareBox.replaceChildren(S.el("div", { class: "status-grid" }, trCard, gpuCard));
+  }
+
+  async function loadHardware() {
+    if (!hardwareBox) return;
+    try {
+      renderHardware(await S.api("/api/system/gpu"));
+    } catch (error) {
+      /* GPU-Werte sind optional – Fehler hier nicht störend anzeigen. */
     }
   }
 
@@ -213,6 +286,7 @@
     try {
       const data = await S.api("/api/dashboard");
       render(data);
+      renderHardware(data);
     } catch (error) {
       cards.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
     }
@@ -226,4 +300,6 @@
   });
   load();
   window.setInterval(tickElapsed, 1000);
+  // GPU-Auslastung/Speicher häufiger aktualisieren als den Gesamtüberblick.
+  window.setInterval(loadHardware, 2000);
 })();

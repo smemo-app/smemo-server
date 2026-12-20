@@ -153,6 +153,8 @@ def test_stt_options_catalog(client) -> None:
     assert "cpu" in data["devices"]
     assert "cuda" in data["devices"]
     assert isinstance(data["cuda_available"], bool)
+    assert isinstance(data["cuda_usable"], bool)
+    assert isinstance(data["cuda_compute_types"], list)
     assert data["default"]["model"]
     assert data["default_label"]
 

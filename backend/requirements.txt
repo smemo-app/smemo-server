@@ -25,3 +25,6 @@ faster-whisper>=1.0,<1.3
 # Datei-Pfad und andere Aufrufer.
 av>=11,<14
 sherpa-onnx>=1.10,<2.0
+# GPU-Auslastung/-Speicher fürs Dashboard über NVML (nur nötig bei GPU-Betrieb;
+# ohne GPU/GPU-Durchreichung wird der Wert einfach als „nicht verfügbar“ gemeldet).
+nvidia-ml-py>=12.0.0

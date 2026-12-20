@@ -66,6 +66,33 @@ def test_stt_falls_back_to_cpu_when_cuda_fails(
     assert "Fallback auf CPU" in engine.status().detail
 
 
+def test_cuda_compute_types_reports_gpu_support(monkeypatch) -> None:
+    """``cuda_compute_types`` spiegelt die GPU-Unterstützung von CTranslate2."""
+    from app import stt
+
+    monkeypatch.setitem(
+        sys.modules,
+        "ctranslate2",
+        SimpleNamespace(get_supported_compute_types=lambda device: {"float16", "int8"}),
+    )
+    assert stt.cuda_compute_types() == ("float16", "int8")
+    assert stt.cuda_usable() is True
+
+
+def test_cuda_compute_types_empty_without_libraries(monkeypatch) -> None:
+    """Fehlende cuBLAS/cuDNN -> keine GPU-Rechenarten (Whisper fällt auf CPU)."""
+    from app import stt
+
+    class Broken:
+        @staticmethod
+        def get_supported_compute_types(device: str) -> set[str]:
+            raise RuntimeError("libcudnn.so.9: cannot open shared object file")
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", Broken)
+    assert stt.cuda_compute_types() == ()
+    assert stt.cuda_usable() is False
+
+
 def test_system_info_reports_hardware(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
 
@@ -78,6 +105,10 @@ def test_system_info_reports_hardware(tmp_path: Path) -> None:
     assert "whisper_effective_device" in config
     assert "whisper_effective_compute_type" in config
     assert "cuda_available" in config
+    # Nutzbarkeit getrennt von „Treiber sieht GPU“ + Fallback-Grund.
+    assert "cuda_usable" in config
+    assert isinstance(config["cuda_compute_types"], list)
+    assert "whisper_fallback_reason" in config
 
 
 def test_settings_page_shows_hardware_hint(tmp_path: Path) -> None:
@@ -88,3 +119,124 @@ def test_settings_page_shows_hardware_hint(tmp_path: Path) -> None:
 
     assert page.status_code == 200
     assert 'id="hardware-hint"' in page.text
+
+
+def test_dashboard_page_shows_hardware_panel(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/dashboard")
+
+    assert page.status_code == 200
+    assert 'id="dash-hardware"' in page.text
+
+
+def test_system_gpu_endpoint_reports_gpu_and_transcription(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        data = client.get("/api/system/gpu").json()
+
+    assert "gpu" in data and "transcription" in data
+    # Ohne GPU im Testlauf: sauber „nicht verfügbar“ statt Fehler.
+    assert data["gpu"]["available"] is False
+    transcription = data["transcription"]
+    assert transcription["effective_device"] == "cpu"
+    assert "cuda_usable" in transcription
+    assert "fallback_reason" in transcription
+
+
+def test_dashboard_includes_gpu_and_transcription(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        data = client.get("/api/dashboard").json()
+
+    assert "gpu" in data
+    assert "transcription" in data
+    assert data["transcription"]["engine"] == "mock"
+
+
+def test_gpu_stats_without_gpu(monkeypatch) -> None:
+    from app import gpu
+
+    monkeypatch.setattr(gpu, "_load_nvml", lambda: None)
+    monkeypatch.setattr(gpu.shutil, "which", lambda name: None)
+
+    stats = gpu.gpu_stats()
+
+    assert stats["available"] is False
+    assert stats["utilization_percent"] is None
+
+
+def test_gpu_stats_uses_nvml(monkeypatch) -> None:
+    from app import gpu
+
+    class FakeMemory:
+        used = 3 * 1024 * 1024 * 1024
+        total = 12 * 1024 * 1024 * 1024
+
+    class FakeUtilization:
+        gpu = 42
+
+    class FakeNvml:
+        NVML_TEMPERATURE_GPU = 0
+
+        @staticmethod
+        def nvmlDeviceGetCount() -> int:
+            return 1
+
+        @staticmethod
+        def nvmlDeviceGetHandleByIndex(index: int) -> object:
+            return object()
+
+        @staticmethod
+        def nvmlDeviceGetName(handle: object) -> str:
+            return "NVIDIA Test"
+
+        @staticmethod
+        def nvmlDeviceGetUtilizationRates(handle: object) -> FakeUtilization:
+            return FakeUtilization()
+
+        @staticmethod
+        def nvmlDeviceGetMemoryInfo(handle: object) -> FakeMemory:
+            return FakeMemory()
+
+        @staticmethod
+        def nvmlDeviceGetTemperature(handle: object, kind: int) -> int:
+            return 61
+
+    monkeypatch.setattr(gpu, "_load_nvml", lambda: FakeNvml)
+
+    stats = gpu.gpu_stats()
+
+    assert stats["available"] is True
+    assert stats["source"] == "nvml"
+    assert stats["name"] == "NVIDIA Test"
+    assert stats["utilization_percent"] == 42
+    assert stats["memory_used_mb"] == 3072
+    assert stats["memory_total_mb"] == 12288
+    assert stats["temperature_c"] == 61
+
+
+def test_gpu_stats_falls_back_to_nvidia_smi(monkeypatch) -> None:
+    from app import gpu
+
+    class Result:
+        returncode = 0
+        stdout = "NVIDIA RTX 3060, 37, 2048, 12288, 55\n"
+        stderr = ""
+
+    monkeypatch.setattr(gpu, "_load_nvml", lambda: None)
+    monkeypatch.setattr(gpu.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(gpu.subprocess, "run", lambda *args, **kwargs: Result())
+
+    stats = gpu.gpu_stats()
+
+    assert stats["available"] is True
+    assert stats["source"] == "nvidia-smi"
+    assert stats["name"] == "NVIDIA RTX 3060"
+    assert stats["utilization_percent"] == 37
+    assert stats["memory_used_mb"] == 2048
+    assert stats["memory_total_mb"] == 12288
+    assert stats["temperature_c"] == 55

@@ -34,11 +34,15 @@ from ..auth import (
 from ..clientinfo import describe_client, ip_scope
 from ..config import __version__ as app_version
 from ..exporters import FORMATS
+from ..gpu import gpu_stats as _gpu_stats
 from ..llm import is_local_llm_url
 from ..logs import read_entries
 from ..ratelimit import RateLimiter
 from ..security import extract_session_token
 from ..stt import catalog as stt_catalog
+from ..stt import cuda_available as _stt_cuda_available
+from ..stt import cuda_compute_types as _stt_cuda_compute_types
+from ..stt import cuda_usable as _stt_cuda_usable
 from ..utils import utcnow, utcnow_iso
 from .deps import (
     AppContext,
@@ -70,12 +74,24 @@ def _stt_threads(engine: object, default: int) -> int:
 
 def _cuda_available() -> bool:
     """CUDA im Container nutzbar? (CTranslate2 zählt die Geräte)"""
-    try:
-        import ctranslate2
+    return _stt_cuda_available()
 
-        return int(ctranslate2.get_cuda_device_count()) > 0
-    except Exception:  # noqa: BLE001 - fehlendes Paket/Laufzeitproblem
-        return False
+
+def _transcription_status(ctx, settings) -> dict:
+    """Kurzstatus der Transkription (Gerät, CUDA-Nutzbarkeit, Fallback-Grund)."""
+    engine = ctx.engines.stt
+    return {
+        "engine": settings.stt_engine,
+        "wanted_device": settings.whisper_device,
+        "effective_device": getattr(engine, "effective_device", "")
+        or settings.whisper_device,
+        "effective_compute": getattr(engine, "effective_compute", "")
+        or settings.whisper_compute_type,
+        "cuda_available": _stt_cuda_available(),
+        "cuda_usable": _stt_cuda_usable(),
+        "cuda_compute_types": list(_stt_cuda_compute_types()),
+        "fallback_reason": str(getattr(engine, "fallback_reason", "") or ""),
+    }
 
 
 def _profile_count(request: Request, ctx: AppContext) -> int:
@@ -884,6 +900,21 @@ async def webauthn_delete(request: Request, identifier: str) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get("/system/gpu")
+async def system_gpu(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Live-Werte der NVIDIA-GPU (Auslastung/Speicher) + Transkriptions-Status.
+
+    Gedacht fürs Dashboard, das häufiger als der Gesamtüberblick abfragt.
+    """
+    ctx = context(request)
+    return {
+        "gpu": _gpu_stats(),
+        "transcription": _transcription_status(ctx, ctx.settings),
+    }
+
+
 @router.get("/system/info")
 async def system_info(
     request: Request, _admin: None = Depends(require_admin_in_multi_user)
@@ -932,6 +963,14 @@ async def system_info(
             )
             or settings.whisper_compute_type,
             "cuda_available": _cuda_available(),
+            # Nutzbarkeit unterscheidet „Treiber sieht GPU“ (cuda_available) von
+            # „cuBLAS/cuDNN vorhanden“ (cuda_usable) – Letzteres braucht Whisper.
+            "cuda_usable": _stt_cuda_usable(),
+            "cuda_compute_types": list(_stt_cuda_compute_types()),
+            # Grund eines Laufzeit-Fallbacks auf CPU (leer = kein Fallback).
+            "whisper_fallback_reason": str(
+                getattr(ctx.engines.stt, "fallback_reason", "") or ""
+            ),
             "whisper_language": settings.whisper_language or "auto",
             "diarization_engine": settings.diarization_engine,
             "speaker_match_threshold": settings.speaker_match_threshold,
@@ -1147,6 +1186,9 @@ async def dashboard(
         "worker": ctx.worker.describe(),
         "storage_bytes": storage,
         "models": models,
+        # Hardware/GPU live fürs Dashboard (Auslastung, Speicher, CUDA-Status).
+        "gpu": _gpu_stats(),
+        "transcription": _transcription_status(ctx, settings),
         "model_pull": {
             "status": pull.get("status"),
             "model": pull.get("model"),

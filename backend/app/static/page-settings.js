@@ -61,6 +61,12 @@
         if (cfg.whisper_device === "cuda" && running !== S.t("settings.gpu_cuda")) {
           text += S.t("settings.fallback_cpu");
         }
+        if (cfg.cuda_available && !cfg.cuda_usable) {
+          text += S.t("settings.cuda_missing_libs");
+        }
+        if (cfg.whisper_fallback_reason) {
+          text += S.t("settings.fallback_reason") + cfg.whisper_fallback_reason;
+        }
         hardwareHint.textContent = text;
       }
       const badge = document.getElementById("status-badge");

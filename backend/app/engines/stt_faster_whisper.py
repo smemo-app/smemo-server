@@ -97,6 +97,11 @@ class FasterWhisperSTT:
     def effective_compute(self) -> str:
         return self._effective_compute or resolve_options(self.settings).compute_type
 
+    @property
+    def fallback_reason(self) -> str:
+        """Grund, warum von CUDA auf CPU zurückgefallen wurde (leer = keiner)."""
+        return self._fallback_reason
+
     def status(self) -> EngineStatus:
         try:
             import faster_whisper  # noqa: F401
@@ -114,7 +119,7 @@ class FasterWhisperSTT:
             f"{self.cpu_threads()} Threads)"
         )
         if self._fallback_reason:
-            detail += " – GPU nicht verfügbar, Fallback auf CPU"
+            detail += f" – GPU nicht verfügbar, Fallback auf CPU ({self._fallback_reason})"
         return EngineStatus(self.name, True, detail, "stt")
 
     def cpu_threads(self, divisor: int = 1) -> int:
