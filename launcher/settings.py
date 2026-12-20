@@ -214,6 +214,51 @@ FIELDS: tuple[SettingField, ...] = (
         "",
         help="Eigene Anweisung an das LLM (leer = Standard).",
     ),
+    SettingField(
+        "stt_postprocess_speakers",
+        "Sprecher-Nachbearbeitung (KI)",
+        "Modelle",
+        "bool",
+        False,
+        help=(
+            "Nach der Sprecher-Erkennung Namen/Rollen bestimmen und gleiche Stimmen "
+            "zusammenführen. Kostet Zeit; benötigt ein erreichbares Modell."
+        ),
+    ),
+    SettingField(
+        "stt_postprocess_model",
+        "Nachbearbeitung: Modell",
+        "Modelle",
+        "text",
+        "",
+        help="LLM-Modell nur für die Nachbearbeitung (leer = Standard-Modell). Im Web-Admin-Panel als Liste wählbar.",
+    ),
+    SettingField(
+        "stt_postprocess_provider",
+        "Nachbearbeitung: Provider",
+        "Modelle",
+        "text",
+        "",
+        help="LLM-Provider nur für die Nachbearbeitung (leer = Standard-Provider).",
+    ),
+    SettingField(
+        "stt_postprocess_min_confidence",
+        "Nachbearbeitung: Auto-Übernahme ab (%)",
+        "Modelle",
+        "int",
+        80,
+        minimum=0,
+        maximum=100,
+        help="Ab dieser Sicherheit übernimmt die KI Vorschläge automatisch, sonst werden sie nur vorgeschlagen.",
+    ),
+    SettingField(
+        "stt_postprocess_speaker_prompt",
+        "Nachbearbeitung: Sprecher-Prompt",
+        "Modelle",
+        "text",
+        "",
+        help="Eigene Anweisung für die Sprecher-Nachbearbeitung (leer = Standard).",
+    ),
     # -- Sprecher ------------------------------------------------------------
     SettingField(
         "diarization_engine",

@@ -35,7 +35,7 @@ from ..stt import resolve_options
 from ..storage import Storage
 from ..utils import utcnow_iso
 from .analysis import AnalysisService
-from .postprocess import postprocess_segments
+from .postprocess import analyze_speakers_llm, postprocess_segments
 from .rag import RAGService
 from .speaker_groups import (
     ClusterDraft,
@@ -341,6 +341,11 @@ class PipelineRunner:
         mode = "word" if word_used else "fast"
         repo.delete_segments(self.db, session_id, variant=mode)
         repo.insert_segments(self.db, session_id, [{**row, "variant": mode} for row in rows])
+        repo.update_session(self.db, session_id, active_variant=mode)
+
+        if stt_options.postprocess_speakers and self.llm is not None:
+            await self._refine_speakers(session_id, stt_options, language=language or "")
+
         repo.update_session(
             self.db,
             session_id,
@@ -517,7 +522,9 @@ class PipelineRunner:
 
         if stt_options.postprocess and self.llm is not None:
             detected_language = language or (detected[0] if detected else "")
-            await self._postprocess_transcript(session_id, transcribed, detected_language)
+            await self._postprocess_transcript(
+                session_id, transcribed, detected_language, stt_options
+            )
 
         repo.update_session(
             self.db,
@@ -594,6 +601,14 @@ class PipelineRunner:
         # erhalten und ist per Umschalter weiterhin verfügbar.
         repo.delete_segments(self.db, session_id, variant=mode)
         repo.insert_segments(self.db, session_id, [{**row, "variant": mode} for row in rows])
+        # Aktive Variante vorab setzen, damit die KI-Nachbearbeitung die neuen
+        # Zeilen/Cluster liest (die Auswertung filtert nach ``active_variant``).
+        repo.update_session(self.db, session_id, active_variant=mode)
+
+        if stt_options.postprocess_speakers and self.llm is not None:
+            detected_language = language or (detected[0] if detected else "")
+            await self._refine_speakers(session_id, stt_options, language=detected_language)
+
         repo.update_session(
             self.db,
             session_id,
@@ -736,6 +751,7 @@ class PipelineRunner:
         session_id: str,
         transcribed: list[tuple[PreparedTrack, list[TranscriptSegment]]],
         language: str,
+        stt_options: Any,
     ) -> int:
         """Transkript per LLM nachbearbeiten (Zeichensetzung, offensichtliche Fehler).
 
@@ -749,13 +765,20 @@ class PipelineRunner:
             stage_message="Transkript wird nachbearbeitet (KI) ...",
             progress=68,
         )
+        model = getattr(stt_options, "postprocess_model", "") or ""
+        provider = getattr(stt_options, "postprocess_provider", "") or None
         changed = 0
         for _item, segments in transcribed:
             if not segments:
                 continue
             try:
                 changed += await postprocess_segments(
-                    self.llm, self.settings, segments, language=language or ""
+                    self.llm,
+                    self.settings,
+                    segments,
+                    language=language or "",
+                    model=model,
+                    provider=provider,
                 )
             except Exception as exc:  # noqa: BLE001 - Nachbearbeitung ist optional
                 logger.warning("KI-Nachbearbeitung fehlgeschlagen: %s", exc)
@@ -770,6 +793,161 @@ class PipelineRunner:
             "info",
         )
         return changed
+
+    async def _refine_speakers(
+        self, session_id: str, stt_options: Any, *, language: str
+    ) -> None:
+        """Sprecher per LLM prüfen: Namen/Rollen erkennen, Stimmen zusammenführen.
+
+        Sichere Vorschläge (ab ``postprocess_min_confidence`` Prozent) werden
+        sofort angewendet, unsichere nur als Vorschlag gespeichert. Fehler sind
+        nie fatal – das Transkript bleibt in jedem Fall erhalten.
+        """
+        if self.llm is None:
+            return
+        rows = repo.list_segments(self.db, session_id)
+        clusters = repo.list_clusters(self.db, session_id)
+        if not rows or not clusters:
+            return
+        repo.clear_speaker_suggestions(self.db, session_id)
+        repo.update_session(
+            self.db,
+            session_id,
+            stage_message="Sprecher/Namen werden geprüft (KI) ...",
+            progress=96,
+        )
+        try:
+            refinement = await analyze_speakers_llm(
+                self.llm,
+                self.settings,
+                rows=rows,
+                clusters=clusters,
+                language=language or "",
+                model=getattr(stt_options, "postprocess_model", "") or "",
+                provider=getattr(stt_options, "postprocess_provider", "") or None,
+                custom_prompt=self.settings.stt_postprocess_speaker_prompt,
+            )
+        except Exception as exc:  # noqa: BLE001 - Nachbearbeitung ist optional
+            logger.warning("Sprecher-Nachbearbeitung fehlgeschlagen: %s", exc)
+            return
+        if refinement.empty:
+            return
+
+        threshold = max(0, min(100, int(getattr(stt_options, "postprocess_min_confidence", 80))))
+        by_key = {str(cluster["cluster_key"]): cluster for cluster in clusters}
+        applied_names = suggested_names = applied_merges = suggested_merges = 0
+
+        # Namen/Rollen zuerst – Merges übernehmen später das Ziel-Label.
+        for item in refinement.speakers:
+            cluster = by_key.get(item["key"])
+            if cluster is None:
+                continue
+            confidence = int(round(float(item.get("confidence") or 0.0) * 100))
+            label = item["name"] or str(cluster.get("label") or item["key"])
+            if confidence >= threshold:
+                repo.update_cluster(
+                    self.db,
+                    cluster["id"],
+                    label=label,
+                    # Vorhandene Rolle behalten, wenn die KI keine liefert.
+                    role=item["role"] or str(cluster.get("role") or ""),
+                    profile_id=cluster.get("profile_id"),
+                )
+                applied_names += 1
+            else:
+                repo.set_cluster_suggestion(
+                    self.db,
+                    session_id,
+                    item["key"],
+                    label=label,
+                    role=item["role"],
+                    confidence=confidence,
+                )
+                suggested_names += 1
+
+        if refinement.merges:
+            for item in refinement.merges:
+                # Nach jeder Anwendung frisch laden: Ziel-/Quell-Stimmen können
+                # durch vorherige Merges verschwunden sein.
+                clusters = repo.list_clusters(self.db, session_id)
+                by_key = {str(cluster["cluster_key"]): cluster for cluster in clusters}
+                source = by_key.get(item["from"])
+                target = by_key.get(item["to"])
+                if source is None or target is None:
+                    continue
+                confidence = int(round(float(item.get("confidence") or 0.0) * 100))
+                if confidence >= threshold:
+                    repo.merge_clusters(
+                        self.db,
+                        session_id=session_id,
+                        source_key=item["from"],
+                        target_key=item["to"],
+                        target_label=repo.speaker_label(
+                            str(target.get("label") or item["to"]),
+                            str(target.get("role") or ""),
+                        ),
+                    )
+                    applied_merges += 1
+                else:
+                    repo.add_merge_suggestion(
+                        self.db,
+                        session_id,
+                        source_key=item["from"],
+                        target_key=item["to"],
+                        confidence=confidence,
+                    )
+                    suggested_merges += 1
+
+        if refinement.reassignments:
+            applied_reassign = suggested_reassign = 0
+            for item in refinement.reassignments:
+                clusters = repo.list_clusters(self.db, session_id)
+                by_key = {str(cluster["cluster_key"]): cluster for cluster in clusters}
+                target = by_key.get(item["to"])
+                segment = repo.get_segment(self.db, int(item["segment_id"]))
+                if target is None or segment is None or segment.get("session_id") != session_id:
+                    continue
+                confidence = int(round(float(item.get("confidence") or 0.0) * 100))
+                if confidence >= threshold:
+                    repo.update_segment_speaker(
+                        self.db,
+                        session_id=session_id,
+                        segment_id=int(item["segment_id"]),
+                        speaker_key=item["to"],
+                        speaker_label=repo.speaker_label(
+                            str(target.get("label") or item["to"]),
+                            str(target.get("role") or ""),
+                        ),
+                    )
+                    applied_reassign += 1
+                else:
+                    repo.add_segment_suggestion(
+                        self.db,
+                        session_id,
+                        segment_id=int(item["segment_id"]),
+                        target_key=item["to"],
+                        confidence=confidence,
+                    )
+                    suggested_reassign += 1
+        else:
+            applied_reassign = suggested_reassign = 0
+
+        parts: list[str] = []
+        if applied_names:
+            parts.append(f"{applied_names} Sprecher benannt")
+        if applied_merges:
+            parts.append(f"{applied_merges} Stimmen zusammengeführt")
+        if applied_reassign:
+            parts.append(f"{applied_reassign} Abschnitte umgeordnet")
+        suggested_total = suggested_names + suggested_merges + suggested_reassign
+        if suggested_total:
+            parts.append(f"{suggested_total} Vorschläge")
+        if parts:
+            repo.add_event(
+                self.db,
+                session_id,
+                "KI-Sprecher-Nachbearbeitung: " + ", ".join(parts) + ".",
+            )
 
     def _language_report(
         self,

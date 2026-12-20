@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS speaker_clusters (
     role            TEXT NOT NULL DEFAULT '',
     profile_id      TEXT,
     suggested_profile_id TEXT,
+    -- KI-Nachbearbeitung: Vorschlag für Name/Rolle, wenn nicht sicher genug.
+    suggested_label TEXT,
+    suggested_role  TEXT,
+    suggestion_confidence INTEGER,
     voice_sample_ms INTEGER,
     person_id       TEXT,
     embedding_path  TEXT,
@@ -102,6 +106,32 @@ CREATE TABLE IF NOT EXISTS speaker_clusters (
     duration_ms     INTEGER NOT NULL DEFAULT 0,
     UNIQUE(session_id, track_id, cluster_key)
 );
+
+-- KI-Vorschläge zum Zusammenführen zweier Stimmen (unterhalb der Schwelle).
+CREATE TABLE IF NOT EXISTS speaker_merge_suggestions (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    source_key  TEXT NOT NULL,
+    target_key  TEXT NOT NULL,
+    confidence  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    UNIQUE(session_id, source_key, target_key)
+);
+CREATE INDEX IF NOT EXISTS idx_merge_suggestions_session
+    ON speaker_merge_suggestions(session_id);
+
+-- KI-Vorschläge zur Umzuordnung einzelner Abschnitte ("wer sagt das?").
+CREATE TABLE IF NOT EXISTS segment_speaker_suggestions (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    segment_id  INTEGER NOT NULL,
+    target_key  TEXT NOT NULL,
+    confidence  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    UNIQUE(session_id, segment_id)
+);
+CREATE INDEX IF NOT EXISTS idx_segment_suggestions_session
+    ON segment_speaker_suggestions(session_id);
 
 CREATE TABLE IF NOT EXISTS voice_profiles (
     id             TEXT PRIMARY KEY,
@@ -663,6 +693,14 @@ class Database:
             self.execute("ALTER TABLE speaker_clusters ADD COLUMN suggested_profile_id TEXT")
         if cluster_columns and "voice_sample_ms" not in cluster_columns:
             self.execute("ALTER TABLE speaker_clusters ADD COLUMN voice_sample_ms INTEGER")
+        # KI-Nachbearbeitung: Vorschläge für Name/Rolle an Clustern nachrüsten.
+        for column, ddl in (
+            ("suggested_label", "TEXT"),
+            ("suggested_role", "TEXT"),
+            ("suggestion_confidence", "INTEGER"),
+        ):
+            if cluster_columns and column not in cluster_columns:
+                self.execute(f"ALTER TABLE speaker_clusters ADD COLUMN {column} {ddl}")
 
         # Roh-Upload-Pfad je Track (Plan 20: Dekodierung im Hintergrund) nachrüsten.
         track_columns = {row["name"] for row in self.query("PRAGMA table_info(tracks)")}

@@ -57,6 +57,34 @@ def resolve_config_file() -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def persist_config_values(values: dict[str, Any]) -> Path | None:
+    """Geänderte Einstellungen in die vorhandene ``config.json`` schreiben.
+
+    Die Werte werden mit dem bestehenden Inhalt zusammengeführt (Merge), damit
+    Kommentare/Reihenfolge-fremde Schlüssel erhalten bleiben. Existiert keine
+    ``config.json``, passiert nichts – dann bleiben die Werte nur im Speicher
+    (bzw. müssen über ``.env``/Launcher gesetzt werden).
+    """
+    target = resolve_config_file()
+    if target is None:
+        return None
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    payload.update({key: value for key, value in values.items() if value is not None})
+    try:
+        target.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+    except OSError as exc:
+        logger.warning("config.json konnte nicht geschrieben werden (%s): %s", target, exc)
+        return None
+    return target
+
+
 class JsonConfigSource(PydanticBaseSettingsSource):
     """Liest Einstellungen aus ``config.json`` (flache Schlüssel = Feldnamen).
 
@@ -287,6 +315,18 @@ class Settings(BaseSettings):
     stt_postprocess_batch_size: int = 20
     stt_postprocess_max_segments: int = 200
     stt_postprocess_prompt: str = ""
+    # KI-Nachbearbeitung der Sprecher: Namen/Rollen erkennen und gleiche Stimmen
+    # zusammenführen. Läuft nach der Sprecher-Erkennung (eigener Durchlauf).
+    stt_postprocess_speakers: bool = False
+    # Modell/Provider für die Nachbearbeitung (leer = Standard-Provider/-Modell).
+    # Das Modell wird im Web-Admin-Panel aus den bereits geladenen Modellen gewählt.
+    stt_postprocess_model: str = ""
+    stt_postprocess_provider: str = ""
+    # Ab dieser Sicherheit (Prozent) übernimmt die KI Vorschläge automatisch,
+    # darunter werden sie nur als Vorschlag gespeichert.
+    stt_postprocess_min_confidence: int = 80
+    # Eigene Anweisung für die Sprecher-Nachbearbeitung (leer = Standard).
+    stt_postprocess_speaker_prompt: str = ""
 
     # --- Sprechererkennung --------------------------------------------------
     diarization_engine: str = "sherpa_onnx"  # sherpa_onnx | none | mock

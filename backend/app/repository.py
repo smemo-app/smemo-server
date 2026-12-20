@@ -706,7 +706,8 @@ def update_cluster(
     if role is None:
         role = cluster["role"]
     db.execute(
-        "UPDATE speaker_clusters SET label = ?, role = ?, profile_id = ?, suggested_profile_id = NULL"
+        "UPDATE speaker_clusters SET label = ?, role = ?, profile_id = ?, suggested_profile_id = NULL,"
+        " suggested_label = NULL, suggested_role = NULL, suggestion_confidence = NULL"
         " WHERE session_id = ? AND cluster_key = ?",
         (
             _seal(db, "speaker_clusters", "label", label, owner_id=owner),
@@ -721,6 +722,8 @@ def update_cluster(
 def delete_clusters(db: Database, session_id: str) -> None:
     """Entfernt alle Sprecher-Cluster einer Session (vor Neuverarbeitung)."""
     db.execute("DELETE FROM speaker_clusters WHERE session_id = ?", (session_id,))
+    db.execute("DELETE FROM speaker_merge_suggestions WHERE session_id = ?", (session_id,))
+    db.execute("DELETE FROM segment_speaker_suggestions WHERE session_id = ?", (session_id,))
 
 
 def merge_clusters(
@@ -741,6 +744,16 @@ def merge_clusters(
         "DELETE FROM speaker_clusters WHERE session_id = ? AND cluster_key = ?",
         (session_id, source_key),
     )
+    # Vorschläge zum Zusammenführen dieser Stimmen sind damit erledigt.
+    db.execute(
+        "DELETE FROM speaker_merge_suggestions WHERE session_id = ?"
+        " AND (source_key IN (?, ?) OR target_key IN (?, ?))",
+        (session_id, source_key, target_key, source_key, target_key),
+    )
+    db.execute(
+        "DELETE FROM segment_speaker_suggestions WHERE session_id = ? AND target_key = ?",
+        (session_id, source_key),
+    )
     db.execute(
         "UPDATE speaker_clusters SET segment_count = ("
         "  SELECT COUNT(*) FROM segments g WHERE g.session_id = speaker_clusters.session_id"
@@ -752,6 +765,142 @@ def merge_clusters(
         ") WHERE session_id = ? AND cluster_key = ?",
         (session_id, target_key),
     )
+
+
+# --- KI-Vorschläge (Sprecher-Nachbearbeitung) -------------------------------
+def set_cluster_suggestion(
+    db: Database,
+    session_id: str,
+    cluster_key: str,
+    *,
+    label: str,
+    role: str,
+    confidence: int,
+) -> None:
+    """Vorschlag für Name/Rolle einer Stimme hinterlegen (nicht anwenden)."""
+    owner = session_owner(db, session_id)
+    db.execute(
+        "UPDATE speaker_clusters SET suggested_label = ?, suggested_role = ?,"
+        " suggestion_confidence = ? WHERE session_id = ? AND cluster_key = ?",
+        (
+            _seal(db, "speaker_clusters", "suggested_label", label, owner_id=owner),
+            _seal(db, "speaker_clusters", "suggested_role", role, owner_id=owner),
+            int(confidence),
+            session_id,
+            cluster_key,
+        ),
+    )
+
+
+def clear_speaker_suggestions(db: Database, session_id: str) -> None:
+    """Alle KI-Vorschläge einer Session entfernen (vor Neuberechnung)."""
+    db.execute(
+        "UPDATE speaker_clusters SET suggested_label = NULL, suggested_role = NULL,"
+        " suggestion_confidence = NULL WHERE session_id = ?",
+        (session_id,),
+    )
+    db.execute(
+        "DELETE FROM speaker_merge_suggestions WHERE session_id = ?", (session_id,)
+    )
+    db.execute(
+        "DELETE FROM segment_speaker_suggestions WHERE session_id = ?", (session_id,)
+    )
+
+
+def clear_cluster_suggestion(db: Database, session_id: str, cluster_key: str) -> None:
+    """Vorschlag (Name/Rolle) einer einzelnen Stimme verwerfen."""
+    db.execute(
+        "UPDATE speaker_clusters SET suggested_label = NULL, suggested_role = NULL,"
+        " suggestion_confidence = NULL WHERE session_id = ? AND cluster_key = ?",
+        (session_id, cluster_key),
+    )
+
+
+def add_merge_suggestion(
+    db: Database,
+    session_id: str,
+    *,
+    source_key: str,
+    target_key: str,
+    confidence: int,
+) -> None:
+    """Vorschlag zum Zusammenführen zweier Stimmen speichern (ersetzen)."""
+    db.execute(
+        "DELETE FROM speaker_merge_suggestions WHERE session_id = ? AND source_key = ?"
+        " AND target_key = ?",
+        (session_id, source_key, target_key),
+    )
+    db.execute(
+        "INSERT INTO speaker_merge_suggestions"
+        " (id, session_id, source_key, target_key, confidence, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (new_id(), session_id, source_key, target_key, int(confidence), utcnow_iso()),
+    )
+
+
+def list_merge_suggestions(db: Database, session_id: str) -> list[dict[str, Any]]:
+    return db.query(
+        "SELECT * FROM speaker_merge_suggestions WHERE session_id = ?"
+        " ORDER BY confidence DESC, created_at",
+        (session_id,),
+    )
+
+
+def delete_merge_suggestion(db: Database, session_id: str, suggestion_id: str) -> bool:
+    row = db.query_one(
+        "SELECT 1 AS ok FROM speaker_merge_suggestions WHERE id = ? AND session_id = ?",
+        (suggestion_id, session_id),
+    )
+    if row is None:
+        return False
+    db.execute(
+        "DELETE FROM speaker_merge_suggestions WHERE id = ? AND session_id = ?",
+        (suggestion_id, session_id),
+    )
+    return True
+
+
+def add_segment_suggestion(
+    db: Database,
+    session_id: str,
+    *,
+    segment_id: int,
+    target_key: str,
+    confidence: int,
+) -> None:
+    """Vorschlag speichern, einen Abschnitt einer anderen Stimme zuzuordnen."""
+    db.execute(
+        "DELETE FROM segment_speaker_suggestions WHERE session_id = ? AND segment_id = ?",
+        (session_id, int(segment_id)),
+    )
+    db.execute(
+        "INSERT INTO segment_speaker_suggestions"
+        " (id, session_id, segment_id, target_key, confidence, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (new_id(), session_id, int(segment_id), target_key, int(confidence), utcnow_iso()),
+    )
+
+
+def list_segment_suggestions(db: Database, session_id: str) -> list[dict[str, Any]]:
+    return db.query(
+        "SELECT * FROM segment_speaker_suggestions WHERE session_id = ?"
+        " ORDER BY confidence DESC, created_at",
+        (session_id,),
+    )
+
+
+def delete_segment_suggestion(db: Database, session_id: str, suggestion_id: str) -> bool:
+    row = db.query_one(
+        "SELECT 1 AS ok FROM segment_speaker_suggestions WHERE id = ? AND session_id = ?",
+        (suggestion_id, session_id),
+    )
+    if row is None:
+        return False
+    db.execute(
+        "DELETE FROM segment_speaker_suggestions WHERE id = ? AND session_id = ?",
+        (suggestion_id, session_id),
+    )
+    return True
 
 
 # --- Segmente: Sprecher pro Abschnitt korrigieren ---------------------------

@@ -381,6 +381,8 @@
   const STT_CONTROL_IDS = [
     "stt-quality", "stt-model", "stt-device", "stt-compute", "stt-beam",
     "stt-words", "stt-parallel", "stt-refine", "stt-postprocess",
+    "stt-postprocess-speakers", "stt-postprocess-provider", "stt-postprocess-model",
+    "stt-postprocess-confidence",
   ];
 
   function collectSessionStt() {
@@ -408,6 +410,17 @@
     if (refine && refine.checked) stt.refine = true;
     const postprocess = document.getElementById("stt-postprocess");
     if (postprocess && postprocess.checked) stt.postprocess = true;
+    const postprocessSpeakers = document.getElementById("stt-postprocess-speakers");
+    if (postprocessSpeakers && postprocessSpeakers.checked) stt.postprocess_speakers = true;
+    const postprocessProvider = value("stt-postprocess-provider");
+    if (postprocessProvider) stt.postprocess_provider = postprocessProvider;
+    const postprocessModel = value("stt-postprocess-model");
+    if (postprocessModel) stt.postprocess_model = postprocessModel;
+    const postprocessConfidence = value("stt-postprocess-confidence");
+    if (postprocessConfidence !== "" && postprocessConfidence != null) {
+      const number = Number(postprocessConfidence);
+      if (!Number.isNaN(number)) stt.postprocess_min_confidence = number;
+    }
     return stt;
   }
 
@@ -416,6 +429,15 @@
     const set = function (id, value) {
       const element = document.getElementById(id);
       if (element) element.value = value;
+    };
+    const setSelect = function (id, value) {
+      const element = document.getElementById(id);
+      if (!element) return;
+      const text = value || "";
+      if (text && !Array.from(element.options).some(function (option) { return option.value === text; })) {
+        element.appendChild(S.el("option", { value: text, text: text }));
+      }
+      element.value = text;
     };
     set("stt-quality", data.quality || "auto");
     set("stt-model", data.model || "auto");
@@ -430,6 +452,15 @@
     if (refine) refine.checked = !!data.refine;
     const postprocess = document.getElementById("stt-postprocess");
     if (postprocess) postprocess.checked = !!data.postprocess;
+    const postprocessSpeakers = document.getElementById("stt-postprocess-speakers");
+    if (postprocessSpeakers) postprocessSpeakers.checked = !!data.postprocess_speakers;
+    setSelect("stt-postprocess-provider", data.postprocess_provider || "");
+    setSelect("stt-postprocess-model", data.postprocess_model || "");
+    const confidence = document.getElementById("stt-postprocess-confidence");
+    if (confidence) {
+      confidence.value = data.postprocess_min_confidence != null
+        ? String(data.postprocess_min_confidence) : "";
+    }
   }
 
   STT_CONTROL_IDS.forEach(function (id) {
@@ -836,6 +867,142 @@
     });
   }
 
+  function confidenceBadge(value) {
+    const percent = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    return S.el("span", {
+      class: "badge",
+      text: S.t("session.ai_confidence") + " " + percent + "%",
+    });
+  }
+
+  // KI-Vorschläge (Name/Rolle + Zusammenführen) unterhalb der Sicherheitsschwelle.
+  function renderSuggestions(data) {
+    const panel = document.getElementById("ai-suggestions");
+    const container = document.getElementById("ai-suggestion-list");
+    if (!panel || !container) return;
+    const byKey = new Map(speakerIndex(data || {}).map(function (s) { return [s.key, s]; }));
+    const rows = [];
+    (data.clusters || []).forEach(function (cluster) {
+      const key = cluster.cluster_key;
+      if (!byKey.has(key)) return;
+      if (rows.some(function (row) { return row.kind === "name" && row.key === key; })) return;
+      if (!cluster.suggested_label && !cluster.suggested_role) return;
+      rows.push({
+        kind: "name", key: key, clusterId: cluster.id,
+        name: cluster.suggested_label || "", role: cluster.suggested_role || "",
+        confidence: cluster.suggestion_confidence, label: byKey.get(key).label || key,
+      });
+    });
+    (data.merge_suggestions || []).forEach(function (item) {
+      const source = byKey.get(item.source_key);
+      const target = byKey.get(item.target_key);
+      if (!source || !target) return;
+      rows.push({ kind: "merge", id: item.id, source: source, target: target, confidence: item.confidence });
+    });
+    const segmentsById = new Map((data.segments || []).map(function (s) { return [s.id, s]; }));
+    (data.segment_suggestions || []).forEach(function (item) {
+      const segment = segmentsById.get(item.segment_id);
+      const target = byKey.get(item.target_key);
+      if (!segment || !target) return;
+      rows.push({
+        kind: "segment", id: item.id, segment: segment, target: target,
+        confidence: item.confidence,
+      });
+    });
+    if (!rows.length) {
+      panel.classList.add("hidden");
+      container.replaceChildren();
+      return;
+    }
+    panel.classList.remove("hidden");
+    container.replaceChildren();
+    rows.forEach(function (row) {
+      let text;
+      let apply;
+      let dismiss;
+      if (row.kind === "name") {
+        text = row.label + " → " + (row.name || row.label) + (row.role ? " (" + row.role + ")" : "");
+        apply = S.el("button", {
+          class: "button primary", type: "button", text: S.t("session.ai_apply"),
+          onclick: async function () {
+            try {
+              await S.jsonPost("/api/sessions/" + sessionId + "/speakers/" + row.clusterId,
+                { label: row.name || row.label, role: row.role || null }, "PATCH");
+              S.toast(S.t("session.ai_applied"), "ok");
+              load();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        });
+        dismiss = S.el("button", {
+          class: "button ghost", type: "button", text: S.t("session.ai_dismiss"),
+          onclick: async function () {
+            try {
+              await S.api("/api/sessions/" + sessionId + "/speakers/" + row.clusterId + "/suggestion",
+                { method: "DELETE" });
+              S.toast(S.t("session.ai_dismissed"), "ok");
+              load();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        });
+      } else if (row.kind === "merge") {
+        text = row.source.label + " " + S.t("session.ai_suggestion_merge") + " " + row.target.label;
+        apply = S.el("button", {
+          class: "button primary", type: "button", text: S.t("session.ai_apply"),
+          onclick: async function () {
+            try {
+              await S.jsonPost("/api/sessions/" + sessionId + "/speakers/merge",
+                { source_cluster_id: row.source.clusterId, target_cluster_id: row.target.clusterId });
+              S.toast(S.t("session.merged"), "ok");
+              load();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        });
+        dismiss = S.el("button", {
+          class: "button ghost", type: "button", text: S.t("session.ai_dismiss"),
+          onclick: async function () {
+            try {
+              await S.api("/api/sessions/" + sessionId + "/speaker-merge-suggestions/" + row.id,
+                { method: "DELETE" });
+              S.toast(S.t("session.ai_dismissed"), "ok");
+              load();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        });
+      } else {
+        const snippet = String(row.segment.text || "").slice(0, 60);
+        text = S.t("session.ai_reassign") + ": „" + snippet + "“ → " + row.target.label;
+        apply = S.el("button", {
+          class: "button primary", type: "button", text: S.t("session.ai_apply"),
+          onclick: async function () {
+            try {
+              await S.jsonPost("/api/sessions/" + sessionId + "/segments/" + row.segment.id,
+                { cluster_id: row.target.clusterId }, "PATCH");
+              S.toast(S.t("session.ai_reassigned"), "ok");
+              load();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        });
+        dismiss = S.el("button", {
+          class: "button ghost", type: "button", text: S.t("session.ai_dismiss"),
+          onclick: async function () {
+            try {
+              await S.api("/api/sessions/" + sessionId + "/segment-suggestions/" + row.id,
+                { method: "DELETE" });
+              S.toast(S.t("session.ai_dismissed"), "ok");
+              load();
+            } catch (error) { S.toast(error.message, "error"); }
+          },
+        });
+      }
+      container.appendChild(S.el("div", { class: "ai-suggestion" },
+        S.el("span", { text: text }),
+        confidenceBadge(row.confidence),
+        apply,
+        dismiss
+      ));
+    });
+  }
+
   function segmentMatches(segment) {
     if (!transcriptQuery) return true;
     const haystack = ((segment.text || "") + " " + (segment.speaker_label || "")).toLowerCase();
@@ -1197,6 +1364,55 @@
     if (fallback) modelSelect.value = fallback;
   }
 
+  // Modell/Provider für die KI-Nachbearbeitung (Debug) aus den geladenen Modellen.
+  function fillPostprocessModels(providerSelect, modelSelect, providers, providerName, selected) {
+    modelSelect.replaceChildren(
+      S.el("option", { value: "", text: S.t("stt.postprocess_standard") })
+    );
+    const provider = providers.find(function (item) { return item.name === providerName; });
+    ((provider && provider.models) || []).forEach(function (model) {
+      modelSelect.appendChild(S.el("option", {
+        value: model.id,
+        text: model.id + (model.installed === false ? " · " + S.t("settings.suggestion_not_installed") : ""),
+      }));
+    });
+    if (selected && !Array.from(modelSelect.options).some(function (o) { return o.value === selected; })) {
+      modelSelect.appendChild(S.el("option", { value: selected, text: selected }));
+    }
+    modelSelect.value = selected || "";
+  }
+
+  async function loadPostprocessModels() {
+    const providerSelect = document.getElementById("stt-postprocess-provider");
+    const modelSelect = document.getElementById("stt-postprocess-model");
+    if (!providerSelect || !modelSelect) return;
+    try {
+      const data = await S.api("/api/llm/providers");
+      const providers = data.providers || [];
+      providerSelect.replaceChildren(
+        S.el("option", { value: "", text: S.t("stt.postprocess_standard") })
+      );
+      providers.forEach(function (provider) {
+        providerSelect.appendChild(S.el("option", {
+          value: provider.name,
+          text: provider.name + " (" + provider.type + ")"
+            + (provider.available ? "" : " – " + S.t("settings.offline")),
+        }));
+      });
+      const preferred = data.default_provider || "";
+      providerSelect.value = preferred;
+      fillPostprocessModels(providerSelect, modelSelect, providers, preferred, "");
+      providerSelect.addEventListener("change", function () {
+        fillPostprocessModels(providerSelect, modelSelect, providers, providerSelect.value, "");
+      });
+      if (!sttTouched && lastData && lastData.stt) {
+        applySessionStt(lastData.stt.configured || {});
+      }
+    } catch (error) {
+      /* Auswahl ist optional */
+    }
+  }
+
   async function loadPrompts() {
     if (promptsLoaded) return;
     try {
@@ -1246,6 +1462,7 @@
       lastData = data;
       renderMeta(data);
       renderSpeakers(data);
+      renderSuggestions(data);
       renderTranscript(data);
       renderAnalyses(data);
       loadEvents();
@@ -1698,6 +1915,7 @@
 
   loadProviders();
   loadPrompts();
+  loadPostprocessModels();
   load();
 })();
 

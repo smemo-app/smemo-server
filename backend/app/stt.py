@@ -152,6 +152,13 @@ class SttOptions:
     refine: bool = False
     #: Transkript nach der Erkennung per LLM nachbearbeiten (Zeichensetzung …).
     postprocess: bool = False
+    #: Sprecher per LLM nachbearbeiten (Namen/Rollen erkennen, Stimmen zusammenführen).
+    postprocess_speakers: bool = False
+    #: Modell/Provider der Nachbearbeitung (leer = Standard-Provider/-Modell).
+    postprocess_model: str = ""
+    postprocess_provider: str = ""
+    #: Sicherheit (Prozent) ab der Vorschläge automatisch übernommen werden.
+    postprocess_min_confidence: int = 80
     #: ``True``, wenn die Werte nicht aus einer expliziten Nutzer-Vorgabe kamen.
     automatic: bool = True
 
@@ -212,6 +219,10 @@ def parse_overrides(raw: Any) -> dict[str, Any]:
         "parallel_tracks",
         "refine",
         "postprocess",
+        "postprocess_speakers",
+        "postprocess_model",
+        "postprocess_provider",
+        "postprocess_min_confidence",
     }
     return {
         key: value
@@ -276,6 +287,21 @@ def resolve_options(settings: Settings, overrides: Any = None) -> SttOptions:
     )
     refine = _as_bool(raw.get("refine"), bool(settings.stt_refine))
     postprocess = _as_bool(raw.get("postprocess"), bool(settings.stt_postprocess))
+    postprocess_speakers = _as_bool(
+        raw.get("postprocess_speakers"), bool(settings.stt_postprocess_speakers)
+    )
+    postprocess_model = str(
+        raw.get("postprocess_model", settings.stt_postprocess_model) or ""
+    ).strip()
+    postprocess_provider = str(
+        raw.get("postprocess_provider", settings.stt_postprocess_provider) or ""
+    ).strip()
+    postprocess_min_confidence = _as_int(
+        raw.get("postprocess_min_confidence", settings.stt_postprocess_min_confidence),
+        settings.stt_postprocess_min_confidence,
+        minimum=0,
+        maximum=100,
+    )
 
     return SttOptions(
         model=model,
@@ -290,6 +316,10 @@ def resolve_options(settings: Settings, overrides: Any = None) -> SttOptions:
         parallel_tracks=parallel,
         refine=refine,
         postprocess=postprocess,
+        postprocess_speakers=postprocess_speakers,
+        postprocess_model=postprocess_model,
+        postprocess_provider=postprocess_provider,
+        postprocess_min_confidence=postprocess_min_confidence,
         automatic=automatic,
     )
 
@@ -307,6 +337,8 @@ def describe(options: SttOptions) -> str:
         parts.append("2. Durchgang")
     if options.postprocess:
         parts.append("KI-Nachbearbeitung")
+    if options.postprocess_speakers:
+        parts.append("Sprecher-Nachbearbeitung")
     if options.automatic:
         parts.append("auto")
     return " · ".join(parts)

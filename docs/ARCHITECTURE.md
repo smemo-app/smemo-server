@@ -184,6 +184,16 @@ Local-Only-Guard: Remote-URLs nur mit `SMEMO_ALLOW_REMOTE_LLM=true`.
    * `PATCH /api/sessions/{id}/segments/{segment_id}` → einzelnen Abschnitt einer
      anderen Person zuordnen
    * `POST /api/sessions/{id}/speakers/merge` → zwei Sprecher zu einer Person machen
+8. **KI-Sprecher-Nachbearbeitung** (`stt_postprocess_speakers`, eigener Durchlauf nach
+   der Sprecher-Erkennung): ein LLM (`stt_postprocess_model`/`-provider`, leer =
+   Standard) liest das nummerierte, gelabelte Transkript und liefert JSON mit Namen,
+   Rollen, zusammengehörigen Stimmen und offensichtlich falsch zugeordneten
+   Abschnitten (`reassign`). Vorschläge ab `stt_postprocess_min_confidence` (Prozent)
+   werden automatisch übernommen (`update_cluster` / `merge_clusters` /
+   `update_segment_speaker`), unsichere als Vorschlag gespeichert
+   (`speaker_clusters.suggested_label`/`suggested_role`, `speaker_merge_suggestions`,
+   `segment_speaker_suggestions`) und im Web angezeigt. Die Text-Korrektur
+   (`stt_postprocess`) bleibt ein separater Durchlauf davor.
 
 ### Varianten (schnell vs. wort-genau)
 

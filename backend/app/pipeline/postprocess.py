@@ -11,8 +11,10 @@ nach Modell/Provider deutlich Zeit kostet.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+from dataclasses import dataclass, field
 
 from ..config import Settings
 from ..engines.base import TranscriptSegment
@@ -28,7 +30,41 @@ SYSTEM_PROMPT = (
     "Reihenfolge, im Format 'N| Text' – ohne Kommentare oder Erklärungen."
 )
 
+SPEAKER_SYSTEM_PROMPT = (
+    "Du hilfst, ein Gesprächstranskript zu verstehen. Du bekommst Abschnitte im "
+    "Format '[Nummer] Schlüssel: Text' (Schlüssel wie S1, S2 …) und eine Liste der "
+    "Sprecher-Schlüssel. Bestimme – ausschliesslich aus dem Inhalt – möglichst:\n"
+    "- den Namen einer Person, wenn sie im Gespräch genannt oder angesprochen wird,\n"
+    "- ihre Rolle im Gespräch (z. B. 'Kurs Teilnehmerin', 'Kursleitung', 'Moderation'),\n"
+    "- ob zwei Schlüssel dieselbe Person sind (gleiche Stimme/Person) und "
+    "zusammengeführt werden sollten,\n"
+    "- ob ein einzelner Abschnitt offensichtlich der falschen Person zugeordnet ist "
+    "(z. B. wenn jemand direkt angesprochen wird) und einem anderen Schlüssel gehört.\n"
+    "Erfinde keine Namen und ändere niemals den Text. Gib zu jedem Vorschlag eine "
+    "Sicherheit zwischen 0 und 1 an (confidence). Antworte ausschliesslich mit "
+    "einem JSON-Objekt, ohne Erklärungen, im Format:\n"
+    '{"speakers":[{"key":"S1","name":"Sophie","role":"Kurs Teilnehmerin",'
+    '"confidence":0.9}],"merges":[{"from":"S5","to":"S1","confidence":0.8}],'
+    '"reassign":[{"line":12,"to":"S2","confidence":0.85}]}\n'
+    "Lass Felder weg, wenn du unsicher bist; 'name' darf leer bleiben, wenn nur "
+    "die Rolle klar ist."
+)
+
 _LINE = re.compile(r"^\s*(\d+)\s*[|.):\-]\s?(.*)$")
+
+
+def _remote_blocked(
+    llm: LLMRouter, settings: Settings, provider: str | None
+) -> bool:
+    """Remote-LLM nur mit ausdrücklicher Freigabe (Transkripte bleiben lokal)."""
+    info = llm.info(provider)
+    if not info.url:
+        return False
+    allowed, reason = is_local_llm_url(info.url, allow_remote=settings.allow_remote_llm)
+    if not allowed:
+        logger.warning("KI-Nachbearbeitung übersprungen: %s", reason)
+        return True
+    return False
 
 
 def _build_prompt(batch: list[tuple[int, str]], custom: str) -> str:
@@ -56,12 +92,15 @@ async def postprocess_segments(
     segments: list[TranscriptSegment],
     *,
     language: str = "",
+    model: str = "",
+    provider: str | None = None,
 ) -> int:
     """Transkript-Segmente per LLM nachbearbeiten. Rückgabe: geänderte Anzahl.
 
     Es werden nur Segmente mit Text und höchstens ``stt_postprocess_max_segments``
     verarbeitet (Schutz vor Endlosläufen bei sehr langen Aufnahmen). Fehler sind
-    nie fatal – im Zweifel bleibt der Originaltext stehen.
+    nie fatal – im Zweifel bleibt der Originaltext stehen. ``model``/``provider``
+    erlauben ein eigenes Modell nur für die Nachbearbeitung (leer = Standard).
     """
     limit = max(1, int(settings.stt_postprocess_max_segments))
     targets = [
@@ -72,18 +111,11 @@ async def postprocess_segments(
     if not targets:
         return 0
 
-    # Remote-LLM nur mit ausdrücklicher Freigabe (Transkripte verlassen sonst den Rechner).
-    info = llm.info(None)
-    if info.url:
-        allowed, reason = is_local_llm_url(
-            info.url, allow_remote=settings.allow_remote_llm
-        )
-        if not allowed:
-            logger.warning("KI-Nachbearbeitung übersprungen: %s", reason)
-            return 0
+    if _remote_blocked(llm, settings, provider):
+        return 0
 
     batch_size = max(1, int(settings.stt_postprocess_batch_size))
-    model = llm.default_model(None) or None
+    resolved_model = (model or "").strip() or llm.default_model(provider) or None
     language_hint = (
         f"\nDie Sprache ist: {language}." if language else ""
     )
@@ -100,7 +132,8 @@ async def postprocess_segments(
                     ChatMessage(role="system", content=system),
                     ChatMessage(role="user", content=prompt),
                 ],
-                model=model,
+                provider=provider,
+                model=resolved_model,
             )
         except LLMError as exc:
             logger.warning("KI-Nachbearbeitung fehlgeschlagen: %s", exc)
@@ -120,4 +153,210 @@ async def postprocess_segments(
     return changed
 
 
-__all__ = ["SYSTEM_PROMPT", "postprocess_segments"]
+# --- Sprecher-Nachbearbeitung (wer sagt was, Namen, Rollen, Zusammenführen) --
+
+@dataclass(slots=True)
+class SpeakerRefinement:
+    """Ergebnis der Sprecher-Nachbearbeitung (noch nicht angewendet)."""
+
+    speakers: list[dict] = field(default_factory=list)
+    merges: list[dict] = field(default_factory=list)
+    reassignments: list[dict] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not self.speakers and not self.merges and not self.reassignments
+
+
+def _extract_json(text: str) -> dict:
+    """Erstes JSON-Objekt aus einer Antwort holen (tolerant gegen Code-Fences)."""
+    raw = (text or "").strip()
+    if not raw:
+        return {}
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-zA-Z0-9]*\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw).strip()
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return {}
+    try:
+        parsed = json.loads(raw[start : end + 1])
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _clamp_confidence(value: object) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    if number > 1.0 and number <= 100.0:  # Modelle liefern teils Prozent.
+        number /= 100.0
+    return max(0.0, min(1.0, number))
+
+
+def parse_refinement(
+    response: str, valid_keys: set[str], line_count: int = 0
+) -> SpeakerRefinement:
+    """LLM-Antwort in ein sauberes :class:`SpeakerRefinement` wandeln."""
+    payload = _extract_json(response)
+    result = SpeakerRefinement()
+    speakers = payload.get("speakers")
+    if isinstance(speakers, list):
+        for entry in speakers:
+            if not isinstance(entry, dict):
+                continue
+            key = str(entry.get("key") or "").strip().upper()
+            if key not in valid_keys:
+                continue
+            name = str(entry.get("name") or "").strip()[:80]
+            role = str(entry.get("role") or "").strip()[:80]
+            if not name and not role:
+                continue
+            result.speakers.append(
+                {
+                    "key": key,
+                    "name": name,
+                    "role": role,
+                    "confidence": _clamp_confidence(entry.get("confidence")),
+                }
+            )
+    merges = payload.get("merges")
+    if isinstance(merges, list):
+        for entry in merges:
+            if not isinstance(entry, dict):
+                continue
+            source = str(entry.get("from") or entry.get("source") or "").strip().upper()
+            target = str(entry.get("to") or entry.get("target") or "").strip().upper()
+            if source not in valid_keys or target not in valid_keys or source == target:
+                continue
+            result.merges.append(
+                {
+                    "from": source,
+                    "to": target,
+                    "confidence": _clamp_confidence(entry.get("confidence")),
+                }
+            )
+    reassign = payload.get("reassign")
+    if isinstance(reassign, list) and line_count > 0:
+        for entry in reassign:
+            if not isinstance(entry, dict):
+                continue
+            target = str(entry.get("to") or entry.get("key") or "").strip().upper()
+            try:
+                line = int(entry.get("line") or entry.get("index") or 0)
+            except (TypeError, ValueError):
+                continue
+            if target not in valid_keys or not 1 <= line <= line_count:
+                continue
+            result.reassignments.append(
+                {
+                    "line": line,
+                    "to": target,
+                    "confidence": _clamp_confidence(entry.get("confidence")),
+                }
+            )
+    return result
+
+
+def _build_speaker_prompt(
+    rows: list[dict], clusters: list[dict], *, limit: int, max_chars: int
+) -> tuple[str, list[dict]]:
+    keys: list[str] = []
+    for cluster in clusters:
+        key = str(cluster.get("cluster_key") or "").strip().upper()
+        if key and key not in keys:
+            keys.append(key)
+    lines: list[str] = []
+    used_rows: list[dict] = []
+    used = 0
+    for row in rows:
+        text = str(row.get("text") or "").strip()
+        key = str(row.get("speaker_key") or "").strip().upper()
+        if not text or not key:
+            continue
+        if len(lines) >= limit or used + len(text) > max_chars:
+            break
+        lines.append(f"[{len(lines) + 1}] {key}: {text}")
+        used_rows.append(row)
+        used += len(text)
+    header = "Sprecher-Schlüssel: " + ", ".join(keys)
+    return header + "\n\n" + "\n".join(lines), used_rows
+
+
+async def analyze_speakers_llm(
+    llm: LLMRouter,
+    settings: Settings,
+    *,
+    rows: list[dict],
+    clusters: list[dict],
+    language: str = "",
+    model: str = "",
+    provider: str | None = None,
+    custom_prompt: str = "",
+) -> SpeakerRefinement:
+    """Transkript per LLM auf Namen/Rollen/zusammengehörige Stimmen prüfen.
+
+    Rein lesend: das Ergebnis wird **nicht** angewendet. Fehler sind nie fatal.
+    """
+    valid_keys = {
+        str(cluster.get("cluster_key") or "").strip().upper()
+        for cluster in clusters
+        if str(cluster.get("cluster_key") or "").strip()
+    }
+    if not valid_keys or not rows:
+        return SpeakerRefinement()
+    if _remote_blocked(llm, settings, provider):
+        return SpeakerRefinement()
+
+    prompt, used_rows = _build_speaker_prompt(
+        rows,
+        clusters,
+        limit=max(1, int(settings.stt_postprocess_max_segments)),
+        max_chars=max(1000, int(settings.transcript_max_chars)),
+    )
+    if custom_prompt.strip():
+        prompt = custom_prompt.strip() + "\n\n" + prompt
+    language_hint = f"\nDie Sprache ist: {language}." if language else ""
+    system = SPEAKER_SYSTEM_PROMPT + language_hint
+    resolved_model = (model or "").strip() or llm.default_model(provider) or None
+    try:
+        response = await llm.chat(
+            [
+                ChatMessage(role="system", content=system),
+                ChatMessage(role="user", content=prompt),
+            ],
+            provider=provider,
+            model=resolved_model,
+        )
+    except LLMError as exc:
+        logger.warning("Sprecher-Nachbearbeitung fehlgeschlagen: %s", exc)
+        return SpeakerRefinement()
+    except Exception as exc:  # noqa: BLE001 - Nachbearbeitung ist optional
+        logger.warning("Sprecher-Nachbearbeitung fehlgeschlagen (%s)", type(exc).__name__)
+        return SpeakerRefinement()
+    result = parse_refinement(response, valid_keys, len(used_rows))
+    # Zeilennummern der Antwort auf konkrete Segment-IDs abbilden.
+    mapped: list[dict] = []
+    for item in result.reassignments:
+        row = used_rows[item["line"] - 1]
+        segment_id = row.get("id")
+        if segment_id is None:
+            continue
+        mapped.append(
+            {"segment_id": segment_id, "to": item["to"], "confidence": item["confidence"]}
+        )
+    result.reassignments = mapped
+    return result
+
+
+__all__ = [
+    "SPEAKER_SYSTEM_PROMPT",
+    "SYSTEM_PROMPT",
+    "SpeakerRefinement",
+    "analyze_speakers_llm",
+    "parse_refinement",
+    "postprocess_segments",
+]

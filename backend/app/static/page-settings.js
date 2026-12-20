@@ -506,8 +506,97 @@
     } catch (error) { S.toast(error.message, "error"); }
   });
 
+  // -- KI-Nachbearbeitung (Modell/Provider aus den geladenen Modellen) -------
+  let ppProviders = [];
+  let ppDefaultProvider = "";
+
+  function renderPostprocessModels(providerName, selected) {
+    const modelSelect = document.getElementById("postprocess-model");
+    if (!modelSelect) return;
+    modelSelect.replaceChildren(
+      S.el("option", { value: "", text: S.t("settings.postprocess_standard") })
+    );
+    const provider = ppProviders.find(function (item) { return item.name === providerName; });
+    ((provider && provider.models) || []).forEach(function (model) {
+      modelSelect.appendChild(S.el("option", {
+        value: model.id,
+        text: model.id + (model.installed === false ? S.t("settings.suggestion_not_installed") : ""),
+      }));
+    });
+    const present = Array.from(modelSelect.options).some(function (option) {
+      return option.value === selected;
+    });
+    if (selected && !present) {
+      modelSelect.appendChild(S.el("option", { value: selected, text: selected }));
+    }
+    modelSelect.value = selected || "";
+  }
+
+  async function loadPostprocess() {
+    const providerSelect = document.getElementById("postprocess-provider");
+    if (!providerSelect) return;
+    try {
+      const data = await S.api("/api/llm/providers");
+      const info = await S.api("/api/system/info");
+      ppProviders = data.providers || [];
+      ppDefaultProvider = data.default_provider || "";
+      providerSelect.replaceChildren(
+        S.el("option", { value: "", text: S.t("settings.postprocess_standard") })
+      );
+      ppProviders.forEach(function (provider) {
+        providerSelect.appendChild(S.el("option", {
+          value: provider.name,
+          text: provider.name + " (" + provider.type + ")"
+            + (provider.available ? "" : " – " + S.t("settings.offline")),
+        }));
+      });
+      const cfg = info.config || {};
+      const textBox = document.getElementById("postprocess-text");
+      if (textBox) textBox.checked = !!cfg.stt_postprocess;
+      const speakersBox = document.getElementById("postprocess-speakers");
+      if (speakersBox) speakersBox.checked = !!cfg.stt_postprocess_speakers;
+      const confidenceBox = document.getElementById("postprocess-confidence");
+      if (confidenceBox) {
+        const value = cfg.stt_postprocess_min_confidence;
+        confidenceBox.value = String(value == null ? 80 : value);
+      }
+      const providerValue = cfg.stt_postprocess_provider || ppDefaultProvider || "";
+      providerSelect.value = providerValue;
+      renderPostprocessModels(providerValue, cfg.stt_postprocess_model || "");
+    } catch (error) {
+      /* Abschnitt ist optional (z. B. ohne Adminrechte im Token-Betrieb). */
+    }
+  }
+
+  const postprocessForm = document.getElementById("postprocess-form");
+  if (postprocessForm) {
+    document.getElementById("postprocess-provider").addEventListener("change", function () {
+      renderPostprocessModels(this.value, "");
+    });
+    postprocessForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const payload = {
+        stt_postprocess: document.getElementById("postprocess-text").checked,
+        stt_postprocess_speakers: document.getElementById("postprocess-speakers").checked,
+        stt_postprocess_min_confidence: Number(
+          document.getElementById("postprocess-confidence").value || 80
+        ),
+        stt_postprocess_provider: document.getElementById("postprocess-provider").value,
+        stt_postprocess_model: document.getElementById("postprocess-model").value,
+      };
+      try {
+        await S.jsonPost("/api/settings", payload, "PATCH");
+        S.toast(S.t("settings.postprocess_saved"), "ok");
+        loadPostprocess();
+      } catch (error) {
+        S.toast(error.message, "error");
+      }
+    });
+  }
+
   loadInfo();
   loadStt();
+  loadPostprocess();
   loadProviders();
   loadProfiles();
   loadPrompts();

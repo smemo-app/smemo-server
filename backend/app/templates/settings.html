@@ -26,6 +26,38 @@
 </section>
 
 <section class="panel">
+  <h2>{{ t("settings.postprocess_title") }}</h2>
+  <p class="muted">{{ t("settings.postprocess_hint") }}</p>
+  <form id="postprocess-form" class="form">
+    <div class="grid-3">
+      <label class="checkbox-label">
+        <input type="checkbox" id="postprocess-text" />
+        {{ t("settings.postprocess_text") }}
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" id="postprocess-speakers" />
+        {{ t("settings.postprocess_speakers") }}
+      </label>
+      <label>{{ t("settings.postprocess_confidence") }}
+        <input type="number" id="postprocess-confidence" min="0" max="100" step="1" value="80" />
+      </label>
+      <label>{{ t("settings.postprocess_provider") }}
+        <select id="postprocess-provider">
+          <option value="">{{ t("settings.postprocess_standard") }}</option>
+        </select>
+      </label>
+      <label>{{ t("settings.postprocess_model") }}
+        <select id="postprocess-model">
+          <option value="">{{ t("settings.postprocess_standard") }}</option>
+        </select>
+      </label>
+    </div>
+    <button type="submit" class="button primary" id="postprocess-button">{{ t("settings.postprocess_save") }}</button>
+    <span class="muted" id="postprocess-status"></span>
+  </form>
+</section>
+
+<section class="panel">
   <h2>{{ t("settings.download_title") }}</h2>
   <p class="muted">
     {{ t("settings.download_hint") | safe }}

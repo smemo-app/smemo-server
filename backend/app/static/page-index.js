@@ -166,6 +166,17 @@
     if (refine && refine.checked) stt.refine = true;
     const postprocess = document.getElementById("stt-postprocess");
     if (postprocess && postprocess.checked) stt.postprocess = true;
+    const postprocessSpeakers = document.getElementById("stt-postprocess-speakers");
+    if (postprocessSpeakers && postprocessSpeakers.checked) stt.postprocess_speakers = true;
+    const postprocessProvider = value("stt-postprocess-provider");
+    if (postprocessProvider) stt.postprocess_provider = postprocessProvider;
+    const postprocessModel = value("stt-postprocess-model");
+    if (postprocessModel) stt.postprocess_model = postprocessModel;
+    const postprocessConfidence = value("stt-postprocess-confidence");
+    if (postprocessConfidence !== "" && postprocessConfidence != null) {
+      const number = Number(postprocessConfidence);
+      if (!Number.isNaN(number)) stt.postprocess_min_confidence = number;
+    }
     return stt;
   }
 
@@ -183,6 +194,52 @@
       hint.textContent = parts.join(" · ");
     } catch (error) {
       /* Katalog ist optional */
+    }
+  }
+
+  // Modell/Provider für die KI-Nachbearbeitung (Debug) aus den geladenen Modellen.
+  function fillPostprocessModels(providerSelect, modelSelect, providers, providerName, selected) {
+    modelSelect.replaceChildren(
+      S.el("option", { value: "", text: S.t("stt.postprocess_standard") })
+    );
+    const provider = providers.find(function (item) { return item.name === providerName; });
+    ((provider && provider.models) || []).forEach(function (model) {
+      modelSelect.appendChild(S.el("option", {
+        value: model.id,
+        text: model.id + (model.installed === false ? " · " + S.t("settings.suggestion_not_installed") : ""),
+      }));
+    });
+    if (selected && !Array.from(modelSelect.options).some(function (o) { return o.value === selected; })) {
+      modelSelect.appendChild(S.el("option", { value: selected, text: selected }));
+    }
+    modelSelect.value = selected || "";
+  }
+
+  async function loadPostprocessModels() {
+    const providerSelect = document.getElementById("stt-postprocess-provider");
+    const modelSelect = document.getElementById("stt-postprocess-model");
+    if (!providerSelect || !modelSelect) return;
+    try {
+      const data = await S.api("/api/llm/providers");
+      const providers = data.providers || [];
+      providerSelect.replaceChildren(
+        S.el("option", { value: "", text: S.t("stt.postprocess_standard") })
+      );
+      providers.forEach(function (provider) {
+        providerSelect.appendChild(S.el("option", {
+          value: provider.name,
+          text: provider.name + " (" + provider.type + ")"
+            + (provider.available ? "" : " – " + S.t("settings.offline")),
+        }));
+      });
+      const preferred = data.default_provider || "";
+      providerSelect.value = preferred;
+      fillPostprocessModels(providerSelect, modelSelect, providers, preferred, "");
+      providerSelect.addEventListener("change", function () {
+        fillPostprocessModels(providerSelect, modelSelect, providers, providerSelect.value, "");
+      });
+    } catch (error) {
+      /* Auswahl ist optional */
     }
   }
 
@@ -958,6 +1015,7 @@
 
   initFilters();
   loadSttCatalog();
+  loadPostprocessModels();
 })();
 
 /* Browser-Aufnahme (Plan 05): Mikrofon + optional Systemsound, Pegel immer sichtbar. */

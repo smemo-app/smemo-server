@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from typing import get_type_hints
+from typing import Any, get_type_hints
 
 from .. import repository as repo
 from .. import webauthn as webauthn_util
@@ -34,6 +34,7 @@ from ..auth import (
     WebAuthnRequired,
 )
 from ..clientinfo import describe_client, ip_scope
+from ..config import Settings, persist_config_values
 from ..config import __version__ as app_version
 from ..exporters import FORMATS
 from ..gpu import gpu_stats as _gpu_stats
@@ -953,6 +954,10 @@ async def system_info(
             "whisper_live_model": settings.whisper_live_model,
             "stt_refine": settings.stt_refine,
             "stt_postprocess": settings.stt_postprocess,
+            "stt_postprocess_speakers": settings.stt_postprocess_speakers,
+            "stt_postprocess_model": settings.stt_postprocess_model,
+            "stt_postprocess_provider": settings.stt_postprocess_provider,
+            "stt_postprocess_min_confidence": settings.stt_postprocess_min_confidence,
             "whisper_vad_min_silence_ms": settings.whisper_vad_min_silence_ms,
             "whisper_vad_speech_pad_ms": settings.whisper_vad_speech_pad_ms,
             # Effektiv genutztes Gerät (cuda kann zur Laufzeit auf cpu fallen).
@@ -1059,6 +1064,21 @@ class SettingsPatch(BaseModel):
     )
     stt_refine: bool | None = Field(None, description="Zweiten Transkriptions-Durchgang aktivieren")
     stt_postprocess: bool | None = Field(None, description="LLM-Nachbearbeitung aktivieren")
+    stt_postprocess_speakers: bool | None = Field(
+        None, description="Sprecher-Nachbearbeitung (Namen/Rollen) aktivieren"
+    )
+    stt_postprocess_model: str | None = Field(
+        None, description="LLM-Modell für die Nachbearbeitung (leer = Standard)"
+    )
+    stt_postprocess_provider: str | None = Field(
+        None, description="LLM-Provider für die Nachbearbeitung (leer = Standard)"
+    )
+    stt_postprocess_min_confidence: int | None = Field(
+        None, ge=0, le=100, description="Auto-Übernahme ab % Sicherheit"
+    )
+    stt_postprocess_speaker_prompt: str | None = Field(
+        None, description="Eigene Anweisung für die Sprecher-Nachbearbeitung"
+    )
     whisper_language: str | None = Field(None, description="Sprachcode (z. B. de, en)")
 
     # Sprechererkennung
@@ -1131,6 +1151,15 @@ def _apply_settings_patch(settings: Settings, patch: SettingsPatch) -> Settings:
     _set_if_not_none(s, patch.whisper_parallel_tracks, "whisper_parallel_tracks")
     _set_if_not_none(s, patch.stt_refine, "stt_refine")
     _set_if_not_none(s, patch.stt_postprocess, "stt_postprocess")
+    _set_if_not_none(s, patch.stt_postprocess_speakers, "stt_postprocess_speakers")
+    _set_if_not_none(s, patch.stt_postprocess_model, "stt_postprocess_model")
+    _set_if_not_none(s, patch.stt_postprocess_provider, "stt_postprocess_provider")
+    _set_if_not_none(
+        s, patch.stt_postprocess_min_confidence, "stt_postprocess_min_confidence"
+    )
+    _set_if_not_none(
+        s, patch.stt_postprocess_speaker_prompt, "stt_postprocess_speaker_prompt"
+    )
     _set_if_not_none(s, patch.whisper_language, "whisper_language")
 
     # Sprechererkennung
@@ -1183,23 +1212,32 @@ async def update_settings(
     # neuen Werte, solange der Prozess am Leben ist.
     ctx.settings = new_settings
 
+    # Dauerhaft in config.json ablegen, damit die Werte einen Neustart überleben.
+    persisted: str | None = None
+    if changed:
+        values = {name: getattr(new_settings, name) for name in changed}
+        target = persist_config_values(values)
+        persisted = str(target) if target is not None else None
+
     # Wenn sich device/compute_type geändert haben, merken wir uns das, damit
     # die nächste Transkription das neue Modell/lädt. Das globale Cache in
     # FasterWhisperStT wird beim nächsten Laden neu aufgebaut.
     # Wir müssen den Engine-Cache nicht jetzt schon leeren – das passiert
     # automatisch beim ersten Transkriptions-Aufruf nach der Änderung.
 
-    # Events protokollieren (session_id kann im Systemstatus-fehlenden Kontext None sein)
-    repo.add_event(
-        ctx.db,
-        ctx.session_id or "unknown",
-        f"Einstellungen geändert: {', '.join(changed) or 'keine'}.",
-        "info",
+    # Änderung protokollieren (kein Session-Kontext – als Aktivität des Kontos).
+    logger.info("Einstellungen geändert: %s", ", ".join(changed) or "keine")
+    record_activity(
+        request,
+        kind="settings_changed",
+        entity_kind="settings",
+        details={"changed": changed, "persisted": persisted or ""},
     )
 
     return {
         "ok": True,
         "changed": changed,
+        "persisted": persisted,
         "message": "Einstellungen wurden aktualisiert. Einige Änderungen (Modell, Gerät) wirken beim nächsten Transkriptions-Start.",
     }
 

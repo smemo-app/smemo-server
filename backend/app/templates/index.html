@@ -118,6 +118,23 @@
           <input type="checkbox" id="stt-postprocess" />
           {{ t("stt.postprocess") }}
         </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="stt-postprocess-speakers" />
+          {{ t("stt.postprocess_speakers") }}
+        </label>
+        <label>{{ t("stt.postprocess_provider") }}
+          <select id="stt-postprocess-provider">
+            <option value="" selected>{{ t("stt.postprocess_standard") }}</option>
+          </select>
+        </label>
+        <label>{{ t("stt.postprocess_model") }}
+          <select id="stt-postprocess-model">
+            <option value="" selected>{{ t("stt.postprocess_standard") }}</option>
+          </select>
+        </label>
+        <label>{{ t("stt.postprocess_confidence") }}
+          <input type="number" id="stt-postprocess-confidence" min="0" max="100" step="1" placeholder="auto" />
+        </label>
       </div>
     </details>
     <button type="submit" class="button primary" id="upload-button">{{ t("index.upload_button") }}</button>

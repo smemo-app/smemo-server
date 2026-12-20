@@ -186,6 +186,8 @@ def session_detail(request: Request, session_id: str) -> dict:
         ],
         "segments": segments,
         "clusters": repo.list_clusters(ctx.db, session_id),
+        "merge_suggestions": repo.list_merge_suggestions(ctx.db, session_id),
+        "segment_suggestions": repo.list_segment_suggestions(ctx.db, session_id),
         "analyses": repo.list_analyses(ctx.db, session_id),
         "variants": repo.list_segment_variants(ctx.db, session_id),
     }
@@ -764,5 +766,49 @@ async def merge_speakers(request: Request, session_id: str, payload: SpeakerMerg
         f"Sprecher '{source['label']}' wurde '{target['label']}' zugeordnet.",
     )
     return session_detail(request, session_id)
+
+
+@router.delete("/{session_id}/speakers/{cluster_id}/suggestion", status_code=status.HTTP_204_NO_CONTENT)
+async def dismiss_speaker_suggestion(
+    request: Request, session_id: str, cluster_id: str
+) -> Response:
+    """KI-Vorschlag (Name/Rolle) einer Stimme verwerfen."""
+    _require_session(request, session_id)
+    ctx = context(request)
+    cluster = repo.get_cluster(ctx.db, cluster_id)
+    if cluster is None or cluster["session_id"] != session_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Sprecher nicht gefunden.")
+    repo.clear_cluster_suggestion(ctx.db, session_id, str(cluster["cluster_key"]))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/{session_id}/speaker-merge-suggestions/{suggestion_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def dismiss_merge_suggestion(
+    request: Request, session_id: str, suggestion_id: str
+) -> Response:
+    """KI-Vorschlag zum Zusammenführen zweier Stimmen verwerfen."""
+    _require_session(request, session_id)
+    ctx = context(request)
+    if not repo.delete_merge_suggestion(ctx.db, session_id, suggestion_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Vorschlag nicht gefunden.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/{session_id}/segment-suggestions/{suggestion_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def dismiss_segment_suggestion(
+    request: Request, session_id: str, suggestion_id: str
+) -> Response:
+    """KI-Vorschlag zur Umzuordnung eines Abschnitts verwerfen."""
+    _require_session(request, session_id)
+    ctx = context(request)
+    if not repo.delete_segment_suggestion(ctx.db, session_id, suggestion_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Vorschlag nicht gefunden.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

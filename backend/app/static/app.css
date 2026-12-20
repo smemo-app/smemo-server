@@ -328,6 +328,11 @@ label.inline-check {
 .speaker-card { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--panel-2); }
 .speaker-card input[type="text"] { max-width: 220px; }
 
+.ai-suggestions { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.ai-suggestions h3 { margin: 0 0 4px; font-size: 14px; }
+.ai-suggestion { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 8px; background: var(--panel-2); }
+.ai-suggestion .badge { white-space: nowrap; }
+
 .analysis-list { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
 .analysis-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: var(--panel-2); }
 .analysis-card header { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
