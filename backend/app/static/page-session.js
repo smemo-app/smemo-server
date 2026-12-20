@@ -700,8 +700,15 @@
 
   function speakerIndex(data) {
     // Cluster werden je Person (cluster_key) gruppiert: eine Zeile pro Spur.
+    // Verwaiste Stimmen (kein Abschnitt mehr, z. B. nach dem Umhängen im
+    // Transkript) bleiben ohne Eintrag – sonst zeigt der Assistent dieselbe
+    // Person erneut.
+    const spoken = new Set(
+      (data.segments || []).map(function (segment) { return segment.speaker_key; }).filter(Boolean)
+    );
     const byKey = new Map();
     (data.clusters || []).forEach(function (cluster) {
+      if (spoken.size && !spoken.has(cluster.cluster_key)) return;
       const entry = byKey.get(cluster.cluster_key) || {
         key: cluster.cluster_key,
         label: cluster.label,

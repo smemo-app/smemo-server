@@ -194,6 +194,30 @@ def test_segment_speaker_can_be_reassigned(client, wav_bytes, wait_for) -> None:
     assert missing.status_code == 404
 
 
+def test_reassigned_segments_drop_the_empty_voice(client, wav_bytes, wait_for) -> None:
+    """Nach dem vollständigen Umhängen bleibt keine verwaiste Stimme in der Liste."""
+    created = _upload(client, wav_bytes, embedding=_DistinctEmbedding())
+    session_id = created["session"]["id"]
+    final = wait_for(client, session_id)
+    source, target = final["clusters"][0], final["clusters"][1]
+    source_key = source["cluster_key"]
+
+    own = [segment for segment in final["segments"] if segment["speaker_key"] == source_key]
+    assert own, "Testaufbau braucht Abschnitte der Quellstimme"
+    for segment in own:
+        response = client.patch(
+            f"/api/sessions/{session_id}/segments/{segment['id']}",
+            json={"cluster_id": target["id"]},
+        )
+        assert response.status_code == 200, response.text
+
+    updated = response.json()
+    keys = {item["cluster_key"] for item in updated["clusters"]}
+    assert source_key not in keys
+    assert target["cluster_key"] in keys
+    assert all(segment["speaker_key"] == target["cluster_key"] for segment in updated["segments"])
+
+
 def test_speakers_can_be_merged(client, wav_bytes, wait_for) -> None:
     created = _upload(client, wav_bytes, embedding=_DistinctEmbedding())
     session_id = created["session"]["id"]

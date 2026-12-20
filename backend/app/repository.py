@@ -651,6 +651,9 @@ def upsert_cluster(
 
 
 def list_clusters(db: Database, session_id: str) -> list[dict[str, Any]]:
+    # Verwaiste Cluster (kein Abschnitt der aktiven Variante mehr, z. B. nach dem
+    # Umhängen im Transkript) gehören nicht zur Stimmen-Liste – sonst zeigen
+    # „Stimmen erkennen“/Sprecher-Panel dieselbe Person erneut.
     rows = db.query(
         """SELECT c.*, p.id AS owned_profile_id, hint.id AS owned_suggestion
            FROM speaker_clusters c
@@ -658,7 +661,14 @@ def list_clusters(db: Database, session_id: str) -> list[dict[str, Any]]:
            LEFT JOIN voice_profiles p ON p.id = c.profile_id AND p.user_id IS s.user_id
            LEFT JOIN voice_profiles hint ON hint.id = c.suggested_profile_id
                                         AND hint.user_id IS s.user_id
-           WHERE c.session_id = ? ORDER BY c.track_id, c.cluster_key""",
+           WHERE c.session_id = ?
+             AND EXISTS (
+               SELECT 1 FROM segments g
+                WHERE g.session_id = c.session_id
+                  AND g.speaker_key = c.cluster_key
+                  AND g.variant = COALESCE(NULLIF(s.active_variant, ''), 'fast')
+             )
+           ORDER BY c.track_id, c.cluster_key""",
         (session_id,),
     )
     for row in rows:
