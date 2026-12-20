@@ -46,6 +46,13 @@
     </div>
     <p class="muted" id="session-meta"></p>
 
+    <div class="row wrap hidden" id="title-suggestion">
+      <span class="muted">{{ t("session.title_suggestion") }}</span>
+      <strong id="title-suggestion-value"></strong>
+      <button type="button" class="button" id="title-suggestion-accept">{{ t("session.title_accept") }}</button>
+      <button type="button" class="button ghost" id="title-suggestion-reject">{{ t("session.title_reject") }}</button>
+    </div>
+
     <details class="details hidden" id="stt-details">
       <summary>{{ t("stt.title") }}</summary>
       <p class="muted">{{ t("stt.hint") }}</p>
@@ -110,13 +117,9 @@
           <input type="checkbox" id="stt-refine" />
           {{ t("stt.refine") }}
         </label>
-        <label class="checkbox-label">
-          <input type="checkbox" id="stt-postprocess" />
+        <label class="checkbox-label" title="{{ t('stt.postprocess_hint') }}">
+          <input type="checkbox" id="stt-postprocess" checked />
           {{ t("stt.postprocess") }}
-        </label>
-        <label class="checkbox-label">
-          <input type="checkbox" id="stt-postprocess-speakers" />
-          {{ t("stt.postprocess_speakers") }}
         </label>
         <label>{{ t("stt.postprocess_provider") }}
           <select id="stt-postprocess-provider">

@@ -182,10 +182,11 @@ FIELDS: tuple[SettingField, ...] = (
         "KI-Nachbearbeitung",
         "Modelle",
         "bool",
-        False,
+        True,
         help=(
             "Transkript per LLM nachbearbeiten (Zeichensetzung, offensichtliche "
-            "Fehler). Kostet Zeit; benötigt ein erreichbares Modell."
+            "Fehler). Standard: an (pro Aufnahme abwählbar). Kostet Zeit; benötigt "
+            "ein erreichbares Modell."
         ),
     ),
     SettingField(
@@ -219,10 +220,11 @@ FIELDS: tuple[SettingField, ...] = (
         "Sprecher-Nachbearbeitung (KI)",
         "Modelle",
         "bool",
-        False,
+        True,
         help=(
             "Nach der Sprecher-Erkennung Namen/Rollen bestimmen und gleiche Stimmen "
-            "zusammenführen. Kostet Zeit; benötigt ein erreichbares Modell."
+            "zusammenführen. Standard: an (pro Aufnahme abwählbar). Kostet Zeit; "
+            "benötigt ein erreichbares Modell."
         ),
     ),
     SettingField(
@@ -456,14 +458,6 @@ FIELDS: tuple[SettingField, ...] = (
         "bool",
         False,
         help="Transkripte würden den Rechner verlassen – nur bewusst aktivieren.",
-    ),
-    SettingField(
-        "auto_analyze_template",
-        "Auto-Auswertung",
-        "KI-Auswertung",
-        "text",
-        "",
-        help="Prompt-Template, das nach jeder Transkription läuft (leer = aus).",
     ),
     SettingField(
         "transcript_max_chars",

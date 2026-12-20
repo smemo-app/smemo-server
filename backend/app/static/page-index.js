@@ -164,10 +164,12 @@
     if (parallel && parallel.checked) stt.parallel_tracks = true;
     const refine = document.getElementById("stt-refine");
     if (refine && refine.checked) stt.refine = true;
+    // Ein Häkchen „KI-Nachbearbeitung“ steuert Text-Korrektur UND Sprecher-Nachbearbeitung.
     const postprocess = document.getElementById("stt-postprocess");
-    if (postprocess && postprocess.checked) stt.postprocess = true;
-    const postprocessSpeakers = document.getElementById("stt-postprocess-speakers");
-    if (postprocessSpeakers && postprocessSpeakers.checked) stt.postprocess_speakers = true;
+    if (postprocess) {
+      stt.postprocess = postprocess.checked;
+      stt.postprocess_speakers = postprocess.checked;
+    }
     const postprocessProvider = value("stt-postprocess-provider");
     if (postprocessProvider) stt.postprocess_provider = postprocessProvider;
     const postprocessModel = value("stt-postprocess-model");
@@ -194,6 +196,20 @@
       hint.textContent = parts.join(" · ");
     } catch (error) {
       /* Katalog ist optional */
+    }
+  }
+
+  // Auswertungs-Vorlagen in die Combobox füllen (leer = keine Auswertung).
+  async function loadAnalysisTemplates() {
+    const select = document.getElementById("analysis-template");
+    if (!select) return;
+    try {
+      const data = await S.api("/api/prompts");
+      (data.prompts || []).forEach(function (prompt) {
+        select.appendChild(S.el("option", { value: prompt.key, text: prompt.title || prompt.key }));
+      });
+    } catch (error) {
+      /* Auswahl ist optional */
     }
   }
 
@@ -306,7 +322,7 @@
       language: meta.language,
       language_mode: meta.languageMode,
       speakers: meta.speakers,
-      auto_analyze: meta.autoAnalyze,
+      analyze_template: meta.analyzeTemplate || "",
       stt: meta.stt || {},
     });
     const uploadId = created.upload_id;
@@ -336,7 +352,8 @@
     if (!file) { S.toast(S.t("index.choose_file"), "error"); return; }
     const title = document.getElementById("title-input").value;
     const parsed = parseLanguage(languageInput ? languageInput.value : "auto:single");
-    const autoAnalyze = document.getElementById("auto-analyze-input").checked;
+    const analyzeSelect = document.getElementById("analysis-template");
+    const analyzeTemplate = analyzeSelect ? analyzeSelect.value : "";
     const speakers = Math.max(0, Number(document.getElementById("speakers-input").value || 0) || 0);
     const stt = collectStt();
     uploadButton.disabled = true;
@@ -351,7 +368,7 @@
           file,
           {
             title: title, language: parsed.language, languageMode: parsed.mode,
-            speakers: speakers, autoAnalyze: autoAnalyze, stt: stt,
+            speakers: speakers, analyzeTemplate: analyzeTemplate, stt: stt,
           },
           setProgress
         );
@@ -361,7 +378,7 @@
         data.append("title", title);
         data.append("language", parsed.language);
         data.append("language_mode", parsed.mode);
-        data.append("auto_analyze", autoAnalyze ? "true" : "false");
+        data.append("analyze_template", analyzeTemplate);
         data.append("speakers", String(speakers));
         data.append("stt_options", JSON.stringify(stt));
         detail = await uploadFormData(data, setProgress);
@@ -1016,6 +1033,7 @@
   initFilters();
   loadSttCatalog();
   loadPostprocessModels();
+  loadAnalysisTemplates();
 })();
 
 /* Browser-Aufnahme (Plan 05): Mikrofon + optional Systemsound, Pegel immer sichtbar. */

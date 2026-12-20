@@ -35,7 +35,7 @@ from ..stt import resolve_options
 from ..storage import Storage
 from ..utils import utcnow_iso
 from .analysis import AnalysisService
-from .postprocess import analyze_speakers_llm, postprocess_segments
+from .postprocess import analyze_speakers_llm, postprocess_segments, suggest_title
 from .rag import RAGService
 from .speaker_groups import (
     ClusterDraft,
@@ -608,6 +608,7 @@ class PipelineRunner:
         if stt_options.postprocess_speakers and self.llm is not None:
             detected_language = language or (detected[0] if detected else "")
             await self._refine_speakers(session_id, stt_options, language=detected_language)
+            await self._suggest_title(session_id, stt_options, language=detected_language)
 
         repo.update_session(
             self.db,
@@ -634,12 +635,14 @@ class PipelineRunner:
             + (" Wort-genaue Zuordnung aktiv." if word_used else ""),
         )
 
-        if self.settings.auto_analyze_template:
+        # Auswertung nur, wenn für diese Aufnahme eine Vorlage gewählt wurde.
+        template = str(session.get("analyze_template") or "").strip()
+        if template:
             try:
-                await self.analysis.create(session_id, self.settings.auto_analyze_template)
+                await self.analysis.create(session_id, template)
             except KeyError as exc:
                 repo.add_event(
-                    self.db, session_id, f"Auto-Analyse nicht gestartet: {exc}", "warning"
+                    self.db, session_id, f"Auswertung nicht gestartet: {exc}", "warning"
                 )
 
     # -- Sprache -------------------------------------------------------------
@@ -969,6 +972,40 @@ class PipelineRunner:
                 session_id,
                 "KI-Sprecher-Nachbearbeitung: " + ", ".join(parts) + ".",
             )
+
+    async def _suggest_title(
+        self, session_id: str, stt_options: Any, *, language: str
+    ) -> None:
+        """Aus dem Inhalt einen Titel vorschlagen (nur speichern, nicht setzen).
+
+        Der Vorschlag landet in ``sessions.suggested_title`` und wird im Web unter
+        dem Titel mit „Übernehmen/Ablehnen“ angeboten. Fehler sind nie fatal.
+        """
+        if self.llm is None:
+            return
+        rows = repo.list_segments(self.db, session_id)
+        if not rows:
+            return
+        try:
+            title = await suggest_title(
+                self.llm,
+                self.settings,
+                rows,
+                language=language or "",
+                model=getattr(stt_options, "postprocess_model", "") or "",
+                provider=getattr(stt_options, "postprocess_provider", "") or None,
+            )
+        except Exception as exc:  # noqa: BLE001 - Titelvorschlag ist optional
+            logger.warning("Titelvorschlag fehlgeschlagen (%s)", type(exc).__name__)
+            return
+        title = (title or "").strip()[:200]
+        if not title:
+            return
+        session = repo.get_session(self.db, session_id)
+        if session is None or title == str(session.get("title") or ""):
+            return
+        repo.update_session(self.db, session_id, suggested_title=title)
+        repo.add_event(self.db, session_id, f"Titelvorschlag (KI): „{title}“.")
 
     def _language_report(
         self,

@@ -986,7 +986,6 @@ async def system_info(
             # Zeitlimit je LLM-Anfrage – die häufigste Ursache für „Timeout“.
             "ollama_timeout_seconds": settings.ollama_timeout_seconds,
             "allow_remote_llm": settings.allow_remote_llm,
-            "auto_analyze_template": settings.auto_analyze_template,
             "max_upload_mb": settings.max_upload_mb,
             "max_chunk_mb": settings.max_chunk_mb,
             "capture_session_ttl_minutes": settings.capture_session_ttl_minutes,

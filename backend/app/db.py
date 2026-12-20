@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- STT-Vorgabe dieser Aufnahme (JSON) + zuletzt genutzte Konfiguration.
     stt_options      TEXT NOT NULL DEFAULT '',
     processed_stt_options TEXT NOT NULL DEFAULT '',
+    -- Titelvorschlag (KI) bis zur Übernahme/Ablehnung durch den Nutzer.
+    suggested_title  TEXT NOT NULL DEFAULT '',
+    -- Auswertungs-Vorlage dieser Aufnahme (leer = keine automatische Auswertung).
+    analyze_template TEXT NOT NULL DEFAULT '',
     favorite         INTEGER NOT NULL DEFAULT 0,
     notes            TEXT NOT NULL DEFAULT '',
     user_id          TEXT,
@@ -595,6 +599,9 @@ class Database:
             ("processed_language_mode", "TEXT NOT NULL DEFAULT ''"),
             ("stt_options", "TEXT NOT NULL DEFAULT ''"),
             ("processed_stt_options", "TEXT NOT NULL DEFAULT ''"),
+            # KI-Titelvorschlag + gewählte Auswertungs-Vorlage je Aufnahme.
+            ("suggested_title", "TEXT NOT NULL DEFAULT ''"),
+            ("analyze_template", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in session_columns:
                 self.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl}")

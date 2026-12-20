@@ -45,9 +45,10 @@
       <label>{{ t("index.speakers") }}
         <input type="number" id="speakers-input" name="speakers" min="0" max="20" step="1" placeholder="auto" />
       </label>
-      <label class="checkbox-label">
-        <input type="checkbox" id="auto-analyze-input" name="auto_analyze" />
-        {{ t("index.auto_analyze") }}
+      <label>{{ t("index.analyze_template") }}
+        <select id="analysis-template" name="analyze_template">
+          <option value="" selected>{{ t("index.analyze_none") }}</option>
+        </select>
       </label>
     </div>
     <details class="details hidden" id="stt-details">
@@ -114,13 +115,9 @@
           <input type="checkbox" id="stt-refine" />
           {{ t("stt.refine") }}
         </label>
-        <label class="checkbox-label">
-          <input type="checkbox" id="stt-postprocess" />
+        <label class="checkbox-label" title="{{ t('stt.postprocess_hint') }}">
+          <input type="checkbox" id="stt-postprocess" checked />
           {{ t("stt.postprocess") }}
-        </label>
-        <label class="checkbox-label">
-          <input type="checkbox" id="stt-postprocess-speakers" />
-          {{ t("stt.postprocess_speakers") }}
         </label>
         <label>{{ t("stt.postprocess_provider") }}
           <select id="stt-postprocess-provider">

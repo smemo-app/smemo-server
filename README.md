@@ -939,6 +939,15 @@ In der Übersichtsliste gibt es zusätzlich einen Mini-Balken je Aufnahme.
   lesen es direkt). Beides entsteht im Backend **ohne Zusatzbibliotheken**
   (`backend/app/exporters/documents.py`), der Dateiname enthält Aufnahme + Auswertung.
 * Endpunkt: `GET /api/sessions/{id}/analyses/{analysis_id}/export?format=pdf|docx|markdown|text`
+* **Auswertung beim Upload wählen**: Im Upload-Formular gibt es eine Combobox mit
+  den Auswertungs-Vorlagen. Ist eine gewählt, läuft diese Auswertung nach der
+  Verarbeitung automatisch. „Keine Auswertung“ (Standard) startet nichts; eine
+  globale Auto-Vorlage gibt es nicht mehr.
+* **KI-Titelvorschlag**: Aus dem Inhalt schlägt die KI unter dem Titel einen
+  neuen Titel vor („Übernehmen“/„Ablehnen“). Der Vorschlag erscheint nur, solange
+  er nicht übernommen/abgelehnt wurde; das Setzen des Titels macht der Nutzer.
+* **KI-Nachbearbeitung**: Ein Häkchen steuert Text-Korrektur **und**
+  Sprecher-Nachbearbeitung (Namen/Rollen/Zuordnung) gemeinsam (Standard an).
 
 **Darstellung & Sprache:** In der Kopfzeile liegt neben der Sprachauswahl der
 Umschalter **Darstellung** (🌗 System / ☀️ Hell / 🌙 Dunkel). Standard ist
@@ -1311,7 +1320,8 @@ einstellbar über den Launcher → **Einstellungen**.
 | Spuren parallel | `false` | `whisper_parallel_tracks` (mehrere Kerne/GPU) |
 | Live-Vorschau-Modell | Hauptmodell | `whisper_live_model` (z. B. `tiny`) |
 | Zweiter Durchgang | `false` | `stt_refine`, `stt_refine_min_logprob` |
-| KI-Nachbearbeitung | `false` | `stt_postprocess`, `stt_postprocess_batch_size`, `stt_postprocess_max_segments`, `stt_postprocess_prompt` |
+| KI-Nachbearbeitung | `true` | `stt_postprocess`, `stt_postprocess_batch_size`, `stt_postprocess_max_segments`, `stt_postprocess_prompt` |
+| Sprecher-Nachbearbeitung (KI) | `true` | `stt_postprocess_speakers`, `stt_postprocess_model`, `stt_postprocess_provider`, `stt_postprocess_min_confidence`, `stt_postprocess_speaker_prompt` |
 
 ### STT je Aufnahme erzwingen (Debug/Test, nur Admins)
 
@@ -1354,15 +1364,23 @@ CPU/int8 – der Dienst bleibt erreichbar.
   offensichtliche Erkennungsfehler) – Inhalte werden nicht verändert. Die
   Rückzuordnung ist robust: stimmt die Zeilenzahl nicht, bleibt der Originaltext.
   Remote-LLMs nur mit `allow_remote_llm`.
+* **Sprecher-Nachbearbeitung** (`stt_postprocess_speakers`): Nach der
+  Sprecher-Erkennung versucht ein LLM, Namen und Rollen aus dem Gespräch
+  zuzuordnen, gleiche Stimmen zusammenzuführen und offensichtlich falsch
+  zugeordnete Abschnitte umzusetzen. Sichere Vorschläge (ab
+  `stt_postprocess_min_confidence`, Standard 80 %) werden automatisch
+  übernommen, unsichere nur angezeigt. Beide Nachbearbeitungen sind
+  standardmässig **an** und benötigen ein erreichbares LLM.
 * **Live-Vorschau-Modell** (`whisper_live_model`): Während der Aufnahme rechnet die
   Vorschau mit einem kleineren Modell (`tiny`/`base`) und im schnellen Modus; die
   finale Transkription nutzt weiter das volle Modell.
 * **Besseres Resampling**: Mit `soxr` (in den Requirements) werden Sample-Rate-
   Wechsel artefaktärmer; ohne das Paket greift scipy bzw. lineares Resampling.
 
-Die beiden Schalter **Zweiter Durchgang** und **KI-Nachbearbeitung** sind auch im
-Web-UI (Upload-Formular und Session-Kopf) wählbar. `whisper_parallel_tracks` bleibt
-bewusst standardmässig **aus**.
+Die Schalter **Zweiter Durchgang**, **KI-Nachbearbeitung** und
+**Sprecher-Nachbearbeitung** sind auch im Web-UI (Upload-Formular und
+Session-Kopf) wählbar und laufen standardmässig mit (pro Aufnahme abwählbar).
+`whisper_parallel_tracks` bleibt bewusst standardmässig **aus**.
 
 
 Ohne Diarization-Modelle läuft alles weiter: die Pipeline fällt auf einen Sprecher

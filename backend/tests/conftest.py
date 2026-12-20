@@ -62,7 +62,6 @@ def settings(tmp_path: Path) -> Settings:
         whisper_language="de",
         whisper_download_root=tmp_path / "models" / "whisper",
         diarization_model_dir=tmp_path / "models" / "sherpa",
-        auto_analyze_template="",
         mock_pipeline=False,
         max_upload_mb=8,
         max_chunk_mb=4,

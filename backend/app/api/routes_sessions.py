@@ -202,6 +202,15 @@ def _clean_date(value: str) -> str:
     return text if _DATE_RE.match(text) else ""
 
 
+_TEMPLATE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+def _clean_template(value: str) -> str:
+    """Auswertungs-Vorlage je Aufnahme: leer = keine (nur sichere Schlüssel)."""
+    text = (value or "").strip()
+    return text if _TEMPLATE_KEY_RE.match(text) else ""
+
+
 @router.get("")
 async def list_sessions(
     request: Request,
@@ -264,7 +273,7 @@ async def list_sessions(
 
 
 async def _ingest_uploaded(
-    ctx: Any, session_id: str, destination: Path, *, auto_analyze: bool = False
+    ctx: Any, session_id: str, destination: Path
 ) -> None:
     """Roh-Upload versiegeln und einreihen.
 
@@ -287,8 +296,6 @@ async def _ingest_uploaded(
         ctx.db, session_id, status="queued", stage_message="In Warteschlange ...", progress=1
     )
     repo.add_event(ctx.db, session_id, "Upload gespeichert; Verarbeitung läuft im Hintergrund.")
-    if auto_analyze and ctx.settings.auto_analyze_template:
-        repo.add_event(ctx.db, session_id, "Auto-Analyse nach Transkription aktiv.")
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -298,7 +305,7 @@ async def create_session(
     title: str = Form(""),
     language: str = Form(""),
     language_mode: str = Form("single"),
-    auto_analyze: bool = Form(False),
+    analyze_template: str = Form(""),
     speakers: int = Form(0),
     stt_options: str = Form(""),
 ) -> dict:
@@ -319,13 +326,14 @@ async def create_session(
         original_filename=display_name,
         speaker_count=_clamp_speakers(speakers),
         stt_options=json.dumps(stt_clean, ensure_ascii=False) if stt_clean else "",
+        analyze_template=_clean_template(analyze_template),
         user_id=session_owner_id(request),
     )
     session_id = session["id"]
     destination = ctx.storage.upload_path(session_id, extension)
     try:
         await store_upload(file, destination, extension=extension, settings=settings)
-        await _ingest_uploaded(ctx, session_id, destination, auto_analyze=auto_analyze)
+        await _ingest_uploaded(ctx, session_id, destination)
     except HTTPException:
         repo.delete_session(ctx.db, session_id)
         ctx.storage.delete_session(session_id)
@@ -364,6 +372,8 @@ async def patch_session(request: Request, session_id: str, payload: SessionPatch
     fields: dict[str, Any] = {}
     if payload.title is not None:
         fields["title"] = payload.title.strip()
+        # Eigener Titel gesetzt -> einen offenen KI-Titelvorschlag verwerfen.
+        fields["suggested_title"] = ""
     if payload.favorite is not None:
         fields["favorite"] = int(payload.favorite)
     if payload.notes is not None:
@@ -386,6 +396,34 @@ async def patch_session(request: Request, session_id: str, payload: SessionPatch
             entity_id=session_id,
             details={"before": str(session.get("title") or ""), "after": fields["title"]},
         )
+    return session_detail(request, session_id)
+
+
+@router.post("/{session_id}/title-suggestion/accept")
+async def accept_title_suggestion(request: Request, session_id: str) -> dict:
+    """Vorgeschlagenen KI-Titel übernehmen (setzt ihn als Titel)."""
+    session = _require_session(request, session_id)
+    suggested = str(session.get("suggested_title") or "").strip()
+    ctx = context(request)
+    if suggested:
+        repo.update_session(ctx.db, session_id, title=suggested, suggested_title="")
+        record_activity(
+            request,
+            kind="rename",
+            entity_kind="session",
+            entity_id=session_id,
+            details={"before": str(session.get("title") or ""), "after": suggested, "source": "ai"},
+        )
+    else:
+        repo.update_session(ctx.db, session_id, suggested_title="")
+    return session_detail(request, session_id)
+
+
+@router.post("/{session_id}/title-suggestion/reject")
+async def reject_title_suggestion(request: Request, session_id: str) -> dict:
+    """Vorgeschlagenen KI-Titel ablehnen (verwerfen)."""
+    _require_session(request, session_id)
+    repo.update_session(context(request).db, session_id, suggested_title="")
     return session_detail(request, session_id)
 
 

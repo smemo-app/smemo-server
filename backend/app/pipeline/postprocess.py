@@ -5,8 +5,9 @@ offensichtliche Erkennungsfehler – **ohne** Inhalte zu verändern. Das ist
 bewusst konservativ: Der Prompt verbietet das Hinzufügen/Entfernen von Inhalten,
 und der Rückweg ist robust (stimmt die Zeilenzahl nicht, bleibt der Originaltext).
 
-Standardmässig ist die Nachbearbeitung aus (``stt_postprocess``), weil sie je
-nach Modell/Provider deutlich Zeit kostet.
+Standardmässig ist die Nachbearbeitung an (``stt_postprocess``). Weil sie je
+nach Modell/Provider deutlich Zeit kostet, lässt sie sich pro Aufnahme
+abschalten (Web-UI: Häkchen „KI-Nachbearbeitung“).
 """
 
 from __future__ import annotations
@@ -48,6 +49,12 @@ SPEAKER_SYSTEM_PROMPT = (
     '"reassign":[{"line":12,"to":"S2","confidence":0.85}]}\n'
     "Lass Felder weg, wenn du unsicher bist; 'name' darf leer bleiben, wenn nur "
     "die Rolle klar ist."
+)
+
+TITLE_SYSTEM_PROMPT = (
+    "Du erfindest einen kurzen, prägnanten Titel für ein Gespräch. Antworte mit "
+    "genau einer Zeile: nur den Titel (3–8 Wörter), ohne Anführungszeichen, ohne "
+    "abschliessenden Punkt und ohne Präfix wie „Titel:“. Keine Erklärungen."
 )
 
 _LINE = re.compile(r"^\s*(\d+)\s*[|.):\-]\s?(.*)$")
@@ -366,11 +373,75 @@ async def analyze_speakers_llm(
     return result
 
 
+# --- Titelvorschlag ---------------------------------------------------------
+
+def _clean_title(response: str) -> str:
+    """Erste sinnvolle Zeile einer Antwort als Titel aufbereiten (leer = keiner)."""
+    for raw in (response or "").splitlines():
+        line = raw.strip().strip("\"'“”„«»").strip()
+        line = re.sub(r"^(titel|title)\s*[:\-–]\s*", "", line, flags=re.IGNORECASE).strip()
+        if line:
+            return line.strip(" .")[:120]
+    return ""
+
+
+async def suggest_title(
+    llm: LLMRouter,
+    settings: Settings,
+    rows: list[dict],
+    *,
+    language: str = "",
+    model: str = "",
+    provider: str | None = None,
+) -> str:
+    """Aus dem Transkript einen Titel vorschlagen (nur Text, wird nicht gesetzt).
+
+    Fehler sind nie fatal – im Zweifel kommt ein leerer String zurück.
+    """
+    if _remote_blocked(llm, settings, provider):
+        return ""
+    limit = max(200, int(settings.transcript_max_chars))
+    lines: list[str] = []
+    used = 0
+    for row in rows:
+        text = str(row.get("text") or "").strip()
+        if not text:
+            continue
+        speaker = str(row.get("speaker_label") or "").strip()
+        line = f"{speaker}: {text}" if speaker else text
+        if used + len(line) > limit:
+            break
+        lines.append(line)
+        used += len(line)
+    if not lines:
+        return ""
+    language_hint = f"\nDie Sprache ist: {language}." if language else ""
+    resolved_model = (model or "").strip() or llm.default_model(provider) or None
+    try:
+        response = await llm.chat(
+            [
+                ChatMessage(role="system", content=TITLE_SYSTEM_PROMPT + language_hint),
+                ChatMessage(role="user", content="\n".join(lines)),
+            ],
+            provider=provider,
+            model=resolved_model,
+        )
+    except LLMError as exc:
+        logger.warning("Titelvorschlag fehlgeschlagen: %s", exc)
+        return ""
+    except Exception as exc:  # noqa: BLE001 - Titelvorschlag ist optional
+        logger.warning("Titelvorschlag fehlgeschlagen (%s)", type(exc).__name__)
+        return ""
+    return _clean_title(response)
+
+
 __all__ = [
     "SPEAKER_SYSTEM_PROMPT",
     "SYSTEM_PROMPT",
+    "TITLE_SYSTEM_PROMPT",
     "SpeakerRefinement",
     "analyze_speakers_llm",
     "parse_refinement",
     "postprocess_segments",
+    "suggest_title",
 ]

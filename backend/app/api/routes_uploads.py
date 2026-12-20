@@ -54,7 +54,8 @@ class UploadCreate(BaseModel):
     language: str = Field(default="", max_length=16)
     language_mode: str = Field(default="single", pattern=r"^(single|multi)$")
     speakers: int = Field(default=0, ge=0, le=20)
-    auto_analyze: bool = False
+    # Gewählte Auswertungs-Vorlage (leer = keine automatische Auswertung).
+    analyze_template: str = Field(default="", max_length=80)
     # STT-Vorgabe (Modell/Gerät/Berechnung/Qualität) – primär für Debug/Test.
     stt: dict[str, Any] | None = None
     recording_pauses: list[RecordingPause] = Field(default_factory=list, max_length=1000)
@@ -77,6 +78,8 @@ def _require_upload(request: Request, upload_id: str) -> dict:
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_upload(request: Request, payload: UploadCreate) -> dict:
+    from .routes_sessions import _clean_template
+
     ctx = context(request)
     extension, display_name = validate_upload_name(payload.filename, ctx.settings)
     fallback_title = Path(display_name).stem[:120] or "Upload"
@@ -93,6 +96,7 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
         original_filename=display_name,
         speaker_count=payload.speakers,
         stt_options=json.dumps(stt_clean, ensure_ascii=False) if stt_clean else "",
+        analyze_template=_clean_template(payload.analyze_template),
         recording_pauses=json.dumps([pause.model_dump() for pause in payload.recording_pauses])
         if payload.recording_pauses else "",
         user_id=owner,
@@ -107,7 +111,7 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
         title=str(session.get("title") or ""),
         language=payload.language,
         speakers=payload.speakers,
-        auto_analyze=payload.auto_analyze,
+        auto_analyze=False,
     )
     part = _part_path(request, str(upload["id"]))
     part.parent.mkdir(parents=True, exist_ok=True)
@@ -178,9 +182,7 @@ async def upload_finish(request: Request, upload_id: str) -> dict:
     destination.parent.mkdir(parents=True, exist_ok=True)
     part.replace(destination)
     try:
-        await _ingest_uploaded(
-            ctx, session_id, destination, auto_analyze=bool(upload.get("auto_analyze"))
-        )
+        await _ingest_uploaded(ctx, session_id, destination)
     except HTTPException:
         repo.delete_session(ctx.db, session_id)
         ctx.storage.delete_session(session_id)

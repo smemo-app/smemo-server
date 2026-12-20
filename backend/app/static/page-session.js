@@ -381,7 +381,7 @@
   const STT_CONTROL_IDS = [
     "stt-quality", "stt-model", "stt-device", "stt-compute", "stt-beam",
     "stt-words", "stt-parallel", "stt-refine", "stt-postprocess",
-    "stt-postprocess-speakers", "stt-postprocess-provider", "stt-postprocess-model",
+    "stt-postprocess-provider", "stt-postprocess-model",
     "stt-postprocess-confidence",
   ];
 
@@ -408,10 +408,12 @@
     if (parallel && parallel.checked) stt.parallel_tracks = true;
     const refine = document.getElementById("stt-refine");
     if (refine && refine.checked) stt.refine = true;
+    // Ein Häkchen „KI-Nachbearbeitung“ steuert Text-Korrektur UND Sprecher-Nachbearbeitung.
     const postprocess = document.getElementById("stt-postprocess");
-    if (postprocess && postprocess.checked) stt.postprocess = true;
-    const postprocessSpeakers = document.getElementById("stt-postprocess-speakers");
-    if (postprocessSpeakers && postprocessSpeakers.checked) stt.postprocess_speakers = true;
+    if (postprocess) {
+      stt.postprocess = postprocess.checked;
+      stt.postprocess_speakers = postprocess.checked;
+    }
     const postprocessProvider = value("stt-postprocess-provider");
     if (postprocessProvider) stt.postprocess_provider = postprocessProvider;
     const postprocessModel = value("stt-postprocess-model");
@@ -424,8 +426,9 @@
     return stt;
   }
 
-  function applySessionStt(stt) {
+  function applySessionStt(stt, defaults) {
     const data = stt || {};
+    const fallback = defaults || {};
     const set = function (id, value) {
       const element = document.getElementById(id);
       if (element) element.value = value;
@@ -451,9 +454,13 @@
     const refine = document.getElementById("stt-refine");
     if (refine) refine.checked = !!data.refine;
     const postprocess = document.getElementById("stt-postprocess");
-    if (postprocess) postprocess.checked = !!data.postprocess;
-    const postprocessSpeakers = document.getElementById("stt-postprocess-speakers");
-    if (postprocessSpeakers) postprocessSpeakers.checked = !!data.postprocess_speakers;
+    if (postprocess) {
+      // Vorgabe, sonst effektiver Standard (ein Häkchen für Text + Sprecher).
+      const on = data.postprocess !== undefined ? data.postprocess
+        : data.postprocess_speakers !== undefined ? data.postprocess_speakers
+        : (fallback.postprocess || fallback.postprocess_speakers);
+      postprocess.checked = !!on;
+    }
     setSelect("stt-postprocess-provider", data.postprocess_provider || "");
     setSelect("stt-postprocess-model", data.postprocess_model || "");
     const confidence = document.getElementById("stt-postprocess-confidence");
@@ -580,9 +587,21 @@
     return text;
   }
 
+  // KI-Titelvorschlag unter dem Titel anzeigen (Übernehmen/Ablehnen).
+  function renderTitleSuggestion(session) {
+    const box = document.getElementById("title-suggestion");
+    if (!box) return;
+    const suggested = (session && session.suggested_title) || "";
+    const show = !!suggested && suggested !== (session && session.title);
+    box.classList.toggle("hidden", !show);
+    const value = document.getElementById("title-suggestion-value");
+    if (value && show) value.textContent = suggested;
+  }
+
   function renderMeta(data) {
     const session = data.session;
     document.getElementById("session-title").textContent = session.title || S.t("index.untitled");
+    renderTitleSuggestion(session);
     const badge = document.getElementById("session-status");
     badge.className = S.badgeClass(session.status);
     badge.textContent = S.statusLabel(session.status);
@@ -607,7 +626,10 @@
 
     // STT-Regler nur setzen, solange der Nutzer sie nicht selbst geändert hat.
     if (!sttTouched) {
-      applySessionStt((data.stt && data.stt.configured) || {});
+      applySessionStt(
+        (data.stt && data.stt.configured) || {},
+        (data.stt && data.stt.effective) || {}
+      );
     }
     const sttInfo = document.getElementById("stt-session-info");
     if (sttInfo) {
@@ -1406,7 +1428,7 @@
         fillPostprocessModels(providerSelect, modelSelect, providers, providerSelect.value, "");
       });
       if (!sttTouched && lastData && lastData.stt) {
-        applySessionStt(lastData.stt.configured || {});
+        applySessionStt(lastData.stt.configured || {}, lastData.stt.effective || {});
       }
     } catch (error) {
       /* Auswahl ist optional */
@@ -1881,6 +1903,22 @@
     } finally {
       button.disabled = false;
     }
+  });
+
+  const titleAccept = document.getElementById("title-suggestion-accept");
+  if (titleAccept) titleAccept.addEventListener("click", async function () {
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId + "/title-suggestion/accept", {});
+      S.toast(S.t("session.title_accepted"), "ok");
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
+  });
+  const titleReject = document.getElementById("title-suggestion-reject");
+  if (titleReject) titleReject.addEventListener("click", async function () {
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId + "/title-suggestion/reject", {});
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
   });
 
   reprocessButton.addEventListener("click", async function () {

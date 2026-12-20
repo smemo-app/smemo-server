@@ -153,6 +153,16 @@ Der Router (`llm/router.py`) kennt Provider-Typen (`ollama`, `openai`, `mock`), 
 je Provider eine Modellliste mit Stärke-Einordnung (`llm/catalog.py`) und erzwingt den
 Local-Only-Guard: Remote-URLs nur mit `SMEMO_ALLOW_REMOTE_LLM=true`.
 
+Zusätzlich lässt sich beim Upload **je Aufnahme** eine **Auswertungs-Vorlage**
+(`sessions.analyze_template`, leer = keine) wählen; ist sie gesetzt, läuft die
+Auswertung nach der Verarbeitung automatisch (`runner._run`). Eine globale
+Auto-Vorlage (`auto_analyze_template`) gibt es nicht mehr.
+
+Die KI schlägt ausserdem aus dem Inhalt einen **Titel** vor
+(`sessions.suggested_title`, im Web unter dem Titel mit „Übernehmen/Ablehnen“,
+`POST /api/sessions/{id}/title-suggestion/accept|reject`). Der Vorschlag setzt
+nichts automatisch; ein manuelles Umbenennen verwirft ihn.
+
 ## 4. Sprechererkennung (Diarization + Mapping)
 
 1. **Segmentierung** mit `pyannote-segmentation-3.0` (sherpa-onnx, ONNX, öffentlich).
@@ -184,7 +194,8 @@ Local-Only-Guard: Remote-URLs nur mit `SMEMO_ALLOW_REMOTE_LLM=true`.
    * `PATCH /api/sessions/{id}/segments/{segment_id}` → einzelnen Abschnitt einer
      anderen Person zuordnen
    * `POST /api/sessions/{id}/speakers/merge` → zwei Sprecher zu einer Person machen
-8. **KI-Sprecher-Nachbearbeitung** (`stt_postprocess_speakers`, eigener Durchlauf nach
+8. **KI-Sprecher-Nachbearbeitung** (`stt_postprocess_speakers`, Standard **an**, pro
+   Aufnahme abwählbar; eigener Durchlauf nach
    der Sprecher-Erkennung): ein LLM (`stt_postprocess_model`/`-provider`, leer =
    Standard) liest das nummerierte, gelabelte Transkript und liefert JSON mit Namen,
    Rollen, zusammengehörigen Stimmen und offensichtlich falsch zugeordneten

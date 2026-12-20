@@ -310,14 +310,16 @@ class Settings(BaseSettings):
     stt_refine: bool = False
     stt_refine_min_logprob: float = -1.0
     # Transkript nach der Erkennung per LLM nachbearbeiten (Zeichensetzung,
-    # Füllwörter, offensichtliche ASR-Fehler). Standard: aus (kostet Zeit).
-    stt_postprocess: bool = False
+    # Füllwörter, offensichtliche ASR-Fehler). Standard: an (pro Aufnahme
+    # abwählbar); kostet Zeit und benötigt ein erreichbares Modell.
+    stt_postprocess: bool = True
     stt_postprocess_batch_size: int = 20
     stt_postprocess_max_segments: int = 200
     stt_postprocess_prompt: str = ""
     # KI-Nachbearbeitung der Sprecher: Namen/Rollen erkennen und gleiche Stimmen
-    # zusammenführen. Läuft nach der Sprecher-Erkennung (eigener Durchlauf).
-    stt_postprocess_speakers: bool = False
+    # zusammenführen. Läuft nach der Sprecher-Erkennung (eigener Durchlauf,
+    # Standard: an, pro Aufnahme abwählbar).
+    stt_postprocess_speakers: bool = True
     # Modell/Provider für die Nachbearbeitung (leer = Standard-Provider/-Modell).
     # Das Modell wird im Web-Admin-Panel aus den bereits geladenen Modellen gewählt.
     stt_postprocess_model: str = ""
@@ -374,7 +376,6 @@ class Settings(BaseSettings):
     remote_llm_name: str = "remote"
     remote_llm_timeout_seconds: float = 180.0
     allow_remote_llm: bool = False
-    auto_analyze_template: str = ""
     transcript_max_chars: int = 60_000
 
     # --- Betrieb ------------------------------------------------------------

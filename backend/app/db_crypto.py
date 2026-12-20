@@ -25,7 +25,7 @@ from .crypto.envelope import ENVELOPE_VERSION
 from .crypto.owners import SYSTEM_OWNER, KeyService
 
 SEALED_COLUMNS: dict[str, tuple[str, ...]] = {
-    "sessions": ("title", "notes", "recording_pauses"),
+    "sessions": ("title", "suggested_title", "notes", "recording_pauses"),
     "segments": ("text", "speaker_label"),
     "speaker_clusters": ("label", "role", "suggested_label", "suggested_role"),
     "voice_profiles": ("name",),
