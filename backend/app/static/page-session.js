@@ -22,7 +22,6 @@
   let lastData = null;
   let transcriptQuery = "";
   const reprocessButton = document.getElementById("reprocess-button");
-  const rediarizeButton = document.getElementById("rediarize-button");
   const wizardButton = document.getElementById("voice-wizard-button");
   const variantBar = document.getElementById("variant-bar");
   const variantSwitcher = document.getElementById("variant-switcher");
@@ -1257,16 +1256,11 @@
     return String(value || "").trim().toLowerCase();
   }
 
-  function hasTranscript(data) {
-    return ((data && data.variants) || []).length > 0;
-  }
-
-  // Drei Aktionen im Kopf: „Neu verarbeiten“ (inkl. STT) nur bei geänderter
-  // Sprache/Sprecherzahl, „Sprecher neu berechnen“ (schnell/wort-genau) und der
-  // Assistent „Stimmen erkennen“. Zustände hängen von den geladenen Daten ab.
+  // Zwei Aktionen: „Neu verarbeiten“ (inkl. STT) nur bei geänderter
+  // Sprache/Sprecherzahl im Kopf, der Assistent „Stimmen erkennen“ im
+  // Sprecher-Panel. Zustände hängen von den geladenen Daten ab.
   function updateActionButtons(data) {
     const session = (data && data.session) || {};
-    const variants = (data && data.variants) || [];
     const active = S.isActive(session.status);
     const speakers = speakerIndex(data || {});
     const processedSpeakers = Number(session.processed_speaker_count || 0);
@@ -1283,19 +1277,6 @@
       reprocessButton.title = changed
         ? S.t("session.reprocess_title")
         : S.t("session.reprocess_unchanged");
-    }
-
-    if (rediarizeButton) {
-      // Wort-genaue Variante kann noch erzeugt werden, wenn zuletzt schnell
-      // gerechnet wurde und die wort-genaue Variante fehlt.
-      const improved = session.speaker_mode === "fast" && variants.indexOf("word") === -1;
-      rediarizeButton.textContent = improved
-        ? S.t("session.rediarize_improved")
-        : S.t("session.rediarize");
-      rediarizeButton.title = improved
-        ? S.t("session.rediarize_improved_title")
-        : S.t("session.rediarize_title");
-      rediarizeButton.disabled = !hasTranscript(data) || active;
     }
 
     if (wizardButton) {
@@ -1696,21 +1677,6 @@
       languageTouched = false;
       sttTouched = false;
       S.toast(S.t("session.reprocess_started"), "ok");
-      load();
-    } catch (error) { S.toast(error.message, "error"); }
-  });
-
-  // Sprecher neu berechnen – ohne erneute Transkription. Fehlt die wort-genaue
-  // Variante, wird sie einmalig miterzeugt (word_alignment).
-  rediarizeButton.addEventListener("click", async function () {
-    const speakers = speakerHintValue();
-    const data = lastData || {};
-    const variants = data.variants || [];
-    const improved = (data.session || {}).speaker_mode === "fast" && variants.indexOf("word") === -1;
-    const body = improved ? { speakers: speakers, word_alignment: true } : { speakers: speakers };
-    try {
-      await S.jsonPost("/api/sessions/" + sessionId + "/rediarize", body);
-      S.toast(S.t(improved ? "session.rediarize_improved_started" : "session.rediarize_started"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   });

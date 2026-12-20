@@ -40,8 +40,6 @@
           </select>
         </label>
         <button type="button" class="button ghost" id="reprocess-button" title="{{ t('session.reprocess_title') }}">{{ t("session.reprocess") }}</button>
-        <button type="button" class="button ghost" id="rediarize-button" title="{{ t('session.rediarize_title') }}">{{ t("session.rediarize") }}</button>
-        <button type="button" class="button ghost" id="voice-wizard-button" title="{{ t('session.wizard_open_title') }}">{{ t("session.wizard_open") }}</button>
         <button type="button" class="button" id="chat-ask" title="{{ t('session.chat_ask_title') }}">{{ t("session.chat_ask") }}</button>
         <button type="button" class="button danger" id="delete-button">{{ t("session.delete") }}</button>
       </div>
@@ -188,12 +186,15 @@
   <section class="panel">
     <div class="panel-head">
       <h2>{{ t("session.speakers") }}</h2>
-      <label class="inline-check volume-control" title="{{ t('session.volume') }}">
-        <span aria-hidden="true">🔊</span>
-        <input type="range" id="speaker-volume" min="0" max="100" step="1" value="50"
-               aria-label="{{ t('session.volume') }}" />
-        <span class="muted" id="speaker-volume-value">50%</span>
-      </label>
+      <div class="row wrap">
+        <button type="button" class="button ghost" id="voice-wizard-button" title="{{ t('session.wizard_open_title') }}">{{ t("session.wizard_open") }}</button>
+        <label class="inline-check volume-control" title="{{ t('session.volume') }}">
+          <span aria-hidden="true">🔊</span>
+          <input type="range" id="speaker-volume" min="0" max="100" step="1" value="50"
+                 aria-label="{{ t('session.volume') }}" />
+          <span class="muted" id="speaker-volume-value">50%</span>
+        </label>
+      </div>
     </div>
     <p class="muted">{{ t("session.speaker_help") }}</p>
     <div id="speaker-list" class="speaker-list"><p class="muted">{{ t("session.no_speakers") }}</p></div>
