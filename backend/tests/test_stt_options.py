@@ -15,6 +15,7 @@ import pytest
 from conftest import make_pcm_chunk
 from app.config import Settings
 from app.engines.stt_faster_whisper import FasterWhisperSTT
+from app.main import create_app
 from app.stt import (
     STT_MODELS,
     parse_overrides,
@@ -351,3 +352,68 @@ def test_upload_with_refine_and_postprocess_options(client, wav_bytes, wait_for)
     assert final["session"]["status"] == "completed", final["session"].get("error")
     assert final["stt"]["configured"]["refine"] is True
     assert final["stt"]["configured"]["postprocess"] is True
+
+
+# --- Erweiterte STT-Vorgabe nur für Admins (Mehrbenutzer-Betrieb) -----------
+
+def test_stt_overrides_are_admin_only_in_multi_user(
+    tmp_path, monkeypatch, wav_bytes, wait_for
+) -> None:
+    from fastapi.testclient import TestClient
+
+    admin_password = "AdminPasswort123"
+    user_password = "BenutzerPasswort123"
+    monkeypatch.setenv("SMEMO_ADMIN_INITIAL_PASSWORD", admin_password)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        models_dir=tmp_path / "models",
+        stt_engine="mock",
+        diarization_engine="mock",
+        llm_backend="mock",
+        multi_user=True,
+        max_upload_mb=8,
+        max_chunk_mb=4,
+    )
+    with TestClient(create_app(settings)) as client:
+        client.post(
+            "/api/auth/login", json={"username": "admin", "password": admin_password}
+        )
+        admin_csrf = {"X-CSRF-Token": client.cookies.get("smemo_csrf") or ""}
+        client.post(
+            "/api/users",
+            json={"username": "anna", "password": user_password, "role": "user"},
+            headers=admin_csrf,
+        )
+
+        # Admin: Katalog abrufbar, erzwungene Vorgabe wird gespeichert.
+        assert client.get("/api/stt/options").status_code == 200
+        admin_upload = client.post(
+            "/api/sessions",
+            files={"file": ("admin.wav", wav_bytes(3.0), "audio/wav")},
+            data={"title": "Admin", "language": "de", "stt_options": '{"model": "tiny"}'},
+            headers=admin_csrf,
+        )
+        assert admin_upload.status_code == 201, admin_upload.text
+        admin_final = wait_for(client, admin_upload.json()["session"]["id"])
+        assert admin_final["stt"]["configured"]["model"] == "tiny"
+
+        # Normales Konto: kein Katalog, Vorgabe wird ignoriert (immer auto).
+        client.post("/api/auth/logout")
+        client.post(
+            "/api/auth/login", json={"username": "anna", "password": user_password}
+        )
+        assert client.get("/api/stt/options").status_code == 403
+        user_csrf = {"X-CSRF-Token": client.cookies.get("smemo_csrf") or ""}
+        user_upload = client.post(
+            "/api/sessions",
+            files={"file": ("user.wav", wav_bytes(3.0), "audio/wav")},
+            data={
+                "title": "User",
+                "language": "de",
+                "stt_options": '{"model": "large-v3", "device": "cuda"}',
+            },
+            headers=user_csrf,
+        )
+        assert user_upload.status_code == 201, user_upload.text
+        user_final = wait_for(client, user_upload.json()["session"]["id"])
+        assert user_final["stt"]["configured"] == {}

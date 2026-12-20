@@ -60,6 +60,16 @@ def is_admin(user: dict[str, Any] | None) -> bool:
     return bool(user) and str(user.get("role")) == ROLE_ADMIN
 
 
+def stt_overrides_allowed(request: Request) -> bool:
+    """Erweiterte STT-Vorgaben (Debug/Test) nur für Administratoren.
+
+    Modell/Gerät/Rechenart je Aufnahme sind Diagnose-/Testfunktionen und werden
+    nur Admins angeboten. Im Altbetrieb ohne Konten (``multi_user=false``) gibt es
+    keine Rollen – dort bleibt die Vorgabe wie bisher möglich.
+    """
+    return not context(request).settings.multi_user or is_admin(current_user(request))
+
+
 def can_access_session(request: Request, session: dict[str, Any]) -> bool:
     """Mandantentrennung: jeder sieht nur eigene Sessions – auch Admins.
 

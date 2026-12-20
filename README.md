@@ -1313,13 +1313,16 @@ einstellbar über den Launcher → **Einstellungen**.
 | Zweiter Durchgang | `false` | `stt_refine`, `stt_refine_min_logprob` |
 | KI-Nachbearbeitung | `false` | `stt_postprocess`, `stt_postprocess_batch_size`, `stt_postprocess_max_segments`, `stt_postprocess_prompt` |
 
-### STT je Aufnahme erzwingen (Debug/Test)
+### STT je Aufnahme erzwingen (Debug/Test, nur Admins)
 
 Standardmässig ist alles `auto`: Modell, Gerät (CPU/GPU) und Rechenart werden aus
 `config.json` und der erkannten Hardware abgeleitet. Für **Debug- und Testzwecke**
 lässt sich je Aufnahme erzwingen, womit gerechnet wird – im Web-UI vor dem
 Verarbeiten (Upload-Formular → „Erweitert: Transkription“) und beim
-**Neu verarbeiten** einer bestehenden Aufnahme:
+**Neu verarbeiten** einer bestehenden Aufnahme. Diese erweiterten Vorgaben sind
+**ausschliesslich für Administratoren** sichtbar und wirksam; normale Konten
+sehen den Abschnitt nicht, und vom Server werden entsprechende Werte dort
+ignoriert (immer `auto`).
 
 * **Qualität** (`fast`/`balanced`/`accurate`) setzt Beam-Size, Kontextnutzung und
   Wort-Zeitstempel als Paket.

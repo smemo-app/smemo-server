@@ -1215,8 +1215,10 @@ async def export_formats() -> dict:
 
 
 @router.get("/stt/options")
-async def stt_options(request: Request) -> dict:
-    """Auswahllisten + Vorgaben für die STT-Einstellung (Debug/Test).
+async def stt_options(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Auswahllisten + Vorgaben für die STT-Einstellung (Debug/Test, nur Admins).
 
     Liefert die erlaubten Modelle, Geräte, Rechenarten und Qualitätsmodi sowie
     die aktuell wirksame ``auto``-Vorgabe und die erkannte Hardware.

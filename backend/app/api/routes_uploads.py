@@ -13,7 +13,13 @@ from pydantic import BaseModel, Field, model_validator
 from .. import repository as repo
 from ..security import CONTAINERS_BY_EXTENSION, sniff_audio_container, validate_upload_name
 from ..stt import parse_overrides
-from .deps import can_access_session, context, record_activity, session_owner_id
+from .deps import (
+    can_access_session,
+    context,
+    record_activity,
+    session_owner_id,
+    stt_overrides_allowed,
+)
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -75,7 +81,8 @@ async def create_upload(request: Request, payload: UploadCreate) -> dict:
     extension, display_name = validate_upload_name(payload.filename, ctx.settings)
     fallback_title = Path(display_name).stem[:120] or "Upload"
     owner = session_owner_id(request)
-    stt_clean = parse_overrides(payload.stt)
+    # Erweiterte STT-Vorgabe (Debug/Test) nur für Admins; sonst bleibt es bei "auto".
+    stt_clean = parse_overrides(payload.stt) if stt_overrides_allowed(request) else {}
     session = repo.create_session(
         ctx.db,
         title=(payload.title or "").strip()[:200] or fallback_title,

@@ -408,6 +408,10 @@
       ].forEach(function (element) {
         if (element) element.classList.toggle("hidden", !isAdmin);
       });
+      // Erweiterte STT-Vorgabe (Debug/Test) – immer sichtbar/verwendbar für
+      // Admins, für normale Konten ausgeblendet.
+      const sttDetails = document.getElementById("stt-details");
+      if (sttDetails) sttDetails.classList.toggle("hidden", !isAdmin);
       if (logoutButton) logoutButton.classList.remove("hidden");
     } catch (error) {
       /* Statusanzeige ist optional */

@@ -34,6 +34,7 @@ from .deps import (
     record_activity,
     require_admin_reason,
     session_owner_id,
+    stt_overrides_allowed,
 )
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
@@ -304,7 +305,8 @@ async def create_session(
     settings = ctx.settings
     extension, display_name = validate_upload_name(file.filename or "", settings)
     fallback_title = Path(display_name).stem[:120] or "Upload"
-    stt_clean = parse_overrides(stt_options)
+    # Erweiterte STT-Vorgabe (Debug/Test) nur für Admins; sonst bleibt es bei "auto".
+    stt_clean = parse_overrides(stt_options) if stt_overrides_allowed(request) else {}
     session = repo.create_session(
         ctx.db,
         title=(title or "").strip()[:200] or fallback_title,
@@ -410,7 +412,7 @@ async def reprocess(
     new_speakers: int | None = None
     new_mode: str | None = None
     new_stt: str | None = None
-    if payload is not None and payload.stt is not None:
+    if payload is not None and payload.stt is not None and stt_overrides_allowed(request):
         cleaned = parse_overrides(payload.stt)
         new_stt = json.dumps(cleaned, ensure_ascii=False) if cleaned else ""
         repo.update_session(ctx.db, session_id, stt_options=new_stt)

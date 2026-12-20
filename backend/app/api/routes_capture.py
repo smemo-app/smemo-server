@@ -19,7 +19,7 @@ from ..audio import SAMPLE_RATE, pcm16_duration_ms
 from ..languages import normalize_language
 from ..storage import is_valid_session_id
 from ..stt import parse_overrides
-from .deps import can_access_session, context, record_activity, session_owner_id
+from .deps import can_access_session, context, record_activity, session_owner_id, stt_overrides_allowed
 from .routes_sessions import session_detail
 
 router = APIRouter(prefix="/api/capture", tags=["capture"])
@@ -61,7 +61,8 @@ def _require_capturing(request: Request, session_id: str) -> dict:
 async def create_capture(request: Request, payload: CaptureCreate) -> dict:
     ctx = context(request)
     roles = SOURCE_ROLES[payload.source]
-    stt_clean = parse_overrides(payload.stt)
+    # Erweiterte STT-Vorgabe (Debug/Test) nur für Admins; sonst bleibt es bei "auto".
+    stt_clean = parse_overrides(payload.stt) if stt_overrides_allowed(request) else {}
     session = repo.create_session(
         ctx.db,
         title=payload.title.strip()[:200] or "Live-Aufnahme",
