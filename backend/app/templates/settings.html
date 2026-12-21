@@ -14,22 +14,6 @@
   <div id="engine-list" class="status-grid"><p class="muted">{{ t("settings.loading_status") }}</p></div>
   <p class="muted" id="hardware-hint"></p>
   <details class="details" open>
-    <summary>{{ t("stt.title") }}</summary>
-    <p class="muted">{{ t("stt.global_hint") }}</p>
-    <div id="stt-status"><p class="muted">{{ t("common.loading") }}</p></div>
-    <p class="muted" id="stt-recommendation"></p>
-    <form id="stt-model-form" class="row wrap mt-12">
-      <label>{{ t("stt.model") }}
-        <select id="stt-model"></select>
-      </label>
-      <label>{{ t("stt.live_model") }}
-        <select id="stt-live-model"></select>
-      </label>
-      <button type="submit" class="button primary" id="stt-model-save">{{ t("common.save") }}</button>
-      <span class="muted" id="stt-model-status"></span>
-    </form>
-  </details>
-  <details class="details" open>
     <summary>{{ t("settings.providers_models") }}</summary>
     <div id="llm-provider-list"></div>
   </details>
@@ -37,6 +21,23 @@
     <summary>{{ t("settings.config_summary") }}</summary>
     <pre id="config-dump" class="codeblock">…</pre>
   </details>
+</section>
+
+<section class="panel">
+  <h2>{{ t("stt.title") }}</h2>
+  <p class="muted">{{ t("stt.global_hint") }}</p>
+  <div id="stt-status"><p class="muted">{{ t("common.loading") }}</p></div>
+  <p class="muted" id="stt-recommendation"></p>
+  <form id="stt-model-form" class="row wrap mt-12">
+    <label>{{ t("stt.model") }}
+      <select id="stt-model"></select>
+    </label>
+    <label>{{ t("stt.live_model") }}
+      <select id="stt-live-model"></select>
+    </label>
+    <button type="submit" class="button primary" id="stt-model-save">{{ t("common.save") }}</button>
+    <span class="muted" id="stt-model-status"></span>
+  </form>
 </section>
 
 <section class="panel">

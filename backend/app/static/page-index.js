@@ -147,8 +147,8 @@
     const stt = {};
     const quality = value("stt-quality");
     if (quality && quality !== "auto") stt.quality = quality;
-    const model = value("stt-model");
-    if (model && model !== "auto") stt.model = model;
+    // Das Transkriptions-Modell ist global in den Einstellungen festgelegt und
+    // wird hier bewusst nicht mehr je Aufnahme gewählt.
     const device = value("stt-device");
     if (device && device !== "auto") stt.device = device;
     const compute = value("stt-compute");

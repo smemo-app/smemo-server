@@ -379,7 +379,7 @@
   // Alle Regler stehen auf „auto“; nur explizit gewählte Werte werden gesendet.
   let sttTouched = false;
   const STT_CONTROL_IDS = [
-    "stt-quality", "stt-model", "stt-device", "stt-compute", "stt-beam",
+    "stt-quality", "stt-device", "stt-compute", "stt-beam",
     "stt-words", "stt-parallel", "stt-refine", "stt-postprocess",
     "stt-postprocess-provider", "stt-postprocess-model",
     "stt-postprocess-confidence",
@@ -393,8 +393,8 @@
     const stt = {};
     const quality = value("stt-quality");
     if (quality && quality !== "auto") stt.quality = quality;
-    const model = value("stt-model");
-    if (model && model !== "auto") stt.model = model;
+    // Das Transkriptions-Modell ist global in den Einstellungen festgelegt und
+    // wird hier bewusst nicht mehr je Aufnahme gewählt.
     const device = value("stt-device");
     if (device && device !== "auto") stt.device = device;
     const compute = value("stt-compute");
@@ -443,7 +443,6 @@
       element.value = text;
     };
     set("stt-quality", data.quality || "auto");
-    set("stt-model", data.model || "auto");
     set("stt-device", data.device || "auto");
     set("stt-compute", data.compute_type || "auto");
     set("stt-beam", data.beam_size ? String(data.beam_size) : "auto");

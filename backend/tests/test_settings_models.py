@@ -69,6 +69,19 @@ def test_patch_whisper_model(tmp_path: Path) -> None:
         assert info["config"]["whisper_model"] == "medium"
 
 
+def test_transcription_page_has_no_model_selector(tmp_path: Path) -> None:
+    """Das Modell ist global – die Aufnahmeseite bietet keine Auswahl mehr an."""
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/")
+
+    assert page.status_code == 200
+    # Die erweiterte STT-Vorgabe bleibt, aber ohne Modellauswahl.
+    assert 'id="stt-details"' in page.text
+    assert 'id="stt-model"' not in page.text
+
+
 def test_settings_page_has_stt_live_model_and_recommendation(tmp_path: Path) -> None:
     """Live-Vorschau-Modell und Hardware-Empfehlung sind in der Seite verdrahtet."""
     settings = _settings(tmp_path)
