@@ -100,26 +100,35 @@
         text: S.t("stt.installed") + ": " + ((data.installed_models || []).join(", ") || "–"),
       }));
       container.replaceChildren.apply(container, items);
+      // Hardware-Empfehlung anzeigen (nur Hinweis – die Wahl trifft der Admin).
+      const rec = document.getElementById("stt-recommendation");
+      if (rec) {
+        rec.textContent = data.recommended_model
+          ? S.t("stt.recommended") + ": " + data.recommended_model
+          : "";
+      }
       await renderSttModelSelect(data);
     } catch (error) {
       container.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
     }
   }
 
-  // Whisper-Modell (SST) auswählen und ändern (on the fly).
+  // Globales Whisper-Modell (STT) + Live-Vorschau-Modell auswählen.
   async function renderSttModelSelect(catalog) {
     const select = document.getElementById("stt-model");
     if (!select) return;
-    let current = "";
+    let config = {};
     try {
       const info = await S.api("/api/system/info");
-      current = (info.config && info.config.whisper_model) || "";
+      config = (info && info.config) || {};
     } catch (error) {
       /* Abschnitt ist optional (z. B. ohne Adminrechte im Token-Betrieb). */
     }
     const models = catalog.models || [];
     const installed = new Set(catalog.installed_models || []);
     const known = installed.size > 0;
+
+    // Globales Modell (gilt für alle Nutzer).
     select.replaceChildren();
     models.forEach(function (name) {
       const missing = known && !installed.has(name);
@@ -128,10 +137,27 @@
         text: name + (missing ? S.t("settings.stt_model.not_installed") : ""),
       }));
     });
+    const current = config.whisper_model || catalog.configured_model || "";
     if (current && models.indexOf(current) === -1) {
       select.appendChild(S.el("option", { value: current, text: current }));
     }
     select.value = current || models[0] || "";
+
+    // Live-Vorschau-Modell (leer = Hauptmodell).
+    const liveSelect = document.getElementById("stt-live-model");
+    if (liveSelect) {
+      liveSelect.replaceChildren(S.el("option", {
+        value: "", text: S.t("stt.live_model_default"),
+      }));
+      models.forEach(function (name) {
+        liveSelect.appendChild(S.el("option", { value: name, text: name }));
+      });
+      const live = config.whisper_live_model || "";
+      if (live && models.indexOf(live) === -1) {
+        liveSelect.appendChild(S.el("option", { value: live, text: live }));
+      }
+      liveSelect.value = live;
+    }
   }
 
   const sttModelForm = document.getElementById("stt-model-form");
@@ -141,8 +167,11 @@
       const select = document.getElementById("stt-model");
       const model = select ? select.value.trim() : "";
       if (!model) return;
+      const payload = { whisper_model: model };
+      const liveSelect = document.getElementById("stt-live-model");
+      if (liveSelect) payload.whisper_live_model = liveSelect.value.trim();
       try {
-        await S.jsonPost("/api/settings", { whisper_model: model }, "PATCH");
+        await S.jsonPost("/api/settings", payload, "PATCH");
         S.toast(S.t("settings.stt_model.saved"), "ok");
         loadStt();
       } catch (error) {
@@ -700,21 +729,31 @@
   async function loadHardwareRec() {
     const container = document.getElementById("hw-rec");
     if (!container) return;
+    let report;
     try {
-      renderHardwareRec(await S.api("/api/system/hardware"));
+      report = await S.api("/api/system/hardware");
     } catch (error) {
       container.replaceChildren(S.el("p", { class: "muted", text: "–" }));
+      return;
     }
+    // STT-Katalog separat: liefert die installierten Whisper-Modelle für die
+    // Rot-Markierung des empfohlenen Transkriptions-Modells. Optional.
+    let sttCatalog = {};
+    try { sttCatalog = await S.api("/api/stt/options"); } catch (error) { /* optional */ }
+    renderHardwareRec(report, sttCatalog);
   }
 
-  function renderHardwareRec(report) {
+  function renderHardwareRec(report, sttCatalog) {
     const container = document.getElementById("hw-rec");
     if (!container) return;
     hardwareReport = report || {};
+    sttCatalog = sttCatalog || {};
     const hw = hardwareReport.hardware || {};
     const tiers = hardwareReport.tiers || {};
     const current = (hardwareReport.recommended && hardwareReport.recommended.tier) || hw.tier || "";
     const installed = installedSet();
+    const whisperInstalled = new Set(sttCatalog.installed_models || []);
+    const whisperKnown = whisperInstalled.size > 0;
     container.replaceChildren();
 
     const gpuText = hw.gpu_name
@@ -728,6 +767,29 @@
     }));
     container.appendChild(S.el("p", { class: "muted hw-legend",
       text: S.t("settings.hardware_rec.legend") }));
+
+    // Empfohlenes Transkriptions-(STT-)Modell für die erkannte Hardware.
+    const sttRec = hardwareReport.stt || {};
+    if (sttRec.model) {
+      const sttMissing = whisperKnown && !whisperInstalled.has(sttRec.model);
+      const sttLine = S.el("div", { class: "muted hw-stt" },
+        S.t("dashboard.hardware_rec.stt") + ": ");
+      sttLine.appendChild(S.el("code", {
+        class: sttMissing ? "hw-missing" : "",
+        title: sttMissing ? S.t("settings.hardware_rec.not_installed") : "",
+        text: sttRec.model,
+      }));
+      sttLine.appendChild(S.el("span", {
+        text: " · " + (sttRec.device === "cuda" ? S.t("settings.gpu_cuda") : S.t("settings.cpu")),
+      }));
+      // Empfehlung direkt als globales Modell übernehmen (wie bei den Aufgaben).
+      sttLine.appendChild(S.el("button", {
+        class: "button ghost hw-apply", type: "button",
+        text: S.t("dashboard.hardware_rec.apply"),
+        onclick: function () { applySttRecommendation(sttRec.model); },
+      }));
+      container.appendChild(sttLine);
+    }
 
     const grid = S.el("div", { class: "hw-grid" });
     ["low", "medium", "high"].forEach(function (tier) {
@@ -743,6 +805,12 @@
           S.el("td", {}, modelCode(rec.tasks[task], installed))
         ));
       });
+      if (rec.stt_model) {
+        tbody.appendChild(S.el("tr", {},
+          S.el("td", { text: S.t("dashboard.hardware_rec.stt") }),
+          S.el("td", {}, modelCode(rec.stt_model, whisperInstalled))
+        ));
+      }
       table.appendChild(tbody);
       card.appendChild(table);
       const embedLine = S.el("div", { class: "hw-line" },
@@ -778,6 +846,20 @@
         S.toast(S.t("dashboard.hardware_rec.applied"), "ok");
       }
       loadProviders();
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
+  }
+
+  // Empfohlenes Transkriptions-Modell als globale Vorgabe übernehmen.
+  async function applySttRecommendation(model) {
+    if (!model) return;
+    try {
+      await S.jsonPost("/api/settings", { whisper_model: model }, "PATCH");
+      S.toast(S.t("settings.hardware_rec.stt_applied") + " " + model, "ok");
+      // STT-Sektion (Auswahl + wirksames Modell) und Empfehlung neu laden.
+      loadStt();
+      loadHardwareRec();
     } catch (error) {
       S.toast(error.message, "error");
     }

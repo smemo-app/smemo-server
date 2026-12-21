@@ -354,6 +354,22 @@ def installed_models(settings: Settings) -> list[str]:
     return found
 
 
+def recommended_model(settings: Settings) -> str:
+    """Hardware-basiert empfohlenes Whisper-Modell (nur Anzeige).
+
+    Berücksichtigt RAM/VRAM (:mod:`app.hardware`) und ob die GPU (CUDA)
+    tatsächlich nutzbar ist. Die Empfehlung ändert **nichts** von selbst –
+    der Admin wählt das Modell; hier wird nur die passende Wahl vorgeschlagen.
+    Fehler werden still ignoriert (die Anzeige ist optional).
+    """
+    try:
+        from .hardware import detect, stt_recommendation
+
+        return str(stt_recommendation(detect(), cuda=cuda_usable())["model"])
+    except Exception:  # noqa: BLE001 - Empfehlung ist optional
+        return ""
+
+
 def catalog(settings: Settings) -> dict[str, Any]:
     """Auswahllisten + Vorgaben für die Web-UI (Debug/Test)."""
     default = resolve_options(settings)
@@ -366,6 +382,8 @@ def catalog(settings: Settings) -> dict[str, Any]:
         "cuda_compute_types": list(cuda_compute_types()),
         "cuda_usable": cuda_usable(),
         "installed_models": installed_models(settings),
+        "recommended_model": recommended_model(settings),
+        "configured_model": normalize_model(settings.whisper_model, settings.whisper_model),
         "default": default.as_dict(),
         "default_label": describe(default),
     }
@@ -388,5 +406,6 @@ __all__ = [
     "normalize_model",
     "normalize_quality",
     "parse_overrides",
+    "recommended_model",
     "resolve_options",
 ]

@@ -60,6 +60,15 @@ EMBEDDING_RECOMMENDATIONS: dict[str, str] = {
     "high": "bge-m3",
 }
 
+#: Empfohlenes Whisper-(STT-)Modell je Stufe und Gerät.
+#: Auf der GPU sind grössere Modelle sinnvoll; ohne nutzbare GPU bleibt die
+#: Empfehlung bewusst CPU-tauglich (RAM/Kerne statt VRAM).
+STT_RECOMMENDATIONS: dict[str, dict[str, str]] = {
+    "low": {"cpu": "base", "cuda": "small"},
+    "medium": {"cpu": "small", "cuda": "medium"},
+    "high": {"cpu": "medium", "cuda": "large-v3"},
+}
+
 #: Kurzbeschreibung je Stufe (für die Anzeige).
 TIER_LABELS: dict[str, str] = {
     "low": "Niedrig (wenig RAM, keine/kleine GPU)",
@@ -175,23 +184,50 @@ def detect() -> HardwareInfo:
 
 
 def recommendations_for(tier: str) -> dict[str, Any]:
-    """Empfehlungen (Modelle je Aufgabe + Embedding) für eine Stufe."""
+    """Empfehlungen (Modelle je Aufgabe + Embedding + STT) für eine Stufe.
+
+    ``stt_model`` ist die CPU-taugliche Empfehlung der Stufe. Ob mit GPU eine
+    grössere Wahl sinnvoll ist, entscheidet :func:`stt_recommendation` anhand
+    der tatsächlich erkannten Hardware.
+    """
     key = tier if tier in RECOMMENDATIONS else "low"
+    stt = STT_RECOMMENDATIONS.get(key, STT_RECOMMENDATIONS["low"])
     return {
         "tier": key,
         "label": TIER_LABELS.get(key, key),
         "tasks": dict(RECOMMENDATIONS[key]),
         "embedding": EMBEDDING_RECOMMENDATIONS.get(key, "nomic-embed-text"),
+        "stt_model": stt["cpu"],
     }
 
 
-def hardware_report() -> dict[str, Any]:
-    """Hardware + Empfehlungen für die aktuelle Maschine (für die Web-UI)."""
+def stt_recommendation(info: HardwareInfo, *, cuda: bool) -> dict[str, Any]:
+    """Empfohlenes Transkriptions-(Whisper-)Modell für die erkannte Hardware.
+
+    ``cuda`` gibt an, ob die GPU **tatsächlich** nutzbar ist (CTranslate2 plus
+    CUDA-Bibliotheken). Ohne nutzbare GPU bleibt die Empfehlung CPU-tauglich –
+    so entspricht sie dem, was die Hardware wirklich leisten kann (RAM/Kerne).
+    """
+    tier = info.tier if info.tier in STT_RECOMMENDATIONS else "low"
+    device = "cuda" if cuda else "cpu"
+    model = STT_RECOMMENDATIONS[tier].get(device) or STT_RECOMMENDATIONS[tier]["cpu"]
+    return {"tier": tier, "device": device, "model": model}
+
+
+def hardware_report(cuda: bool | None = None) -> dict[str, Any]:
+    """Hardware + Empfehlungen für die aktuelle Maschine (für die Web-UI).
+
+    ``cuda`` steuert die STT-Empfehlung (GPU vs. CPU). Ohne explizite Angabe
+    gilt eine sichtbare GPU mit VRAM als nutzbar.
+    """
     info = detect()
+    if cuda is None:
+        cuda = info.vram_gb > 0 and bool(info.gpu_name)
     return {
         "hardware": info.as_dict(),
         "tiers": {tier: recommendations_for(tier) for tier in TIERS},
         "recommended": recommendations_for(info.tier),
+        "stt": stt_recommendation(info, cuda=bool(cuda)),
     }
 
 
@@ -200,10 +236,12 @@ __all__ = [
     "GIB",
     "HardwareInfo",
     "RECOMMENDATIONS",
+    "STT_RECOMMENDATIONS",
     "TIERS",
     "TIER_LABELS",
     "classify",
     "detect",
     "hardware_report",
     "recommendations_for",
+    "stt_recommendation",
 ]

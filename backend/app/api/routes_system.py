@@ -923,8 +923,12 @@ async def system_gpu(
 async def system_hardware(
     request: Request, _admin: None = Depends(require_admin_in_multi_user)
 ) -> dict:
-    """Erkannte Hardware + Modellempfehlungen je Stufe (low/medium/high)."""
-    return _hardware_report()
+    """Erkannte Hardware + Modellempfehlungen je Stufe (low/medium/high).
+
+    Die STT-Empfehlung berücksichtigt, ob die GPU (CUDA) tatsächlich nutzbar
+    ist – sonst bleibt sie CPU-tauglich.
+    """
+    return _hardware_report(cuda=_stt_cuda_usable())
 
 
 @router.get("/system/info")
@@ -1056,6 +1060,9 @@ class SettingsPatch(BaseModel):
 
     # Speech-to-Text Einstellungen
     whisper_model: str | None = Field(None, description="Whisper Modell (tiny|base|small|medium|large-v3)")
+    whisper_live_model: str | None = Field(
+        None, description="Whisper-Modell nur für die Live-Vorschau (leer = Hauptmodell)"
+    )
     whisper_device: str | None = Field(None, description="Gerät: cpu oder cuda")
     whisper_compute_type: str | None = Field(
         None, description="Rechenart: int8|int8_float16|float16|float32"
@@ -1158,6 +1165,7 @@ def _apply_settings_patch(settings: Settings, patch: SettingsPatch) -> Settings:
 
     # STT-Einstellungen
     _set_if_not_none(s, patch.whisper_model, "whisper_model")
+    _set_if_not_none(s, patch.whisper_live_model, "whisper_live_model")
     _set_if_not_none(s, patch.whisper_device, "whisper_device")
     _set_if_not_none(s, patch.whisper_compute_type, "whisper_compute_type")
     _set_if_not_none(s, patch.stt_quality_mode, "stt_quality_mode")

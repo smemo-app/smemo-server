@@ -345,3 +345,40 @@ def test_gpu_stats_falls_back_to_nvidia_smi(monkeypatch) -> None:
     assert stats["memory_used_mb"] == 2048
     assert stats["memory_total_mb"] == 12288
     assert stats["temperature_c"] == 55
+
+
+def test_stt_recommendation_by_tier_and_device() -> None:
+    """Empfohlenes Whisper-Modell hängt von Stufe und nutzbarer GPU ab."""
+    from app.hardware import HardwareInfo, stt_recommendation
+
+    low = HardwareInfo(
+        platform="Linux", cpu_cores=4, ram_gb=8.0, gpu_name="", vram_gb=0.0, tier="low"
+    )
+    high = HardwareInfo(
+        platform="Linux", cpu_cores=16, ram_gb=64.0, gpu_name="NVIDIA", vram_gb=24.0, tier="high"
+    )
+
+    assert stt_recommendation(low, cuda=False)["model"] == "base"
+    assert stt_recommendation(low, cuda=True)["model"] == "small"
+    assert stt_recommendation(high, cuda=False)["model"] == "medium"
+    assert stt_recommendation(high, cuda=True)["model"] == "large-v3"
+    assert stt_recommendation(high, cuda=True)["device"] == "cuda"
+    assert stt_recommendation(high, cuda=False)["device"] == "cpu"
+
+
+def test_hardware_report_includes_stt_recommendation() -> None:
+    """Der Hardware-Bericht enthält die STT-Empfehlung (gesamt und je Stufe)."""
+    from app.hardware import TIERS, hardware_report
+
+    for cuda in (True, False):
+        report = hardware_report(cuda=cuda)
+        assert report["stt"]["model"] in (
+            "tiny",
+            "base",
+            "small",
+            "medium",
+            "large-v3",
+        )
+        assert report["stt"]["device"] == ("cuda" if cuda else "cpu")
+        for tier in TIERS:
+            assert report["tiers"][tier]["stt_model"]

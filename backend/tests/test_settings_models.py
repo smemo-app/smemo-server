@@ -67,3 +67,53 @@ def test_patch_whisper_model(tmp_path: Path) -> None:
         assert "whisper_model" in response.json()["changed"]
         info = client.get("/api/system/info").json()
         assert info["config"]["whisper_model"] == "medium"
+
+
+def test_settings_page_has_stt_live_model_and_recommendation(tmp_path: Path) -> None:
+    """Live-Vorschau-Modell und Hardware-Empfehlung sind in der Seite verdrahtet."""
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/settings")
+
+    assert page.status_code == 200
+    assert 'id="stt-live-model"' in page.text
+    assert 'id="stt-recommendation"' in page.text
+
+
+def test_patch_whisper_live_model(tmp_path: Path) -> None:
+    """Live-Vorschau-Modell lässt sich per PATCH ändern (leer = Hauptmodell)."""
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        response = client.patch(
+            "/api/settings", json={"whisper_live_model": "tiny"}
+        )
+        assert response.status_code == 200, response.text
+        assert "whisper_live_model" in response.json()["changed"]
+        info = client.get("/api/system/info").json()
+        assert info["config"]["whisper_live_model"] == "tiny"
+
+        # Leerer Wert schaltet wieder auf das Hauptmodell zurück.
+        cleared = client.patch("/api/settings", json={"whisper_live_model": ""})
+        assert cleared.status_code == 200, cleared.text
+        assert "whisper_live_model" in cleared.json()["changed"]
+        info = client.get("/api/system/info").json()
+        assert info["config"]["whisper_live_model"] == ""
+
+
+def test_stt_catalog_exposes_recommendation(tmp_path: Path) -> None:
+    """Der STT-Katalog nennt das hardware-basiert empfohlene Modell."""
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        data = client.get("/api/stt/options").json()
+
+    assert data["recommended_model"] in (
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+    )
+    assert data["configured_model"] == "small"
