@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from .. import repository as repo
 from ..chat_skills import load_builtin_chat_skills
-from ..llm import CAPABILITY_LABELS, LLMError
+from ..llm import CAPABILITY_LABELS, LLMError, TaskConfig, model_capabilities
 from ..pipeline.chat import (
     DEFAULT_TITLE,
     attachment_extension,
@@ -285,11 +285,55 @@ def _serialize_event(request: Request, chat_id: str, event: dict[str, Any]) -> d
 
 
 # --- Modelle und Skills -----------------------------------------------------
+def _resolve_provider(llm: Any, provider: str) -> str:
+    """Provider-Name auflösen (wie im Task-Dispatcher)."""
+    name = (provider or "").strip()
+    names = llm.provider_names()
+    if name and name in names:
+        return name
+    if "local" in names:
+        return "local"
+    return llm.default_provider
+
+
+def _chat_allowed_models(ctx: Any) -> set[tuple[str, str]]:
+    """(Provider, Modell)-Paare, die im Chat wählbar sind.
+
+    Nur Modelle, die der Aufgabe ``chat`` zugewiesen sind. Ist keine Zuordnung
+    gesetzt, wird das effektive Modell aus der Zuordnung (Aufgabe → Modell)
+    angeboten.
+    """
+    entry = TaskConfig(ctx.settings).get("chat")
+    provider = _resolve_provider(ctx.llm, str(entry.get("provider") or ""))
+    model = str(entry.get("model") or "")
+    if not model:
+        return set()
+    return {(provider, model)}
+
+
+def _synthetic_model(provider_type: str, model_id: str, provider: str) -> dict:
+    """Platzhalter für ein konfiguriertes Modell, das (noch) nicht gelistet ist."""
+    return {
+        "id": model_id,
+        "provider": provider,
+        "strength": "unbekannt",
+        "note": "",
+        "installed": False,
+        "capabilities": model_capabilities(provider_type, model_id),
+    }
+
+
 @router.get("/chat/models")
 async def chat_models(request: Request) -> dict:
-    """Alle Provider inkl. Modelle, Stärke und Fähigkeiten (für die Auswahl)."""
+    """Provider inkl. Modelle für die Chat-Auswahl.
+
+    Im Chat sind nur Modelle wählbar, die der Aufgabe ``chat`` zugewiesen sind.
+    Ohne Zuordnung wird das effektive Modell aus der Zuordnung (Aufgabe → Modell)
+    angeboten.
+    """
     ctx = context(request)
     health = await ctx.llm.health_all()
+    allowed = _chat_allowed_models(ctx)
     providers = []
     for name in ctx.llm.provider_names():
         info = ctx.llm.info(name)
@@ -297,12 +341,26 @@ async def chat_models(request: Request) -> dict:
         models = await ctx.llm.models(name)
         for model in models:
             model["provider"] = name
+        selected = [
+            model
+            for model in models
+            if (name, str(model.get("id") or "")) in allowed
+        ]
+        # Konfiguriertes Modell ergänzen, falls es (noch) nicht in der Liste steht.
+        for provider_name, model_id in allowed:
+            if provider_name != name:
+                continue
+            if any(str(model.get("id") or "") == model_id for model in selected):
+                continue
+            selected.append(_synthetic_model(info.type, model_id, name))
+        if not selected:
+            continue
         providers.append(
             {
                 **info.as_dict(),
                 "available": bool(status.available) if status else False,
                 "detail": status.detail if status else "",
-                "models": models,
+                "models": selected,
             }
         )
     return {

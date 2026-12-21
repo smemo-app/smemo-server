@@ -124,6 +124,32 @@ def test_chat_models_reports_capabilities(client) -> None:
     assert all("capabilities" in model for model in models)
 
 
+def test_chat_models_only_shows_chat_task_models(client) -> None:
+    """Im Chat sind nur für die Aufgabe ``chat`` markierte Modelle wählbar."""
+    # Ohne Zuordnung: das effektive Modell (Fallback ``ollama_model``).
+    data = client.get("/api/chat/models").json()
+    ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
+    assert ids == ["llama3.1:8b"]
+
+    # Ein Modell für ``chat`` markieren -> nur dieses ist wählbar.
+    response = client.patch(
+        "/api/llm/tasks/model",
+        json={"model": "chat-only:7b", "provider": "local", "tasks": ["chat"]},
+    )
+    assert response.status_code == 200, response.text
+    data = client.get("/api/chat/models").json()
+    ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
+    assert ids == ["chat-only:7b"]
+    # Ein anderes Modell für ``chat`` ersetzt die Zuordnung.
+    client.patch(
+        "/api/llm/tasks/model",
+        json={"model": "chat-neu:3b", "provider": "local", "tasks": ["chat"]},
+    )
+    data = client.get("/api/chat/models").json()
+    ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
+    assert ids == ["chat-neu:3b"]
+
+
 def test_chat_page_renders(client) -> None:
     response = client.get("/chat")
     assert response.status_code == 200
