@@ -196,6 +196,7 @@
       renderModelList();
       await loadDefaultModel();
       await loadEffectiveTasks();
+      await loadHardwareRec();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
         S.el("p", { class: "error-line", text: S.t("settings.llm_provider_error") + ": " + error.message })
@@ -522,6 +523,79 @@
       container.replaceChildren(table);
     } catch (error) {
       container.replaceChildren(S.el("p", { class: "muted", text: "–" }));
+    }
+  }
+
+  // -- Hardware + Modell-Empfehlungen (low/medium/high) ---------------------
+  function taskLabel(task) {
+    const key = "settings.task_models.short_" + task;
+    const label = S.t(key);
+    return label === key ? task : label;
+  }
+
+  async function loadHardwareRec() {
+    const container = document.getElementById("hw-rec");
+    if (!container) return;
+    try {
+      renderHardwareRec(await S.api("/api/system/hardware"));
+    } catch (error) {
+      container.replaceChildren(S.el("p", { class: "muted", text: "–" }));
+    }
+  }
+
+  function renderHardwareRec(report) {
+    const container = document.getElementById("hw-rec");
+    if (!container) return;
+    const hw = (report && report.hardware) || {};
+    const tiers = (report && report.tiers) || {};
+    const current = (report && report.recommended && report.recommended.tier) || hw.tier || "";
+    container.replaceChildren();
+
+    const gpuText = hw.gpu_name
+      ? hw.gpu_name + (hw.vram_gb ? " (" + hw.vram_gb + " GB " + S.t("dashboard.hardware_rec.vram") + ")" : "")
+      : S.t("dashboard.hardware_rec.none");
+    container.appendChild(S.el("p", { class: "muted",
+      text: S.t("dashboard.hardware_rec.detected") + ": "
+        + (hw.cpu_cores || "?") + " " + S.t("dashboard.hardware_rec.cpu")
+        + " · " + (hw.ram_gb || "?") + " GB " + S.t("dashboard.hardware_rec.ram")
+        + " · " + S.t("dashboard.hardware_rec.gpu") + ": " + gpuText
+    }));
+
+    const grid = S.el("div", { class: "hw-grid" });
+    ["low", "medium", "high"].forEach(function (tier) {
+      const rec = tiers[tier];
+      if (!rec) return;
+      const card = S.el("div", { class: "hw-card" + (tier === current ? " current" : "") });
+      card.appendChild(S.el("h4", { text: rec.label || tier }));
+      const table = S.el("table");
+      const tbody = S.el("tbody");
+      Object.keys(rec.tasks || {}).forEach(function (task) {
+        tbody.appendChild(S.el("tr", {},
+          S.el("td", { text: taskLabel(task) }),
+          S.el("td", {}, S.el("code", { text: rec.tasks[task] }))
+        ));
+      });
+      table.appendChild(tbody);
+      card.appendChild(table);
+      card.appendChild(S.el("div", { class: "hw-line",
+        text: S.t("dashboard.hardware_rec.embedding") + ": " + (rec.embedding || "–") }));
+      card.appendChild(S.el("button", {
+        class: "button ghost hw-apply", type: "button",
+        text: S.t("dashboard.hardware_rec.apply"),
+        onclick: function () { applyRecommendation(tier); },
+      }));
+      grid.appendChild(card);
+    });
+    container.appendChild(grid);
+  }
+
+  async function applyRecommendation(tier) {
+    try {
+      await S.jsonPost("/api/llm/tasks/apply-recommendation", { tier: tier });
+      S.toast(S.t("dashboard.hardware_rec.applied"), "ok");
+      loadProviders();
+    } catch (error) {
+      S.toast(error.message, "error");
     }
   }
 

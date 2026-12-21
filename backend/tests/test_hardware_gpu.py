@@ -121,6 +121,20 @@ def test_settings_page_shows_hardware_hint(tmp_path: Path) -> None:
     assert 'id="hardware-hint"' in page.text
 
 
+def test_settings_page_shows_hardware_recommendations(tmp_path: Path) -> None:
+    """Hardware-/Modell-Empfehlungen stehen in den Einstellungen."""
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/settings")
+
+    assert page.status_code == 200
+    assert 'id="hw-rec"' in page.text
+    assert 'id="task-effective"' in page.text
+    # Die Empfehlungen stehen unterhalb der effektiven Zuordnung.
+    assert page.text.index('id="task-effective"') < page.text.index('id="hw-rec"')
+
+
 def test_dashboard_page_shows_hardware_panel(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
 
@@ -129,6 +143,8 @@ def test_dashboard_page_shows_hardware_panel(tmp_path: Path) -> None:
 
     assert page.status_code == 200
     assert 'id="dash-hardware"' in page.text
+    # Die Modell-Empfehlungen sind jetzt in den Einstellungen, nicht im Dashboard.
+    assert 'id="dash-hardware-rec"' not in page.text
 
 
 def test_system_gpu_endpoint_reports_gpu_and_transcription(tmp_path: Path) -> None:

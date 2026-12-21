@@ -8,7 +8,6 @@
   const storageBox = document.getElementById("dash-storage");
   const modelsBox = document.getElementById("dash-models");
   const taskModelsBox = document.getElementById("dash-task-models");
-  const hardwareRecBox = document.getElementById("dash-hardware-rec");
   const taskLogBox = document.getElementById("dash-task-log");
   const eventsBox = document.getElementById("dash-events");
   const hardwareBox = document.getElementById("dash-hardware");
@@ -71,7 +70,6 @@
     modelsBox.appendChild(mt);
 
     renderTaskModels(data);
-    renderHardwareRec(data);
 
     eventsBox.replaceChildren();
     const events = data.events || [];
@@ -111,63 +109,6 @@
     });
     table.appendChild(body);
     taskModelsBox.appendChild(table);
-  }
-
-  // Hardware + Modell-Empfehlungen je Stufe (low/medium/high).
-  function renderHardwareRec(data) {
-    if (!hardwareRecBox) return;
-    const report = data.hardware || {};
-    const hw = report.hardware || {};
-    const tiers = report.tiers || {};
-    const current = (report.recommended && report.recommended.tier) || hw.tier || "";
-    hardwareRecBox.replaceChildren();
-
-    const gpuText = hw.gpu_name
-      ? hw.gpu_name + (hw.vram_gb ? " (" + hw.vram_gb + " GB " + S.t("dashboard.hardware_rec.vram") + ")" : "")
-      : S.t("dashboard.hardware_rec.none");
-    hardwareRecBox.appendChild(S.el("p", { class: "muted",
-      text: S.t("dashboard.hardware_rec.detected") + ": "
-        + (hw.cpu_cores || "?") + " " + S.t("dashboard.hardware_rec.cpu")
-        + " · " + (hw.ram_gb || "?") + " GB " + S.t("dashboard.hardware_rec.ram")
-        + " · " + S.t("dashboard.hardware_rec.gpu") + ": " + gpuText
-    }));
-
-    const grid = S.el("div", { class: "hw-grid" });
-    ["low", "medium", "high"].forEach(function (tier) {
-      const rec = tiers[tier];
-      if (!rec) return;
-      const card = S.el("div", { class: "hw-card" + (tier === current ? " current" : "") });
-      card.appendChild(S.el("h4", { text: rec.label || tier }));
-      const table = S.el("table");
-      const tbody = S.el("tbody");
-      Object.keys(rec.tasks || {}).forEach(function (task) {
-        tbody.appendChild(S.el("tr", {},
-          S.el("td", { text: taskLabel(task) }),
-          S.el("td", {}, S.el("code", { text: rec.tasks[task] }))
-        ));
-      });
-      table.appendChild(tbody);
-      card.appendChild(table);
-      card.appendChild(S.el("div", { class: "hw-line",
-        text: S.t("dashboard.hardware_rec.embedding") + ": " + (rec.embedding || "–") }));
-      card.appendChild(S.el("button", {
-        class: "button ghost hw-apply", type: "button",
-        text: S.t("dashboard.hardware_rec.apply"),
-        onclick: function () { applyRecommendation(tier, card); },
-      }));
-      grid.appendChild(card);
-    });
-    hardwareRecBox.appendChild(grid);
-  }
-
-  async function applyRecommendation(tier, card) {
-    try {
-      await S.jsonPost("/api/llm/tasks/apply-recommendation", { tier: tier });
-      S.toast(S.t("dashboard.hardware_rec.applied"), "ok");
-      load();
-    } catch (error) {
-      S.toast(error.message, "error");
-    }
   }
 
   function meterRow(label, percent, valueText) {

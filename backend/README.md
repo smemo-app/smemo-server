@@ -33,9 +33,9 @@ Whisper arbeitet mit dem lokalen Modellpfad und `HF_HUB_OFFLINE=1`.
 
 **Hardware-Empfehlungen (RAM / VRAM / CPU):** Welche Modelle für welche Hardware
 (low / medium / high) empfohlen sind, steht im Haupt-README unter
-„Hardware-Stufen und empfohlene Modelle“. Das Web-Dashboard erkennt die Hardware
-automatisch, zeigt die passende Stufe und kann die empfohlenen Aufgaben-Modelle
-mit einem Klick übernehmen.
+„Hardware-Stufen und empfohlene Modelle“. Die Web-Einstellungen erkennen die
+Hardware automatisch, zeigen die passende Stufe und können die empfohlenen
+Aufgaben-Modelle mit einem Klick übernehmen.
 
 Die Weboberfläche und API liegen auf **http://127.0.0.1:8080**. In der
 Weboberfläche mit Benutzer `admin` und dem in `.env` gesetzten Startpasswort

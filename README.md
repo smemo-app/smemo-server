@@ -398,10 +398,10 @@ Toolkit); ohne GPU läuft alles auf der CPU (langsamer, aber voll funktionsfähi
 #### Hardware-Stufen und empfohlene Modelle (low / medium / high)
 
 Smemo nutzt pro Aufgabe ein eigenes Modell (Router, Tagging, Übersetzen,
-Protokoll, REG, Chat). Das **Dashboard** erkennt die Hardware automatisch, zeigt
-die passende Stufe und die empfohlenen Modelle und kann sie mit einem Klick
-übernehmen (`POST /api/llm/tasks/apply-recommendation`). Die Stufe ergibt sich
-aus VRAM bzw. RAM:
+Protokoll, REG, Chat). Die **Einstellungen** erkennen die Hardware automatisch,
+zeigen die passende Stufe und die empfohlenen Modelle und können sie mit einem
+Klick übernehmen (`POST /api/llm/tasks/apply-recommendation`). Die Stufe ergibt
+sich aus VRAM bzw. RAM:
 
 | Stufe | RAM | VRAM (GPU) | CPU | Typische Hardware |
 |---|---|---|---|---|
