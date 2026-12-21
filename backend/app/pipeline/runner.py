@@ -390,7 +390,9 @@ class PipelineRunner:
         repo.update_session(self.db, session_id, active_variant=mode)
 
         if stt_options.postprocess_speakers and self.llm is not None:
-            await self._refine_speakers(session_id, stt_options, language=language or "")
+            await self._refine_speakers(
+                session_id, stt_options, language=language or "", speaker_hint=hint
+            )
 
         repo.update_session(
             self.db,
@@ -653,7 +655,9 @@ class PipelineRunner:
 
         if stt_options.postprocess_speakers and self.llm is not None:
             detected_language = language or (detected[0] if detected else "")
-            await self._refine_speakers(session_id, stt_options, language=detected_language)
+            await self._refine_speakers(
+                session_id, stt_options, language=detected_language, speaker_hint=speaker_hint
+            )
             await self._suggest_title(session_id, stt_options, language=detected_language)
 
         repo.update_session(
@@ -844,12 +848,15 @@ class PipelineRunner:
         return changed
 
     async def _refine_speakers(
-        self, session_id: str, stt_options: Any, *, language: str
+        self, session_id: str, stt_options: Any, *, language: str, speaker_hint: int = 0
     ) -> None:
         """Sprecher per LLM prüfen: Namen/Rollen erkennen, Stimmen zusammenführen.
 
         Sichere Vorschläge (ab ``postprocess_min_confidence`` Prozent) werden
-        sofort angewendet, unsichere nur als Vorschlag gespeichert. Fehler sind
+        sofort angewendet, unsichere nur als Vorschlag gespeichert. Für das
+        Zusammenführen gilt eine eigene, höhere Schwelle
+        (``stt_postprocess_merge_min_confidence``), und bei einer vom Nutzer
+        vorgegebenen Personenzahl wird nie darunter zusammengeführt. Fehler sind
         nie fatal – das Transkript bleibt in jedem Fall erhalten.
         """
         if self.llm is None:
@@ -904,6 +911,15 @@ class PipelineRunner:
             return
 
         threshold = max(0, min(100, int(getattr(stt_options, "postprocess_min_confidence", 80))))
+        # Für das Zusammenführen gilt eine höhere Schwelle – gleiche Stimmen
+        # werden nur bei sehr hoher Sicherheit automatisch verschmolzen.
+        merge_threshold = max(
+            threshold,
+            max(0, min(100, int(self.settings.stt_postprocess_merge_min_confidence))),
+        )
+        # Vom Nutzer erwartete Personenzahl: darunter wird nicht automatisch
+        # zusammengeführt, damit aus „3 Personen" nicht am Ende „2" wird.
+        min_persons = max(0, int(speaker_hint or 0))
         by_key = {str(cluster["cluster_key"]): cluster for cluster in clusters}
         applied_names = suggested_names = applied_merges = suggested_merges = 0
 
@@ -946,7 +962,9 @@ class PipelineRunner:
                 if source is None or target is None:
                     continue
                 confidence = int(round(float(item.get("confidence") or 0.0) * 100))
-                if confidence >= threshold:
+                distinct = {str(cluster["cluster_key"]) for cluster in clusters}
+                below_hint = min_persons > 0 and len(distinct) <= min_persons
+                if confidence >= merge_threshold and not below_hint:
                     repo.merge_clusters(
                         self.db,
                         session_id=session_id,

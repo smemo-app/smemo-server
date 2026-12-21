@@ -327,6 +327,11 @@ class Settings(BaseSettings):
     # Ab dieser Sicherheit (Prozent) übernimmt die KI Vorschläge automatisch,
     # darunter werden sie nur als Vorschlag gespeichert.
     stt_postprocess_min_confidence: int = 80
+    # Zusammenführen von Stimmen ist heikler als Umbenennen: hier gilt eine
+    # höhere Schwelle, damit nur sehr sichere Merges automatisch angewendet
+    # werden. Zusätzlich wird nie unter die vom Nutzer angegebene Personenzahl
+    # zusammengeführt (sonst würde aus „3 Personen" am Ende „2").
+    stt_postprocess_merge_min_confidence: int = 92
     # Eigene Anweisung für die Sprecher-Nachbearbeitung (leer = Standard).
     stt_postprocess_speaker_prompt: str = ""
 

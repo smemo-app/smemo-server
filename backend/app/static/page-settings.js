@@ -560,6 +560,11 @@
         const value = cfg.stt_postprocess_min_confidence;
         confidenceBox.value = String(value == null ? 80 : value);
       }
+      const mergeConfidenceBox = document.getElementById("postprocess-merge-confidence");
+      if (mergeConfidenceBox) {
+        const value = cfg.stt_postprocess_merge_min_confidence;
+        mergeConfidenceBox.value = String(value == null ? 92 : value);
+      }
       const providerValue = cfg.stt_postprocess_provider || ppDefaultProvider || "";
       providerSelect.value = providerValue;
       renderPostprocessModels(providerValue, cfg.stt_postprocess_model || "");
@@ -580,6 +585,9 @@
         stt_postprocess_speakers: document.getElementById("postprocess-speakers").checked,
         stt_postprocess_min_confidence: Number(
           document.getElementById("postprocess-confidence").value || 80
+        ),
+        stt_postprocess_merge_min_confidence: Number(
+          document.getElementById("postprocess-merge-confidence").value || 92
         ),
         stt_postprocess_provider: document.getElementById("postprocess-provider").value,
         stt_postprocess_model: document.getElementById("postprocess-model").value,

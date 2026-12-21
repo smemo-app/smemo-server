@@ -254,6 +254,19 @@ FIELDS: tuple[SettingField, ...] = (
         help="Ab dieser Sicherheit übernimmt die KI Vorschläge automatisch, sonst werden sie nur vorgeschlagen.",
     ),
     SettingField(
+        "stt_postprocess_merge_min_confidence",
+        "Nachbearbeitung: Stimmen zusammenführen ab (%)",
+        "Modelle",
+        "int",
+        92,
+        minimum=0,
+        maximum=100,
+        help=(
+            "Höhere Schwelle nur fürs Zusammenführen gleicher Stimmen. Zusätzlich "
+            "wird nie unter die vom Nutzer angegebene Personenzahl zusammengeführt."
+        ),
+    ),
+    SettingField(
         "stt_postprocess_speaker_prompt",
         "Nachbearbeitung: Sprecher-Prompt",
         "Modelle",

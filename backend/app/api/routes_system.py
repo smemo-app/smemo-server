@@ -958,6 +958,7 @@ async def system_info(
             "stt_postprocess_model": settings.stt_postprocess_model,
             "stt_postprocess_provider": settings.stt_postprocess_provider,
             "stt_postprocess_min_confidence": settings.stt_postprocess_min_confidence,
+            "stt_postprocess_merge_min_confidence": settings.stt_postprocess_merge_min_confidence,
             "whisper_vad_min_silence_ms": settings.whisper_vad_min_silence_ms,
             "whisper_vad_speech_pad_ms": settings.whisper_vad_speech_pad_ms,
             # Effektiv genutztes Gerät (cuda kann zur Laufzeit auf cpu fallen).
@@ -1075,6 +1076,9 @@ class SettingsPatch(BaseModel):
     stt_postprocess_min_confidence: int | None = Field(
         None, ge=0, le=100, description="Auto-Übernahme ab % Sicherheit"
     )
+    stt_postprocess_merge_min_confidence: int | None = Field(
+        None, ge=0, le=100, description="Auto-Zusammenführen von Stimmen ab % Sicherheit"
+    )
     stt_postprocess_speaker_prompt: str | None = Field(
         None, description="Eigene Anweisung für die Sprecher-Nachbearbeitung"
     )
@@ -1158,6 +1162,11 @@ def _apply_settings_patch(settings: Settings, patch: SettingsPatch) -> Settings:
     _set_if_not_none(s, patch.stt_postprocess_provider, "stt_postprocess_provider")
     _set_if_not_none(
         s, patch.stt_postprocess_min_confidence, "stt_postprocess_min_confidence"
+    )
+    _set_if_not_none(
+        s,
+        patch.stt_postprocess_merge_min_confidence,
+        "stt_postprocess_merge_min_confidence",
     )
     _set_if_not_none(
         s, patch.stt_postprocess_speaker_prompt, "stt_postprocess_speaker_prompt"

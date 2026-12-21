@@ -258,15 +258,18 @@ def _install_llm(client, payload: dict) -> None:
     context.llm.clients["mock"] = _FakeLLMClient(payload)
 
 
-def _upload(client, wav_bytes, stt_options: dict) -> str:
+def _upload(client, wav_bytes, stt_options: dict, speakers: int = 0) -> str:
+    data = {
+        "title": "KI-Nachbearbeitung",
+        "language": "de",
+        "stt_options": json.dumps(stt_options),
+    }
+    if speakers:
+        data["speakers"] = str(speakers)
     response = client.post(
         "/api/sessions",
         files={"file": ("meeting.wav", wav_bytes(16.0), "audio/wav")},
-        data={
-            "title": "KI-Nachbearbeitung",
-            "language": "de",
-            "stt_options": json.dumps(stt_options),
-        },
+        data=data,
     )
     assert response.status_code == 201, response.text
     return response.json()["session"]["id"]
@@ -348,6 +351,55 @@ def test_speaker_postprocess_merge_is_applied_when_confident(
     keys = {item["cluster_key"] for item in final["clusters"]}
     assert keys == {"S1"}
     assert {segment["speaker_key"] for segment in final["segments"]} == {"S1"}
+
+
+def test_speaker_postprocess_merge_needs_higher_threshold(
+    client, wav_bytes, wait_for
+) -> None:
+    """Zwischen allgemeiner und Merge-Schwelle wird nur vorgeschlagen, nicht gemergt."""
+    client.app.state.context.engines.embedding = _DistinctEmbedding()
+    # 0.85 liegt über ``postprocess_min_confidence`` (80), aber unter der
+    # Merge-Schwelle (92) -> kein automatisches Zusammenführen.
+    _install_llm(
+        client,
+        {"speakers": [], "merges": [{"from": "S2", "to": "S1", "confidence": 0.85}]},
+    )
+    session_id = _upload(
+        client,
+        wav_bytes,
+        {"postprocess_speakers": True, "postprocess_min_confidence": 80},
+    )
+    final = wait_for(client, session_id)
+    assert final["session"]["status"] == "completed", final["session"].get("error")
+    assert {item["cluster_key"] for item in final["clusters"]} == {"S1", "S2"}
+    assert len(final["merge_suggestions"]) == 1
+    assert final["merge_suggestions"][0]["confidence"] == 85
+
+
+def test_speaker_postprocess_merge_respects_speaker_count(
+    client, wav_bytes, wait_for
+) -> None:
+    """Trotz sicherer Merge-Vorgabe wird nicht unter die Nutzer-Sprecherzahl gemergt."""
+    client.app.state.context.engines.embedding = _DistinctEmbedding()
+    _install_llm(
+        client,
+        {"speakers": [], "merges": [{"from": "S2", "to": "S1", "confidence": 0.99}]},
+    )
+    # Nutzer gibt 3 Personen vor -> Mock-Diarization liefert S1, S2, S3.
+    session_id = _upload(
+        client,
+        wav_bytes,
+        {"postprocess_speakers": True, "postprocess_min_confidence": 80},
+        speakers=3,
+    )
+    final = wait_for(client, session_id)
+    assert final["session"]["status"] == "completed", final["session"].get("error")
+    keys = {item["cluster_key"] for item in final["clusters"]}
+    # Kein Merge unter die vorgegebenen 3 Personen.
+    assert keys == {"S1", "S2", "S3"}
+    # Der sichere Merge wird als Vorschlag angeboten, aber nicht angewendet.
+    assert len(final["merge_suggestions"]) == 1
+    assert final["merge_suggestions"][0]["confidence"] == 99
 
 
 class _ReassignAllLLMClient:
