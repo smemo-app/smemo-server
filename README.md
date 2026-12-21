@@ -442,8 +442,16 @@ Grobe Speicherrichtwerte (Q4-Quantisierung, Modell + Kontext):
 > knapp. Die Empfehlungen sind Richtwerte – kleinere Modelle laufen immer,
 > größere nur mit genug Speicher.
 
-Die Modelle lassen sich in der Web-UI unter **Einstellungen → Ollama-Modellliste**
-je Modell den Aufgaben zuordnen (mehrere Aufgaben pro Modell möglich).
+In der Web-UI unter **Einstellungen** lässt sich die Zuordnung direkt pflegen:
+
+- **Aufgaben-Zuordnung (Aufgabe → Modell):** pro Aufgabe (Router, Sprecher,
+  Übersetzen, Protokoll, REG, Chat) ein Dropdown – genau ein Modell pro Aufgabe.
+  „Standard" nutzt das Fallback-Modell (`ollama_model`).
+- **Ollama-Modellliste → Spalte „Im Chat":** pro Modell eine Checkbox. Alle so
+  aktivierten Modelle stehen im Chat zur Auswahl (mehrere möglich). Ist keines
+  aktiviert, wird das für die Aufgabe „Chat" gewählte Modell angeboten.
+
+Änderungen werden sofort wirksam (kein Neustart nötig).
 
 ### Aufnahme-Fenster (GUI)
 

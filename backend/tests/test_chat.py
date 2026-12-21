@@ -124,30 +124,58 @@ def test_chat_models_reports_capabilities(client) -> None:
     assert all("capabilities" in model for model in models)
 
 
-def test_chat_models_only_shows_chat_task_models(client) -> None:
-    """Im Chat sind nur für die Aufgabe ``chat`` markierte Modelle wählbar."""
-    # Ohne Zuordnung: das effektive Modell (Fallback ``ollama_model``).
+def test_chat_models_only_shows_activated_models(client) -> None:
+    """Im Chat sind nur die aktivierten Modelle wählbar (mehrere möglich)."""
+    # Ohne Aktivierung: das effektive Modell der Aufgabe ``chat`` (Fallback).
     data = client.get("/api/chat/models").json()
     ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
     assert ids == ["llama3.1:8b"]
 
-    # Ein Modell für ``chat`` markieren -> nur dieses ist wählbar.
+    # Mehrere Modelle für den Chat aktivieren -> alle sind wählbar (Reihenfolge).
     response = client.patch(
-        "/api/llm/tasks/model",
-        json={"model": "chat-only:7b", "provider": "local", "tasks": ["chat"]},
+        "/api/llm/tasks/chat-models",
+        json={"models": ["chat-a:7b", "chat-b:3b"]},
     )
     assert response.status_code == 200, response.text
+    assert response.json()["chat_models"] == ["chat-a:7b", "chat-b:3b"]
     data = client.get("/api/chat/models").json()
     ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
-    assert ids == ["chat-only:7b"]
-    # Ein anderes Modell für ``chat`` ersetzt die Zuordnung.
-    client.patch(
-        "/api/llm/tasks/model",
-        json={"model": "chat-neu:3b", "provider": "local", "tasks": ["chat"]},
+    assert ids == ["chat-a:7b", "chat-b:3b"]
+
+    # Deaktivieren -> wieder das effektive Modell der Aufgabe ``chat``.
+    client.patch("/api/llm/tasks/chat-models", json={"models": []})
+    data = client.get("/api/chat/models").json()
+    ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
+    assert ids == ["llama3.1:8b"]
+
+
+def test_task_assignment_set_and_clear(client) -> None:
+    """Aufgaben-Zuordnung: pro Aufgabe ein Modell setzen und wieder löschen."""
+    response = client.patch(
+        "/api/llm/tasks",
+        json={"task": "translate", "provider": "local", "model": "qwen2.5:7b"},
     )
-    data = client.get("/api/chat/models").json()
-    ids = [model["id"] for provider in data["providers"] for model in provider["models"]]
-    assert ids == ["chat-neu:3b"]
+    assert response.status_code == 200, response.text
+    data = client.get("/api/llm/tasks").json()
+    assert data["task_model_map"]["translate"]["model"] == "qwen2.5:7b"
+    assert data["effective_for_location"]["translate"]["model"] == "qwen2.5:7b"
+
+    # Leeres Modell -> Zuordnung entfernen (Fallback greift).
+    response = client.patch(
+        "/api/llm/tasks",
+        json={"task": "translate", "provider": "local", "model": ""},
+    )
+    assert response.status_code == 200, response.text
+    data = client.get("/api/llm/tasks").json()
+    assert "translate" not in data["task_model_map"]
+    assert data["effective_for_location"]["translate"]["model"] == "llama3.1:8b"
+
+
+def test_task_chat_models_roundtrip(client) -> None:
+    """GET /api/llm/tasks liefert die aktivierten Chat-Modelle (Reihenfolge)."""
+    client.patch("/api/llm/tasks/chat-models", json={"models": ["a:1b", "b:2b"]})
+    data = client.get("/api/llm/tasks").json()
+    assert data["chat_models"] == ["a:1b", "b:2b"]
 
 
 def test_chat_page_renders(client) -> None:

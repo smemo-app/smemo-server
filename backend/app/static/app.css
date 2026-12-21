@@ -976,6 +976,9 @@ a.tree-label:hover { text-decoration: underline; }
 .task-check input { margin: 0; }
 .task-check.assigned { color: var(--accent); font-weight: 600; }
 
+/* Aufgaben-Zuordnung: Dropdown je Aufgabe */
+.task-model-select { min-width: 200px; max-width: 100%; }
+
 .dash-subhead { margin: 18px 0 8px; font-size: 15px; }
 .mt-12 { margin-top: 12px; }
 

@@ -296,19 +296,24 @@ def _resolve_provider(llm: Any, provider: str) -> str:
     return llm.default_provider
 
 
-def _chat_allowed_models(ctx: Any) -> set[tuple[str, str]]:
-    """(Provider, Modell)-Paare, die im Chat wählbar sind.
+def _chat_allowed_models(ctx: Any) -> list[tuple[str, str]]:
+    """(Provider, Modell)-Paare, die im Chat wählbar sind (Reihenfolge = Anzeige).
 
-    Nur Modelle, die der Aufgabe ``chat`` zugewiesen sind. Ist keine Zuordnung
-    gesetzt, wird das effektive Modell aus der Zuordnung (Aufgabe → Modell)
+    Zuerst die explizit für den Chat aktivierten Modelle (Checkbox „Im Chat").
+    Ist keines aktiviert, wird das effektive Modell der Aufgabe ``chat``
     angeboten.
     """
-    entry = TaskConfig(ctx.settings).get("chat")
+    task_config = TaskConfig(ctx.settings)
+    configured = task_config.chat_models
+    if configured:
+        provider = _resolve_provider(ctx.llm, "")
+        return [(provider, model) for model in configured]
+    entry = task_config.get("chat")
     provider = _resolve_provider(ctx.llm, str(entry.get("provider") or ""))
     model = str(entry.get("model") or "")
     if not model:
-        return set()
-    return {(provider, model)}
+        return []
+    return [(provider, model)]
 
 
 def _synthetic_model(provider_type: str, model_id: str, provider: str) -> dict:
@@ -327,13 +332,14 @@ def _synthetic_model(provider_type: str, model_id: str, provider: str) -> dict:
 async def chat_models(request: Request) -> dict:
     """Provider inkl. Modelle für die Chat-Auswahl.
 
-    Im Chat sind nur Modelle wählbar, die der Aufgabe ``chat`` zugewiesen sind.
-    Ohne Zuordnung wird das effektive Modell aus der Zuordnung (Aufgabe → Modell)
-    angeboten.
+    Im Chat sind nur Modelle wählbar, die für den Chat aktiviert wurden
+    (Checkbox „Im Chat"). Ist keines aktiviert, wird das effektive Modell der
+    Aufgabe ``chat`` angeboten.
     """
     ctx = context(request)
     health = await ctx.llm.health_all()
     allowed = _chat_allowed_models(ctx)
+    allowed_set = set(allowed)
     providers = []
     for name in ctx.llm.provider_names():
         info = ctx.llm.info(name)
@@ -344,7 +350,7 @@ async def chat_models(request: Request) -> dict:
         selected = [
             model
             for model in models
-            if (name, str(model.get("id") or "")) in allowed
+            if (name, str(model.get("id") or "")) in allowed_set
         ]
         # Konfiguriertes Modell ergänzen, falls es (noch) nicht in der Liste steht.
         for provider_name, model_id in allowed:

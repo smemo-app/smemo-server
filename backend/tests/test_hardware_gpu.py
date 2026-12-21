@@ -130,9 +130,9 @@ def test_settings_page_shows_hardware_recommendations(tmp_path: Path) -> None:
 
     assert page.status_code == 200
     assert 'id="hw-rec"' in page.text
-    assert 'id="task-effective"' in page.text
-    # Die Empfehlungen stehen unterhalb der effektiven Zuordnung.
-    assert page.text.index('id="task-effective"') < page.text.index('id="hw-rec"')
+    assert 'id="task-assign"' in page.text
+    # Die Empfehlungen stehen unterhalb der Aufgaben-Zuordnung.
+    assert page.text.index('id="task-assign"') < page.text.index('id="hw-rec"')
 
 
 def test_settings_hardware_rec_marks_missing_models(tmp_path: Path) -> None:

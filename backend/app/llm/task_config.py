@@ -45,6 +45,7 @@ class TaskConfig:
         self._defaults: dict[str, dict[str, dict[str, str]]] = self._parse_map(
             settings.task_defaults or "{}"
         )
+        self._chat_models: list[str] = self._parse_list(settings.chat_models or "[]")
 
     # -- Persistente Rohwerte ------------------------------------------------
     @property
@@ -60,6 +61,15 @@ class TaskConfig:
     def task_defaults_json(self) -> str:
         return json.dumps(self._defaults, ensure_ascii=False, sort_keys=True)
 
+    @property
+    def chat_models(self) -> list[str]:
+        """Modelle, die im Chat auswählbar sind (Reihenfolge = Anzeige)."""
+        return list(self._chat_models)
+
+    @property
+    def chat_models_json(self) -> str:
+        return json.dumps(self._chat_models, ensure_ascii=False)
+
     # -- Parsing ------------------------------------------------------------
     @staticmethod
     def _parse_map(raw: str) -> dict[str, Any]:
@@ -71,6 +81,22 @@ class TaskConfig:
         if not isinstance(data, dict):
             return {}
         return data
+
+    @staticmethod
+    def _parse_list(raw: str) -> list[str]:
+        """JSON-Liste von Modellnamen (z. B. für die Chat-Auswahl)."""
+        try:
+            data = json.loads(raw or "[]")
+        except (ValueError, TypeError):
+            return []
+        if not isinstance(data, list):
+            return []
+        result: list[str] = []
+        for item in data:
+            name = str(item or "").strip()
+            if name and name not in result:
+                result.append(name)
+        return result
 
     @staticmethod
     def _normalize_entry(value: Any) -> dict[str, str]:
@@ -263,6 +289,31 @@ class TaskConfig:
             persist_config_values({"task_model_map": self.settings.task_model_map})
         logger.info("Modell %s -> Aufgaben %s", name, ", ".join(wanted) or "keine")
         return {"model": name, "tasks": wanted}
+
+    def remove(self, task: str, *, persist: bool = True) -> None:
+        """Entfernt die explizite Zuordnung einer Aufgabe (Standard greift)."""
+        task = (task or "").strip()
+        if task not in TASKS:
+            raise TaskModelError(f"Unbekannte Aufgabe '{task}'.")
+        self._map.pop(task, None)
+        self.settings.task_model_map = self.task_model_map_json
+        if persist:
+            persist_config_values({"task_model_map": self.settings.task_model_map})
+        logger.info("Task-Zuordnung entfernt: %s", task)
+
+    def set_chat_models(self, models: list[str], *, persist: bool = True) -> list[str]:
+        """Setzt die im Chat auswählbaren Modelle (mehrere möglich)."""
+        cleaned: list[str] = []
+        for item in models or []:
+            name = str(item or "").strip()
+            if name and name not in cleaned:
+                cleaned.append(name)
+        self._chat_models = cleaned
+        self.settings.chat_models = self.chat_models_json
+        if persist:
+            persist_config_values({"chat_models": self.settings.chat_models})
+        logger.info("Chat-Modelle: %s", ", ".join(cleaned) or "keine")
+        return cleaned
 
     def defaults_for_location(self, location: str) -> dict[str, dict[str, str]]:
         """Gibt alle Defaults für einen Standort zurück."""

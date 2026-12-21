@@ -394,6 +394,9 @@ class Settings(BaseSettings):
     # Aktiver Standort, dessen task_defaults als Basis gelten (leer = globale
     # task_model_map ohne Standort-Defaults).
     task_location: str = ""
+    # Modelle, die im Chat auswählbar sind (JSON-Liste von Modellnamen).
+    # Leer = es gilt das für die Aufgabe "chat" gewählte Modell.
+    chat_models: str = "[]"
 
     # --- Betrieb ------------------------------------------------------------
     log_level: str = "INFO"

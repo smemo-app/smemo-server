@@ -154,16 +154,24 @@
 
   // Aufgaben, die einem Modell zugewiesen werden können (Reihenfolge = Anzeige).
   const TASK_KEYS = ["router_eval", "tagging", "translate", "protocol", "reg", "chat"];
-  // Modell -> zugewiesene Aufgaben (aus /api/llm/tasks/by-model).
-  let taskMapByModel = {};
+  // Aktuelle Zuordnung: Aufgabe -> {provider, model} (explizit gesetzt).
+  let taskMap = {};
+  // Effektive Zuordnung inkl. Fallback: Aufgabe -> {provider, model}.
+  let effectiveTasks = {};
+  // Modelle, die im Chat auswählbar sind.
+  let chatModels = [];
 
-  async function loadTaskMap() {
+  async function loadTaskConfig() {
     try {
-      const data = await S.api("/api/llm/tasks/by-model");
-      taskMapByModel = data.by_model || {};
+      const data = await S.api("/api/llm/tasks");
+      taskMap = data.task_model_map || {};
+      effectiveTasks = data.effective_for_location || {};
+      chatModels = data.chat_models || [];
     } catch (error) {
-      // Nur Admins dürfen das; ohne Rechte bleibt die Spalte leer.
-      taskMapByModel = {};
+      // Nur Admins dürfen das; ohne Rechte bleiben die Zuordnungen leer.
+      taskMap = {};
+      effectiveTasks = {};
+      chatModels = [];
     }
   }
 
@@ -192,10 +200,10 @@
       });
       renderProviderStatus();
       renderSuggestions();
-      await loadTaskMap();
+      await loadTaskConfig();
       renderModelList();
       await loadDefaultModel();
-      await loadEffectiveTasks();
+      renderTaskAssign();
       await loadHardwareRec();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
@@ -359,7 +367,7 @@
       S.el("th", { text: S.t("settings.model") }),
       S.el("th", { text: S.t("settings.strength") }),
       S.el("th", { text: S.t("dashboard.status") }),
-      S.el("th", { text: S.t("settings.task_models.tasks_col") }),
+      S.el("th", { text: S.t("settings.chat_models.col") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
@@ -386,8 +394,8 @@
               modelInput.focus();
             },
           });
-      const tasksCell = installed
-        ? S.el("td", {}, taskChecks(model))
+      const chatCell = installed
+        ? S.el("td", {}, chatCheckbox(model))
         : S.el("td", { class: "muted", text: "–" });
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("code", { text: model.id })),
@@ -396,7 +404,7 @@
           class: installed ? "badge badge-ok" : "badge",
           text: installed ? S.t("settings.installed") : S.t("settings.suggestion"),
         })),
-        tasksCell,
+        chatCell,
         S.el("td", {}, action)
       ));
     });
@@ -404,45 +412,29 @@
     modelList.appendChild(table);
   }
 
-  // Checkboxen je Aufgabe für ein Modell (mehrere Aufgaben möglich).
-  function taskChecks(model) {
-    const assigned = new Set(taskMapByModel[model.id] || []);
-    const wrap = S.el("div", { class: "task-checks" });
-    TASK_KEYS.forEach(function (task) {
-      const label = S.el("label", {
-        class: "task-check" + (assigned.has(task) ? " assigned" : ""),
-        title: S.t("settings.task_models.full_" + task),
-      });
-      const box = S.el("input", { type: "checkbox" });
-      box.dataset.task = task;
-      box.checked = assigned.has(task);
-      box.addEventListener("change", function () {
-        label.classList.toggle("assigned", box.checked);
-        saveModelTasks(model, wrap);
-      });
-      label.appendChild(box);
-      label.appendChild(S.el("span", { text: S.t("settings.task_models.short_" + task) }));
-      wrap.appendChild(label);
+  // Checkbox „Im Chat": aktiviert ein Modell für die Chat-Auswahl (mehrere möglich).
+  function chatCheckbox(model) {
+    const box = S.el("input", { type: "checkbox" });
+    box.checked = chatModels.indexOf(model.id) !== -1;
+    box.addEventListener("change", function () {
+      const next = chatModels.slice();
+      const index = next.indexOf(model.id);
+      if (box.checked && index === -1) next.push(model.id);
+      if (!box.checked && index !== -1) next.splice(index, 1);
+      saveChatModels(next);
     });
-    return wrap;
+    return S.el("label", { class: "inline-check", title: S.t("settings.chat_models.hint") }, box);
   }
 
-  async function saveModelTasks(model, wrap) {
-    const tasks = [];
-    wrap.querySelectorAll("input[type=checkbox]").forEach(function (box) {
-      if (box.checked) tasks.push(box.dataset.task);
-    });
-    const provider = currentProvider();
-    const providerName = (provider && provider.name) || "local";
+  async function saveChatModels(models) {
     try {
-      await S.jsonPost(
-        "/api/llm/tasks/model",
-        { model: model.id, provider: providerName, tasks: tasks },
+      const data = await S.jsonPost(
+        "/api/llm/tasks/chat-models",
+        { models: models },
         "PATCH"
       );
-      taskMapByModel[model.id] = tasks;
-      S.toast(S.t("settings.task_models.saved"), "ok");
-      loadEffectiveTasks();
+      chatModels = data.chat_models || models;
+      S.toast(S.t("settings.chat_models.saved"), "ok");
     } catch (error) {
       S.toast(error.message, "error");
     }
@@ -493,36 +485,70 @@
       try {
         await S.jsonPost("/api/settings", { ollama_model: model }, "PATCH");
         S.toast(S.t("settings.default_model_saved"), "ok");
-        loadEffectiveTasks();
+        await loadTaskConfig();
+        renderTaskAssign();
       } catch (error) {
         S.toast(error.message, "error");
       }
     });
   }
 
-  async function loadEffectiveTasks() {
-    const container = document.getElementById("task-effective");
+  // Aufgaben-Zuordnung: pro Aufgabe ein Dropdown (genau ein Modell).
+  function renderTaskAssign() {
+    const container = document.getElementById("task-assign");
     if (!container) return;
-    try {
-      const data = await S.api("/api/llm/tasks");
-      const effective = data.effective_for_location || {};
-      const table = S.el("table");
-      table.appendChild(S.el("thead", {}, S.el("tr", {},
-        S.el("th", { text: S.t("settings.task_models.task") }),
-        S.el("th", { text: S.t("settings.task_models.model") })
-      )));
-      const body = S.el("tbody");
-      TASK_KEYS.forEach(function (task) {
-        const entry = effective[task] || {};
-        body.appendChild(S.el("tr", {},
-          S.el("td", { text: S.t("settings.task_models.full_" + task) }),
-          S.el("td", {}, S.el("code", { text: entry.model || "–" }))
-        ));
+    const ids = installedModelIds();
+    const table = S.el("table");
+    table.appendChild(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: S.t("settings.task_models.task") }),
+      S.el("th", { text: S.t("settings.task_models.model") })
+    )));
+    const body = S.el("tbody");
+    TASK_KEYS.forEach(function (task) {
+      const current = taskMap[task] || null;
+      const effective = (effectiveTasks[task] || {}).model || "";
+      const select = S.el("select", { class: "task-model-select" });
+      select.appendChild(S.el("option", {
+        value: "",
+        text: S.t("settings.task_assign.standard") + (effective ? " (" + effective + ")" : ""),
+      }));
+      const seen = new Set();
+      ids.forEach(function (id) {
+        if (seen.has(id)) return;
+        seen.add(id);
+        select.appendChild(S.el("option", { value: id, text: id }));
       });
-      table.appendChild(body);
-      container.replaceChildren(table);
+      // Aktuell gesetztes Modell ergänzen, falls (noch) nicht installiert.
+      if (current && current.model && !seen.has(current.model)) {
+        select.appendChild(S.el("option", { value: current.model, text: current.model }));
+      }
+      select.value = current && current.model ? current.model : "";
+      select.addEventListener("change", function () {
+        saveTaskModel(task, select.value);
+      });
+      body.appendChild(S.el("tr", {},
+        S.el("td", { text: S.t("settings.task_models.full_" + task) }),
+        S.el("td", {}, select)
+      ));
+    });
+    table.appendChild(body);
+    container.replaceChildren(table);
+  }
+
+  async function saveTaskModel(task, model) {
+    const provider = (currentProvider() && currentProvider().name) || "local";
+    try {
+      await S.jsonPost(
+        "/api/llm/tasks",
+        { task: task, provider: provider, model: model },
+        "PATCH"
+      );
+      S.toast(S.t("settings.task_assign.saved"), "ok");
+      await loadTaskConfig();
+      renderTaskAssign();
     } catch (error) {
-      container.replaceChildren(S.el("p", { class: "muted", text: "–" }));
+      S.toast(error.message, "error");
+      renderTaskAssign();
     }
   }
 

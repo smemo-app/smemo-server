@@ -56,6 +56,12 @@ class ModelTasksPatch(BaseModel):
     tasks: list[str] = Field(default_factory=list)
 
 
+class ChatModelsPatch(BaseModel):
+    """Modelle, die im Chat auswählbar sind (mehrere möglich)."""
+
+    models: list[str] = Field(default_factory=list, max_length=64)
+
+
 class ApplyRecommendation(BaseModel):
     """Empfohlene Modelle für die aktuelle (oder gewählte) Hardware übernehmen."""
 
@@ -90,6 +96,7 @@ async def get_tasks(
         "task_defaults": tc.all_defaults(),
         "task_location": ctx.settings.task_location,
         "effective_for_location": tc.all_for_location(location=location or None),
+        "chat_models": tc.chat_models,
         "tasks": list(TASKS),
     }
 
@@ -104,6 +111,15 @@ async def set_task(
     ctx = context(request)
     tc = _task_config(ctx)
     try:
+        # Leeres Modell = Zuordnung entfernen (Standard/Fallback greift).
+        if patch.model is not None and not patch.model.strip():
+            tc.remove(patch.task, persist=True)
+            return {
+                "ok": True,
+                "task": patch.task,
+                "entry": None,
+                "message": f"Aufgabe '{patch.task}' nutzt wieder den Standard.",
+            }
         entry = tc.set(
             patch.task,
             provider=patch.provider,
@@ -117,6 +133,23 @@ async def set_task(
         "task": patch.task,
         "entry": entry,
         "message": f"Aufgabe '{patch.task}' nutzt nun {entry['provider']}:{entry['model']}.",
+    }
+
+
+@router.patch("/llm/tasks/chat-models")
+async def set_chat_models(
+    request: Request,
+    patch: ChatModelsPatch,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict[str, Any]:
+    """Setzt die im Chat auswählbaren Modelle (mehrere möglich)."""
+    ctx = context(request)
+    tc = _task_config(ctx)
+    models = tc.set_chat_models(patch.models, persist=True)
+    return {
+        "ok": True,
+        "chat_models": models,
+        "message": "Chat-Modelle aktualisiert.",
     }
 
 
