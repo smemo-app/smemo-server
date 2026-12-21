@@ -100,9 +100,55 @@
         text: S.t("stt.installed") + ": " + ((data.installed_models || []).join(", ") || "–"),
       }));
       container.replaceChildren.apply(container, items);
+      await renderSttModelSelect(data);
     } catch (error) {
       container.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
     }
+  }
+
+  // Whisper-Modell (SST) auswählen und ändern (on the fly).
+  async function renderSttModelSelect(catalog) {
+    const select = document.getElementById("stt-model");
+    if (!select) return;
+    let current = "";
+    try {
+      const info = await S.api("/api/system/info");
+      current = (info.config && info.config.whisper_model) || "";
+    } catch (error) {
+      /* Abschnitt ist optional (z. B. ohne Adminrechte im Token-Betrieb). */
+    }
+    const models = catalog.models || [];
+    const installed = new Set(catalog.installed_models || []);
+    const known = installed.size > 0;
+    select.replaceChildren();
+    models.forEach(function (name) {
+      const missing = known && !installed.has(name);
+      select.appendChild(S.el("option", {
+        value: name,
+        text: name + (missing ? S.t("settings.stt_model.not_installed") : ""),
+      }));
+    });
+    if (current && models.indexOf(current) === -1) {
+      select.appendChild(S.el("option", { value: current, text: current }));
+    }
+    select.value = current || models[0] || "";
+  }
+
+  const sttModelForm = document.getElementById("stt-model-form");
+  if (sttModelForm) {
+    sttModelForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const select = document.getElementById("stt-model");
+      const model = select ? select.value.trim() : "";
+      if (!model) return;
+      try {
+        await S.jsonPost("/api/settings", { whisper_model: model }, "PATCH");
+        S.toast(S.t("settings.stt_model.saved"), "ok");
+        loadStt();
+      } catch (error) {
+        S.toast(error.message, "error");
+      }
+    });
   }
 
   async function loadProfiles() {
@@ -204,6 +250,7 @@
       renderModelList();
       await loadDefaultModel();
       renderTaskAssign();
+      await loadRagEmbedding();
       await loadHardwareRec();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
@@ -550,6 +597,56 @@
       S.toast(error.message, "error");
       renderTaskAssign();
     }
+  }
+
+  // -- RAG-Embedding-Modell (Ollama) ----------------------------------------
+  // Aktuell konfiguriertes Embedding-Modell für das Retrieval im Chat.
+  let ragEmbeddingModel = "";
+
+  async function loadRagEmbedding() {
+    const select = document.getElementById("rag-embedding-model");
+    if (!select) return;
+    try {
+      const info = await S.api("/api/system/info");
+      ragEmbeddingModel = (info.config && info.config.rag_embedding_model) || "";
+    } catch (error) {
+      ragEmbeddingModel = "";
+    }
+    renderRagEmbedding();
+  }
+
+  function renderRagEmbedding() {
+    const select = document.getElementById("rag-embedding-model");
+    if (!select) return;
+    const ids = installedModelIds();
+    if (ragEmbeddingModel && ids.indexOf(ragEmbeddingModel) === -1) {
+      ids.unshift(ragEmbeddingModel);
+    }
+    select.replaceChildren();
+    if (!ids.length) {
+      select.appendChild(S.el("option", { value: "", text: S.t("settings.no_models") }));
+      return;
+    }
+    ids.forEach(function (id) {
+      select.appendChild(S.el("option", { value: id, text: id }));
+    });
+    select.value = ragEmbeddingModel || ids[0];
+  }
+
+  const ragEmbeddingSave = document.getElementById("rag-embedding-save");
+  if (ragEmbeddingSave) {
+    ragEmbeddingSave.addEventListener("click", async function () {
+      const select = document.getElementById("rag-embedding-model");
+      const model = select ? select.value.trim() : "";
+      if (!model) return;
+      try {
+        await S.jsonPost("/api/settings", { rag_embedding_model: model }, "PATCH");
+        ragEmbeddingModel = model;
+        S.toast(S.t("settings.rag.saved"), "ok");
+      } catch (error) {
+        S.toast(error.message, "error");
+      }
+    });
   }
 
   // -- Hardware + Modell-Empfehlungen (low/medium/high) ---------------------

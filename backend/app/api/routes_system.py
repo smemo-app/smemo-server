@@ -993,6 +993,10 @@ async def system_info(
             "speaker_match_threshold": settings.speaker_match_threshold,
             "ollama_url": settings.ollama_base_url,
             "ollama_model": settings.ollama_model,
+            # Embedding-Modell für das RAG-Retrieval (Ollama).
+            "rag_embedding_model": settings.rag_embedding_model,
+            "rag_enabled": settings.rag_enabled,
+            "rag_mode": settings.rag_mode,
             # Zeitlimit je LLM-Anfrage – die häufigste Ursache für „Timeout“.
             "ollama_timeout_seconds": settings.ollama_timeout_seconds,
             "allow_remote_llm": settings.allow_remote_llm,
@@ -1112,6 +1116,9 @@ class SettingsPatch(BaseModel):
 
     # LLM Einstellungen
     ollama_model: str | None = Field(None, description="Ollama Modell-Name")
+    rag_embedding_model: str | None = Field(
+        None, description="Ollama Embedding-Modell für das RAG-Retrieval"
+    )
     ollama_timeout_seconds: float | None = Field(
         None, description="Timeout je LLM-Anfrage in Sekunden"
     )
@@ -1195,6 +1202,7 @@ def _apply_settings_patch(settings: Settings, patch: SettingsPatch) -> Settings:
 
     # LLM
     _set_if_not_none(s, patch.ollama_model, "ollama_model")
+    _set_if_not_none(s, patch.rag_embedding_model, "rag_embedding_model")
     _set_if_not_none(s, patch.ollama_timeout_seconds, "ollama_timeout_seconds")
     _set_if_not_none(s, patch.allow_remote_llm, "allow_remote_llm")
 

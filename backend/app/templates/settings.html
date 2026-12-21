@@ -17,6 +17,13 @@
     <summary>{{ t("stt.title") }}</summary>
     <p class="muted">{{ t("stt.hint") }}</p>
     <div id="stt-status"><p class="muted">{{ t("common.loading") }}</p></div>
+    <form id="stt-model-form" class="row wrap mt-12">
+      <label>{{ t("stt.model") }}
+        <select id="stt-model"></select>
+      </label>
+      <button type="submit" class="button primary" id="stt-model-save">{{ t("common.save") }}</button>
+      <span class="muted" id="stt-model-status"></span>
+    </form>
   </details>
   <details class="details" open>
     <summary>{{ t("settings.providers_models") }}</summary>
@@ -92,6 +99,17 @@
   <h3 class="dash-subhead">{{ t("settings.task_assign.title") }}</h3>
   <p class="muted">{{ t("settings.task_assign.hint") }}</p>
   <div id="task-assign" class="table-wrap"><p class="muted">{{ t("common.loading") }}</p></div>
+  <h3 class="dash-subhead">{{ t("settings.rag.title") }}</h3>
+  <p class="muted">{{ t("settings.rag.hint") }}</p>
+  <div class="grid-3">
+    <label>{{ t("settings.rag.model") }}
+      <select id="rag-embedding-model"></select>
+    </label>
+    <label class="checkbox-label">
+      <span>&nbsp;</span>
+      <button type="button" class="button primary" id="rag-embedding-save">{{ t("common.save") }}</button>
+    </label>
+  </div>
   <h3 class="dash-subhead">{{ t("dashboard.hardware_rec.title") }}</h3>
   <p class="muted">{{ t("dashboard.hardware_rec.hint") }}</p>
   <div id="hw-rec"><p class="muted">{{ t("common.loading") }}</p></div>

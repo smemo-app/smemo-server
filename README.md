@@ -450,6 +450,10 @@ In der Web-UI unter **Einstellungen** lässt sich die Zuordnung direkt pflegen:
 - **Ollama-Modellliste → Spalte „Im Chat":** pro Modell eine Checkbox. Alle so
   aktivierten Modelle stehen im Chat zur Auswahl (mehrere möglich). Ist keines
   aktiviert, wird das für die Aufgabe „Chat" gewählte Modell angeboten.
+- **RAG / Embedding-Modell:** Dropdown für das Ollama-Embedding-Modell des
+  Retrievals (z. B. `nomic-embed-text`). Wirkt sofort.
+- **Transkription (Modell/Gerät) → Modell:** Dropdown für das Whisper-/SST-Modell
+  (`tiny` … `large-v3`). Wirkt beim nächsten Transkript.
 
 Änderungen werden sofort wirksam (kein Neustart nötig).
 
