@@ -25,7 +25,15 @@ from .. import repository as repo
 from ..chat_skills import load_chat_skills, render_skill_instructions, resolve_skills
 from ..config import Settings
 from ..db import Database
-from ..llm import ChatImage, ChatMessage, LLMError, LLMRouter, is_local_llm_url
+from ..llm import (
+    ChatImage,
+    ChatMessage,
+    LLMError,
+    LLMRouter,
+    TaskRouter,
+    is_local_llm_url,
+)
+from ..pipeline.task_dispatcher import TaskDispatcher
 from ..storage import Storage
 from .rag import answer_sources
 from .scheduler import KIND_CHAT, LLM_LANE, PRIORITY_HIGH, JobScheduler, QueueJob
@@ -84,6 +92,8 @@ class ChatService:
         llm: LLMRouter,
         rag: Any = None,
         scheduler: JobScheduler | None = None,
+        task_dispatcher: TaskDispatcher | None = None,
+        task_router: TaskRouter | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -91,6 +101,8 @@ class ChatService:
         self.llm = llm
         self.rag = rag
         self.scheduler = scheduler
+        self.task_dispatcher = task_dispatcher
+        self.task_router = task_router
 
     @contextlib.asynccontextmanager
     async def _llm_lease(
@@ -156,6 +168,51 @@ class ChatService:
         attachment_ids = [str(item) for item in (attachment_ids or []) if str(item).strip()]
         if not text and not attachment_ids:
             raise LLMError("Bitte eine Nachricht eingeben.")
+
+        # --- Task-Evaluator: kleiner Router entscheidet, welche Aufgabe gewünscht ist ---
+        models_used: list[dict[str, str]] = []
+        if self.task_router is not None and self.task_dispatcher is not None:
+            try:
+                decision = await self.task_router.evaluate(text)
+                if decision.task != "chat":
+                    location = str(chat.get("location") or self.settings.task_location or "")
+                    dispatch = await self.task_dispatcher.dispatch(
+                        task=decision.task,
+                        text=text,
+                        location=location or None,
+                    )
+                    models_used = dispatch.models_used
+                    # Spezial-Modell hat geantwortet -> speichern und zurückgeben.
+                    user_message = repo.add_chat_message(
+                        self.db,
+                        chat_id=chat_id,
+                        role="user",
+                        content=text,
+                        provider="local",
+                        model=decision.model,
+                        attachments=json.dumps(self._attachment_meta([]), ensure_ascii=False),
+                    )
+                    assistant = repo.add_chat_message(
+                        self.db,
+                        chat_id=chat_id,
+                        role="assistant",
+                        content=dispatch.final_text,
+                        provider="local",
+                        model=",".join(c["model"] for c in dispatch.models_used),
+                        sources=json.dumps({"models_used": models_used}, ensure_ascii=False),
+                    )
+                    self._maybe_title(chat, text, [])
+                    repo.update_chat(self.db, chat_id)
+                    repo.touch_chat(self.db, chat_id)
+                    return {
+                        "chat": repo.get_chat(self.db, chat_id),
+                        "user_message": user_message,
+                        "assistant_message": assistant,
+                        "models_used": models_used,
+                        "task": decision.task,
+                    }
+            except Exception as exc:  # noqa: BLE001 - Evaluator darf Chat nicht blockieren
+                logger.warning("Task-Evaluator übersprungen, normaler Chat: %s", exc)
 
         provider_name = self.llm.resolve_name(provider or chat.get("provider") or None)
         self._guard_provider(provider_name)
@@ -278,6 +335,62 @@ class ChatService:
         attachment_ids = [str(item) for item in (attachment_ids or []) if str(item).strip()]
         if not text and not attachment_ids:
             raise LLMError("Bitte eine Nachricht eingeben.")
+
+        # --- Task-Evaluator: kleiner Router entscheidet, welche Aufgabe gewünscht ist ---
+        if self.task_router is not None and self.task_dispatcher is not None:
+            try:
+                decision = await self.task_router.evaluate(text)
+                if decision.task != "chat":
+                    location = str(chat.get("location") or self.settings.task_location or "")
+                    dispatch = await self.task_dispatcher.dispatch(
+                        task=decision.task,
+                        text=text,
+                        location=location or None,
+                    )
+                    # Spezial-Modell hat geantwortet -> als Stream-Events zurückgeben.
+                    user_message = repo.add_chat_message(
+                        self.db,
+                        chat_id=chat_id,
+                        role="user",
+                        content=text,
+                        provider="local",
+                        model=decision.model,
+                        attachments=json.dumps(self._attachment_meta([]), ensure_ascii=False),
+                    )
+                    yield {"type": "user", "message": user_message}
+
+                    assistant_id = message_id or repo.new_id()
+                    assistant = repo.add_chat_message(
+                        self.db,
+                        chat_id=chat_id,
+                        role="assistant",
+                        content=dispatch.final_text,
+                        provider="local",
+                        model=",".join(c["model"] for c in dispatch.models_used),
+                        sources=json.dumps(
+                            {"models_used": dispatch.models_used}, ensure_ascii=False
+                        ),
+                        message_id=assistant_id,
+                    )
+                    self._maybe_title(chat, text, [])
+                    repo.update_chat(self.db, chat_id)
+                    repo.touch_chat(self.db, chat_id)
+                    yield {
+                        "type": "content",
+                        "delta": dispatch.final_text,
+                        "models_used": dispatch.models_used,
+                        "task": decision.task,
+                    }
+                    yield {
+                        "type": "done",
+                        "chat": repo.get_chat(self.db, chat_id),
+                        "message": assistant,
+                        "sources": [],
+                        "models_used": dispatch.models_used,
+                    }
+                    return
+            except Exception as exc:  # noqa: BLE001 - Evaluator darf Chat nicht blockieren
+                logger.warning("Task-Evaluator übersprungen, normaler Chat-Stream: %s", exc)
 
         provider_name = self.llm.resolve_name(provider or chat.get("provider") or None)
         self._guard_provider(provider_name)

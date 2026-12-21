@@ -21,6 +21,7 @@ from .scheduler import (
     QueueJob,
     clamp_priority,
 )
+from .task_dispatcher import DispatchResult, TaskCallLog, TaskDispatcher
 from .worker import PipelineWorker
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "ChatStream",
     "CPU_LANE",
     "DEFAULT_PRIORITY",
+    "DispatchResult",
     "JobScheduler",
     "KIND_ANALYSIS",
     "KIND_CHAT",
@@ -46,5 +48,7 @@ __all__ = [
     "PipelineWorker",
     "QueueJob",
     "RAGService",
+    "TaskCallLog",
+    "TaskDispatcher",
     "clamp_priority",
 ]

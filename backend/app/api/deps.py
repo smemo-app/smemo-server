@@ -26,6 +26,7 @@ from ..pipeline import (
     PipelineRunner,
     PipelineWorker,
     RAGService,
+    TaskDispatcher,
 )
 from ..storage import Storage
 
@@ -45,6 +46,7 @@ class AppContext:
     live: LiveTranscriber
     worker: PipelineWorker
     scheduler: JobScheduler
+    task_dispatcher: TaskDispatcher
     keyring: Keyring
     keys: KeyService
     audit: AuditLog

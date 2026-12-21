@@ -32,6 +32,7 @@ from .api import (
     routes_sessions,
     routes_system,
     routes_tags,
+    routes_tasks,
     routes_ui,
     routes_uploads,
     routes_users,
@@ -58,7 +59,9 @@ from .pipeline import (
     PipelineRunner,
     PipelineWorker,
     RAGService,
+    TaskDispatcher,
 )
+from .llm import TaskConfig, TaskRouter
 from .ratelimit import RateLimiter
 from .security import require_token
 from .storage import Storage
@@ -302,7 +305,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     analysis = AnalysisService(settings, database, llm, scheduler=scheduler)
     rag = RAGService(settings, database, llm)
-    chat = ChatService(settings, database, storage, llm, rag=rag, scheduler=scheduler)
+    task_config = TaskConfig(settings)
+    task_dispatcher = TaskDispatcher(settings=settings, llm=llm, task_config=task_config)
+    task_router = TaskRouter(settings=settings, llm=llm)
+    chat = ChatService(
+        settings,
+        database,
+        storage,
+        llm,
+        rag=rag,
+        scheduler=scheduler,
+        task_dispatcher=task_dispatcher,
+        task_router=task_router,
+    )
     chat_jobs = ChatJobManager(chat)
     auth = AuthService(settings, database, keyring, keys=keys)
     runner = PipelineRunner(
@@ -331,6 +346,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         live=live,
         worker=worker,
         scheduler=scheduler,
+        task_dispatcher=task_dispatcher,
         keyring=keyring,
         keys=keys,
         audit=audit_log,
@@ -473,6 +489,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_profiles.router, dependencies=protected)
     app.include_router(routes_users.router, dependencies=protected)
     app.include_router(routes_system.router, dependencies=protected)
+    app.include_router(routes_tasks.router, dependencies=protected)
     app.include_router(routes_ui.router)
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

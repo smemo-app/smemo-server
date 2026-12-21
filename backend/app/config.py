@@ -383,6 +383,18 @@ class Settings(BaseSettings):
     allow_remote_llm: bool = False
     transcript_max_chars: int = 60_000
 
+    # --- Task-Modell-Zuordnung (on the fly änderbar) ------------------------
+    # Welches Modell erledigt welche Aufgabe? Pro Aufgabe lässt sich
+    # Provider + Modell festlegen (z. B. tagging -> llama3.1:8b).
+    # Geändert per PATCH /api/llm/tasks, sofort wirksam, in config.json
+    # persistiert. Leer = falls-back auf ollama_model.
+    task_model_map: str = "{}"
+    # Defaults pro Standort/Ort. admin wählt über location, welche Map gilt.
+    task_defaults: str = "{}"
+    # Aktiver Standort, dessen task_defaults als Basis gelten (leer = globale
+    # task_model_map ohne Standort-Defaults).
+    task_location: str = ""
+
     # --- Betrieb ------------------------------------------------------------
     log_level: str = "INFO"
     # Zusätzliche Logdatei für die Admin-Ansicht (/logs). Leer = Standard

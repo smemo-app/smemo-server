@@ -17,6 +17,8 @@ from .mock import MockLLM
 from .ollama import OllamaClient
 from .openai_compatible import OpenAICompatibleClient
 from .router import LLMRouter, ProviderInfo, build_llm_router
+from .task_config import TaskConfig, TaskModelError, TASKS
+from .task_router import RouterDecision, TaskRouter
 
 LLM_ALIASES: dict[str, str] = {"ollama": "ollama", "openai": "openai", "mock": "mock"}
 
@@ -40,7 +42,12 @@ __all__ = [
     "OpenAICompatibleClient",
     "ProviderInfo",
     "MockLLM",
+    "RouterDecision",
     "STRENGTH_ORDER",
+    "TaskConfig",
+    "TaskModelError",
+    "TaskRouter",
+    "TASKS",
     "annotate_models",
     "build_llm",
     "build_llm_router",
