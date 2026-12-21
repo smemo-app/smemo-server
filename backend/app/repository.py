@@ -152,6 +152,7 @@ SESSION_FIELDS = {
     "favorite",
     "notes",
     "folder_id",
+    "priority",
 }
 
 TRACK_FIELDS = {
@@ -1059,13 +1060,15 @@ def create_analysis(
     model: str,
     provider: str = "",
     language: str = "",
+    status: str = "queued",
+    priority: int = 2,
 ) -> dict[str, Any]:
     identifier = new_id()
     db.execute(
         """
         INSERT INTO analyses (id, session_id, template_key, title, model, provider, language,
-                              status, content, error, duration_ms, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'running', '', '', 0, ?)
+                              status, content, error, duration_ms, priority, created_at, started_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, ?, ?, NULL)
         """,
         (
             identifier,
@@ -1075,10 +1078,46 @@ def create_analysis(
             model,
             provider,
             language,
+            status,
+            int(priority),
             utcnow_iso(),
         ),
     )
     return get_analysis(db, identifier) or {}
+
+
+def start_analysis(db: Database, analysis_id: str) -> None:
+    """Auswertung beginnt: Status ``running`` + Startzeitpunkt setzen."""
+    db.execute(
+        "UPDATE analyses SET status = 'running', started_at = ? WHERE id = ?",
+        (utcnow_iso(), analysis_id),
+    )
+
+
+def set_analysis_priority(db: Database, analysis_id: str, priority: int) -> None:
+    db.execute(
+        "UPDATE analyses SET priority = ? WHERE id = ?",
+        (int(priority), analysis_id),
+    )
+
+
+def list_active_analyses(db: Database) -> list[dict[str, Any]]:
+    """Wartende/laufende Auswertungen inkl. Besitzer (für die Admin-Warteschlange)."""
+    rows = db.query(
+        """
+        SELECT a.*, s.user_id AS owner_id, u.username AS owner_name
+        FROM analyses a
+        JOIN sessions s ON s.id = a.session_id
+        LEFT JOIN users u ON u.id = s.user_id
+        WHERE a.status IN ('queued', 'running')
+        ORDER BY a.created_at ASC
+        """
+    )
+    for row in rows:
+        # Inhalte fremder Auswertungen bleiben versiegelt; nur Meta anzeigen.
+        row.pop("content", None)
+        row.pop("error", None)
+    return rows
 
 
 def get_analysis(db: Database, analysis_id: str) -> dict[str, Any] | None:

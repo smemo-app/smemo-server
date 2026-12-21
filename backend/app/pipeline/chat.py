@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import PurePosixPath
 from typing import Any
@@ -26,6 +28,7 @@ from ..db import Database
 from ..llm import ChatImage, ChatMessage, LLMError, LLMRouter, is_local_llm_url
 from ..storage import Storage
 from .rag import answer_sources
+from .scheduler import KIND_CHAT, LLM_LANE, PRIORITY_HIGH, JobScheduler, QueueJob
 
 logger = logging.getLogger(__name__)
 
@@ -80,12 +83,46 @@ class ChatService:
         storage: Storage,
         llm: LLMRouter,
         rag: Any = None,
+        scheduler: JobScheduler | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.storage = storage
         self.llm = llm
         self.rag = rag
+        self.scheduler = scheduler
+
+    @contextlib.asynccontextmanager
+    async def _llm_lease(
+        self,
+        *,
+        label: str = "",
+        owner_id: str = "",
+        priority: int = PRIORITY_HIGH,
+    ) -> AsyncIterator[None]:
+        """LLM-Aufruf in der zentralen Warteschlange ausführen.
+
+        Interaktive Chat-Anfragen zählen als wichtiger Auftrag (Priorität 1) und
+        drosseln damit eine parallel laufende Transkription – ohne sie abzubrechen.
+        """
+        if self.scheduler is None:
+            yield
+            return
+        job = self.scheduler.enqueue(
+            QueueJob(
+                id=f"chat:{uuid.uuid4().hex}",
+                kind=KIND_CHAT,
+                lane=LLM_LANE,
+                priority=priority,
+                label=label,
+                owner_id=owner_id,
+            )
+        )
+        try:
+            await self.scheduler.wait_turn(job)
+            yield
+        finally:
+            self.scheduler.finish(job)
 
     # -- Modelle/Fähigkeiten -------------------------------------------------
     def _guard_provider(self, provider_name: str) -> None:
@@ -163,9 +200,13 @@ class ChatService:
 
         messages = self._build_messages(system_prompt, history, text, images)
         try:
-            answer = await self.llm.chat(
-                messages, provider=provider_name, model=active_model
-            )
+            async with self._llm_lease(
+                label=str(chat.get("title") or DEFAULT_TITLE),
+                owner_id=str(chat.get("user_id") or ""),
+            ):
+                answer = await self.llm.chat(
+                    messages, provider=provider_name, model=active_model
+                )
         except LLMError as exc:
             assistant = repo.add_chat_message(
                 self.db,
@@ -278,15 +319,19 @@ class ChatService:
         reasoning_parts: list[str] = []
         content_parts: list[str] = []
         try:
-            async for chunk in self.llm.chat_stream(
-                messages, provider=provider_name, model=active_model
+            async with self._llm_lease(
+                label=str(chat.get("title") or DEFAULT_TITLE),
+                owner_id=str(chat.get("user_id") or ""),
             ):
-                if chunk.reasoning:
-                    reasoning_parts.append(chunk.reasoning)
-                    yield {"type": "thinking", "delta": chunk.reasoning}
-                if chunk.content:
-                    content_parts.append(chunk.content)
-                    yield {"type": "content", "delta": chunk.content}
+                async for chunk in self.llm.chat_stream(
+                    messages, provider=provider_name, model=active_model
+                ):
+                    if chunk.reasoning:
+                        reasoning_parts.append(chunk.reasoning)
+                        yield {"type": "thinking", "delta": chunk.reasoning}
+                    if chunk.content:
+                        content_parts.append(chunk.content)
+                        yield {"type": "content", "delta": chunk.content}
         except LLMError as exc:
             assistant = repo.add_chat_message(
                 self.db,

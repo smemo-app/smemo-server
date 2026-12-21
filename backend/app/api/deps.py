@@ -20,6 +20,7 @@ from ..llm import LLMRouter
 from ..pipeline import (
     AnalysisService,
     ChatService,
+    JobScheduler,
     LiveTranscriber,
     PipelineRunner,
     PipelineWorker,
@@ -41,6 +42,7 @@ class AppContext:
     runner: PipelineRunner
     live: LiveTranscriber
     worker: PipelineWorker
+    scheduler: JobScheduler
     keyring: Keyring
     keys: KeyService
     audit: AuditLog

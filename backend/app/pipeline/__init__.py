@@ -5,14 +5,42 @@ from .chat import ChatService
 from .live import LiveTranscriber
 from .rag import RAGService
 from .runner import PipelineError, PipelineRunner
+from .scheduler import (
+    CPU_LANE,
+    DEFAULT_PRIORITY,
+    KIND_ANALYSIS,
+    KIND_CHAT,
+    KIND_SPEAKERS,
+    KIND_TRANSCRIPTION,
+    LLM_LANE,
+    PRIORITY_HIGH,
+    PRIORITY_LOW,
+    PRIORITY_NORMAL,
+    JobScheduler,
+    QueueJob,
+    clamp_priority,
+)
 from .worker import PipelineWorker
 
 __all__ = [
     "AnalysisService",
     "ChatService",
+    "CPU_LANE",
+    "DEFAULT_PRIORITY",
+    "JobScheduler",
+    "KIND_ANALYSIS",
+    "KIND_CHAT",
+    "KIND_SPEAKERS",
+    "KIND_TRANSCRIPTION",
+    "LLM_LANE",
     "LiveTranscriber",
+    "PRIORITY_HIGH",
+    "PRIORITY_LOW",
+    "PRIORITY_NORMAL",
     "PipelineError",
     "PipelineRunner",
     "PipelineWorker",
+    "QueueJob",
     "RAGService",
+    "clamp_priority",
 ]

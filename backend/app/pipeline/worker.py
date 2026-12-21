@@ -96,6 +96,64 @@ def lower_current_thread_priority() -> bool:
     return False
 
 
+#: ``nice``-Wert, auf den der Arbeits-Thread gedrosselt wird (best effort).
+THROTTLED_NICE = 19
+
+
+def current_thread_nice() -> int:
+    """Aktueller ``nice``-Wert des aufrufenden Threads (Linux, best effort)."""
+    getter = getattr(os, "getpriority", None)
+    prio_process = getattr(os, "PRIO_PROCESS", None)
+    if getter is None or prio_process is None:
+        return 0
+    try:
+        return int(getter(prio_process, 0))
+    except OSError:
+        return 0
+
+
+def set_thread_nice(native_id: int | None, value: int) -> bool:
+    """``nice``-Wert eines bestimmten Threads setzen (Linux, best effort)."""
+    setter = getattr(os, "setpriority", None)
+    prio_process = getattr(os, "PRIO_PROCESS", None)
+    if setter is None or prio_process is None or native_id is None:
+        return False
+    try:
+        setter(prio_process, int(native_id), int(value))
+        return True
+    except OSError:
+        return False
+
+
+def set_thread_affinity(native_id: int | None, cores: list[int] | None) -> bool:
+    """CPU-Affinität eines bestimmten Threads setzen (POSIX, best effort)."""
+    setter = getattr(os, "sched_setaffinity", None)
+    if setter is None or native_id is None or not cores:
+        return False
+    try:
+        setter(int(native_id), set(cores))
+        return True
+    except OSError:
+        return False
+
+
+def set_windows_thread_priority(native_id: int | None, below_normal: bool) -> bool:
+    """Windows-Thread-Priorität setzen (best effort, THREAD_SET_INFORMATION)."""
+    if sys.platform != "win32" or native_id is None:
+        return False
+    try:
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.OpenThread(0x0200, False, int(native_id))
+        if not handle:
+            return False
+        try:
+            return bool(kernel32.SetThreadPriority(handle, -1 if below_normal else 0))
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - Priorität ist nur ein Bonus
+        return False
+
+
 class PipelineWorker:
     """Führt Pipeline-Aufgaben in genau einem eigenen, gedrosselten Thread aus."""
 
@@ -111,6 +169,11 @@ class PipelineWorker:
         self.keep_free_cores = max(0, int(keep_free_cores))
         self.low_priority = bool(low_priority)
         self.cores = reserve_cores(self.keep_free_cores)
+        #: Native Thread-ID + ``nice``-Wert für die Drosselung (s. ``set_throttled``).
+        self._native_id: int | None = None
+        self._base_nice = 0
+        self._throttled = False
+        self._state_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(
             max_workers=max(1, int(max_threads)),
             thread_name_prefix=name,
@@ -125,6 +188,45 @@ class PipelineWorker:
             logger.debug("Niedrige Thread-Priorität nicht setzbar (%s).", sys.platform)
         if not pin_current_thread(self.cores):
             logger.debug("CPU-Affinität nicht setzbar (Kerne: %s).", self.cores)
+        try:
+            native_id = threading.get_native_id()
+        except (AttributeError, RuntimeError):  # pragma: no cover - exotisch
+            native_id = None
+        with self._state_lock:
+            self._native_id = native_id
+            self._base_nice = current_thread_nice()
+            throttled = self._throttled
+        if throttled:
+            self._apply_throttle(True)
+
+    def set_throttled(self, throttled: bool) -> None:
+        """Arbeits-Thread drosseln/entdrosseln (best effort).
+
+        Wird von der Warteschlange aufgerufen, solange eine LLM-Aufgabe läuft:
+        Die CPU-Aufgabe bekommt dann einen niedrigeren ``nice``-Wert und nur
+        noch einen Kern, damit Oberfläche/Ollama Vorrang haben.
+        """
+        with self._state_lock:
+            self._throttled = bool(throttled)
+        self._apply_throttle(bool(throttled))
+
+    def _apply_throttle(self, throttled: bool) -> None:
+        native_id = self._native_id
+        cores = self.cores
+        if throttled:
+            base = cores or allowed_cpus()
+            cores = base[:1] if base else cores
+        changed = False
+        if sys.platform.startswith("linux"):
+            nice = THROTTLED_NICE if throttled else self._base_nice
+            changed = set_thread_nice(native_id, nice) or changed
+            changed = set_thread_affinity(native_id, cores) or changed
+        elif sys.platform == "win32":
+            changed = set_windows_thread_priority(native_id, throttled) or changed
+        if not changed:
+            logger.debug(
+                "Drosselung (throttled=%s) nicht setzbar (%s).", throttled, sys.platform
+            )
 
     def shutdown(self, wait: bool = False) -> None:
         """Beendet den Thread; ``wait=False`` blockiert den Shutdown nicht."""
@@ -143,14 +245,20 @@ class PipelineWorker:
             "thread": self.name,
             "cores": self.cores,
             "low_priority": self.low_priority,
+            "throttled": self._throttled,
         }
 
 
 __all__ = [
     "DEFAULT_THREAD_NAME",
     "PipelineWorker",
+    "THROTTLED_NICE",
     "allowed_cpus",
+    "current_thread_nice",
     "lower_current_thread_priority",
     "pin_current_thread",
     "reserve_cores",
+    "set_thread_affinity",
+    "set_thread_nice",
+    "set_windows_thread_priority",
 ]

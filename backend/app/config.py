@@ -391,6 +391,9 @@ class Settings(BaseSettings):
     pipeline_cpu_cores_reserved: int = 1
     # Arbeits-Thread mit niedriger Priorität betreiben (Windows/Linux, best effort).
     pipeline_low_priority: bool = True
+    # Warteschlange: Nach so vielen Sekunden Wartezeit steigt die effektive
+    # Priorität einer Aufgabe um eine Stufe (Aging gegen Starvation).
+    queue_aging_seconds: float = 180.0
 
     # --- Benutzer & Verschlüsselung -----------------------------------------
     # True: Anmeldung mit Benutzerkonten (Admin + Benutzer). False: alter

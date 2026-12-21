@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     notes            TEXT NOT NULL DEFAULT '',
     user_id          TEXT,
     folder_id        TEXT,
+    -- Warteschlangen-Priorität (1 hoch … 3 niedrig, Standard 2).
+    priority         INTEGER NOT NULL DEFAULT 2,
     created_at       TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
     started_at       TEXT,
@@ -318,7 +320,10 @@ CREATE TABLE IF NOT EXISTS analyses (
     content       TEXT NOT NULL DEFAULT '',
     error         TEXT NOT NULL DEFAULT '',
     duration_ms   INTEGER NOT NULL DEFAULT 0,
-    created_at    TEXT NOT NULL
+    -- Warteschlangen-Priorität (1 hoch … 3 niedrig, Standard 2).
+    priority      INTEGER NOT NULL DEFAULT 2,
+    created_at    TEXT NOT NULL,
+    started_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_analyses_session ON analyses(session_id, created_at);
 
@@ -666,6 +671,15 @@ class Database:
             self.execute("ALTER TABLE analyses ADD COLUMN provider TEXT NOT NULL DEFAULT ''")
         if "language" not in analysis_columns:
             self.execute("ALTER TABLE analyses ADD COLUMN language TEXT NOT NULL DEFAULT ''")
+        # Warteschlange: Priorität + Beginn der Ausführung (für den Scheduler).
+        if "priority" not in analysis_columns:
+            self.execute("ALTER TABLE analyses ADD COLUMN priority INTEGER NOT NULL DEFAULT 2")
+        if "started_at" not in analysis_columns:
+            self.execute("ALTER TABLE analyses ADD COLUMN started_at TEXT")
+
+        # Warteschlange: Priorität je Aufnahme nachrüsten.
+        if "priority" not in session_columns:
+            self.execute("ALTER TABLE sessions ADD COLUMN priority INTEGER NOT NULL DEFAULT 2")
 
         prompt_columns = {row["name"] for row in self.query("PRAGMA table_info(custom_prompts)")}
         for column in ("provider", "model", "categories"):

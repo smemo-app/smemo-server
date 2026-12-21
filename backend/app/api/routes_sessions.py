@@ -190,7 +190,28 @@ def session_detail(request: Request, session_id: str) -> dict:
         "segment_suggestions": repo.list_segment_suggestions(ctx.db, session_id),
         "analyses": repo.list_analyses(ctx.db, session_id),
         "variants": repo.list_segment_variants(ctx.db, session_id),
+        "queue": _session_queue_info(request, session_id),
     }
+
+
+def _session_queue_info(request: Request, session_id: str) -> dict | None:
+    """Warteschlangen-Info einer Aufnahme (Position/Priorität) für die Detailseite."""
+    ctx = context(request)
+    scheduler = getattr(ctx, "scheduler", None)
+    if scheduler is None:
+        return None
+    wanted = {f"transcription:{session_id}", f"speakers:{session_id}"}
+    for entry in scheduler.snapshot():
+        if entry["id"] in wanted:
+            return {
+                "priority": entry["priority"],
+                "effective_priority": entry["effective_priority"],
+                "position": entry["position"],
+                "running": entry["running"],
+                "waiting": entry["waiting"],
+                "paused": entry["paused"],
+            }
+    return None
 
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

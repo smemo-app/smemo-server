@@ -37,6 +37,15 @@ from ..utils import utcnow_iso
 from .analysis import AnalysisService
 from .postprocess import analyze_speakers_llm, postprocess_segments, suggest_title
 from .rag import RAGService
+from .scheduler import (
+    CPU_LANE,
+    DEFAULT_PRIORITY,
+    KIND_SPEAKERS,
+    KIND_TRANSCRIPTION,
+    JobScheduler,
+    QueueJob,
+    clamp_priority,
+)
 from .speaker_groups import (
     ClusterDraft,
     SpeakerGroup,
@@ -97,6 +106,7 @@ class PipelineRunner:
         worker: PipelineWorker | None = None,
         rag: RAGService | None = None,
         llm: LLMRouter | None = None,
+        scheduler: JobScheduler | None = None,
     ) -> None:
         self.settings = settings
         self.storage = storage
@@ -105,6 +115,7 @@ class PipelineRunner:
         self.analysis = analysis
         self.rag = rag
         self.llm = llm
+        self.scheduler = scheduler
         # CPU-intensive Schritte laufen in einem eigenen, gedrosselten Thread,
         # damit Event-Loop und Web-UI während der Verarbeitung bedienbar bleiben.
         self._owns_worker = worker is None
@@ -133,11 +144,36 @@ class PipelineRunner:
         task.add_done_callback(_done)
 
     def start(self, session_id: str) -> asyncio.Task:
-        """Startet die Pipeline im Hintergrund (serialisiert über einen Lock)."""
+        """Startet die Pipeline im Hintergrund (Prioritäts-Warteschlange)."""
         self._cancelled.discard(session_id)
         task = asyncio.create_task(self.run(session_id))
         self._track_task(session_id, task)
         return task
+
+    def _enqueue_cpu_job(self, session_id: str, kind: str) -> QueueJob | None:
+        """CPU-Auftrag einreihen; Priorität kommt aus der Session (Admin-änderbar)."""
+        if self.scheduler is None:
+            return None
+        session = repo.get_session(self.db, session_id) or {}
+        return self.scheduler.enqueue(
+            QueueJob(
+                id=f"{kind}:{session_id}",
+                kind=kind,
+                lane=CPU_LANE,
+                priority=clamp_priority(session.get("priority"), DEFAULT_PRIORITY),
+                session_id=session_id,
+                label=str(session.get("title") or ""),
+                owner_id=str(session.get("user_id") or ""),
+            )
+        )
+
+    async def _acquire_turn(self, job: QueueJob | None) -> None:
+        if job is not None and self.scheduler is not None:
+            await self.scheduler.wait_turn(job)
+
+    def _release_turn(self, job: QueueJob | None) -> None:
+        if job is not None and self.scheduler is not None:
+            self.scheduler.finish(job)
 
     async def cancel(self, session_id: str) -> bool:
         """Verarbeitung einer Aufnahme abbrechen (Status -> ``failed``).
@@ -179,48 +215,53 @@ class PipelineRunner:
 
     async def run(self, session_id: str) -> None:
         completed = False
+        job = self._enqueue_cpu_job(session_id, KIND_TRANSCRIPTION)
         try:
-            async with self._lock:
-                await self._run(session_id)
-                completed = True
-        except asyncio.CancelledError:
-            # Aus der Admin-Warteschlange abgebrochen (oder beim Herunterfahren).
-            self._mark_cancelled(session_id)
-            raise
-        except PipelineError as exc:
-            logger.warning("Pipeline %s fehlgeschlagen: %s", session_id, exc)
-            repo.update_session(
-                self.db, session_id, status="failed", stage_message="", error=str(exc)
-            )
-            repo.add_event(self.db, session_id, str(exc), "error")
-        except CryptoError as exc:
-            message = (
-                "Audio kann nicht entschlüsselt werden: fehlt data/keys/master.key "
-                f"oder passt er nicht? ({exc})"
-            )
-            logger.error("Pipeline %s: %s", session_id, message)
-            repo.update_session(
-                self.db, session_id, status="failed", stage_message="", error=message
-            )
-            repo.add_event(self.db, session_id, message, "error")
-        except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
-            logger.exception("Unerwarteter Pipeline-Fehler bei %s", session_id)
-            repo.update_session(
-                self.db,
-                session_id,
-                status="failed",
-                stage_message="",
-                error=f"Unerwarteter Fehler: {exc}",
-            )
-            repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
-
-        # Der optionale Index blockiert weder die nächste Transkription noch
-        # darf ein Ollama-Fehler den Abschlussstatus zurücksetzen.
-        if completed and self.rag and self.rag.enabled:
             try:
-                await self.rag.index_session(session_id, only_if_needed=True)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("RAG-Indexierung fehlgeschlagen (%s)", type(exc).__name__)
+                await self._acquire_turn(job)
+                async with self._lock:
+                    await self._run(session_id)
+                    completed = True
+            except asyncio.CancelledError:
+                # Aus der Admin-Warteschlange abgebrochen (oder beim Herunterfahren).
+                self._mark_cancelled(session_id)
+                raise
+            except PipelineError as exc:
+                logger.warning("Pipeline %s fehlgeschlagen: %s", session_id, exc)
+                repo.update_session(
+                    self.db, session_id, status="failed", stage_message="", error=str(exc)
+                )
+                repo.add_event(self.db, session_id, str(exc), "error")
+            except CryptoError as exc:
+                message = (
+                    "Audio kann nicht entschlüsselt werden: fehlt data/keys/master.key "
+                    f"oder passt er nicht? ({exc})"
+                )
+                logger.error("Pipeline %s: %s", session_id, message)
+                repo.update_session(
+                    self.db, session_id, status="failed", stage_message="", error=message
+                )
+                repo.add_event(self.db, session_id, message, "error")
+            except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
+                logger.exception("Unerwarteter Pipeline-Fehler bei %s", session_id)
+                repo.update_session(
+                    self.db,
+                    session_id,
+                    status="failed",
+                    stage_message="",
+                    error=f"Unerwarteter Fehler: {exc}",
+                )
+                repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
+
+            # Der optionale Index blockiert weder die nächste Transkription noch
+            # darf ein Ollama-Fehler den Abschlussstatus zurücksetzen.
+            if completed and self.rag and self.rag.enabled:
+                try:
+                    await self.rag.index_session(session_id, only_if_needed=True)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("RAG-Indexierung fehlgeschlagen (%s)", type(exc).__name__)
+        finally:
+            self._release_turn(job)
 
     def start_speakers_only(
         self,
@@ -252,30 +293,35 @@ class PipelineRunner:
         für die wort-genaue Variante (``word_alignment=True``) läuft einmalig eine
         Transkription mit Wort-Zeitstempeln.
         """
+        job = self._enqueue_cpu_job(session_id, KIND_SPEAKERS)
         try:
-            async with self._lock:
-                await self._run_speakers_only(
-                    session_id, word_alignment=word_alignment, speaker_hint=speaker_hint
+            try:
+                await self._acquire_turn(job)
+                async with self._lock:
+                    await self._run_speakers_only(
+                        session_id, word_alignment=word_alignment, speaker_hint=speaker_hint
+                    )
+            except asyncio.CancelledError:
+                self._mark_cancelled(session_id)
+                raise
+            except PipelineError as exc:
+                logger.warning("Sprecher-Neuberechnung %s fehlgeschlagen: %s", session_id, exc)
+                repo.update_session(
+                    self.db, session_id, status="failed", stage_message="", error=str(exc)
                 )
-        except asyncio.CancelledError:
-            self._mark_cancelled(session_id)
-            raise
-        except PipelineError as exc:
-            logger.warning("Sprecher-Neuberechnung %s fehlgeschlagen: %s", session_id, exc)
-            repo.update_session(
-                self.db, session_id, status="failed", stage_message="", error=str(exc)
-            )
-            repo.add_event(self.db, session_id, str(exc), "error")
-        except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
-            logger.exception("Unerwarteter Fehler bei der Sprecher-Neuberechnung %s", session_id)
-            repo.update_session(
-                self.db,
-                session_id,
-                status="failed",
-                stage_message="",
-                error=f"Unerwarteter Fehler: {exc}",
-            )
-            repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
+                repo.add_event(self.db, session_id, str(exc), "error")
+            except Exception as exc:  # noqa: BLE001 - Job darf den Server nicht killen
+                logger.exception("Unerwarteter Fehler bei der Sprecher-Neuberechnung %s", session_id)
+                repo.update_session(
+                    self.db,
+                    session_id,
+                    status="failed",
+                    stage_message="",
+                    error=f"Unerwarteter Fehler: {exc}",
+                )
+                repo.add_event(self.db, session_id, f"Unerwarteter Fehler: {exc}", "error")
+        finally:
+            self._release_turn(job)
 
     async def _run_speakers_only(
         self,

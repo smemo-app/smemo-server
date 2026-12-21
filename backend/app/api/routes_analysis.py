@@ -129,7 +129,7 @@ async def delete_analysis(request: Request, analysis_id: str) -> Response:
     """Einzelne Auswertung löschen (laufende vorher abbrechen)."""
     analysis = _require_analysis(request, analysis_id)
     ctx = context(request)
-    if analysis.get("status") == "running":
+    if analysis.get("status") in {"queued", "running"}:
         try:
             await ctx.analysis.cancel(analysis_id)
         except KeyError:

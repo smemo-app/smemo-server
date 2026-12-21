@@ -52,6 +52,7 @@ from .logs import configure_logging
 from .pipeline import (
     AnalysisService,
     ChatService,
+    JobScheduler,
     LiveTranscriber,
     PipelineRunner,
     PipelineWorker,
@@ -145,6 +146,16 @@ def _recover_interrupted_sessions(db: Database) -> None:
                 "Verarbeitung durch Serverneustart unterbrochen – "
                 "bitte 'Neu verarbeiten' auslösen.",
                 utcnow().isoformat(timespec="seconds"),
+                row["id"],
+            ),
+        )
+    # Wartende/laufende Auswertungen gingen beim Neustart verloren (kein Job mehr).
+    analyses = db.query("SELECT id FROM analyses WHERE status IN ('queued', 'running')")
+    for row in analyses:
+        db.execute(
+            "UPDATE analyses SET status = 'failed', error = ?, started_at = NULL WHERE id = ?",
+            (
+                "Durch Serverneustart unterbrochen – bitte erneut starten.",
                 row["id"],
             ),
         )
@@ -267,18 +278,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     llm = build_llm_router(settings)
     if keyring.created:
         _warn_orphaned_files(storage)
-    analysis = AnalysisService(settings, database, llm)
-    rag = RAGService(settings, database, llm)
-    chat = ChatService(settings, database, storage, llm, rag=rag)
-    auth = AuthService(settings, database, keyring, keys=keys)
-    # Ein Arbeits-Thread für alle CPU-intensiven Schritte: ihm bleiben einige
-    # Kerne für den HTTP-Server frei, damit die Web-UI erreichbar bleibt.
+    # Zentrale Prioritäts-Warteschlange: ein Arbeits-Thread für alle schweren
+    # Schritte, LLM-Aufgaben drosseln ihn (statt ihn abzubrechen).
     worker = PipelineWorker(
         keep_free_cores=settings.pipeline_cpu_cores_reserved,
         low_priority=settings.pipeline_low_priority,
     )
+    scheduler = JobScheduler(
+        aging_seconds=settings.queue_aging_seconds,
+        on_throttle=worker.set_throttled,
+    )
+    analysis = AnalysisService(settings, database, llm, scheduler=scheduler)
+    rag = RAGService(settings, database, llm)
+    chat = ChatService(settings, database, storage, llm, rag=rag, scheduler=scheduler)
+    auth = AuthService(settings, database, keyring, keys=keys)
     runner = PipelineRunner(
-        settings, storage, database, engines, analysis, worker=worker, rag=rag, llm=llm
+        settings,
+        storage,
+        database,
+        engines,
+        analysis,
+        worker=worker,
+        rag=rag,
+        llm=llm,
+        scheduler=scheduler,
     )
     live = LiveTranscriber(settings, storage, database, engines, worker=worker)
     context = AppContext(
@@ -293,6 +316,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runner=runner,
         live=live,
         worker=worker,
+        scheduler=scheduler,
         keyring=keyring,
         keys=keys,
         audit=audit_log,

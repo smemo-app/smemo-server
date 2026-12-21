@@ -153,6 +153,9 @@ code {
 .panel h2 { font-size: 16px; margin: 0 0 12px; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .panel-head h1, .panel-head h2 { margin: 0; }
+.panel-head-actions { display: flex; align-items: center; gap: 10px; }
+.queue-priority { max-width: 110px; }
+.queue-priority-cell { white-space: nowrap; }
 
 .muted { color: var(--muted); font-size: 13px; }
 .hidden { display: none !important; }

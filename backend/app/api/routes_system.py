@@ -1111,6 +1111,9 @@ class SettingsPatch(BaseModel):
     pipeline_low_priority: bool | None = Field(
         None, description="Arbeits-Thread mit niedriger Priorität betreiben"
     )
+    queue_aging_seconds: float | None = Field(
+        None, description="Sekunden, nach denen wartende Warteschlangen-Aufträge eine Prioritätsstufe steigen"
+    )
     max_upload_mb: int | None = Field(None, description="Max. Upload-Größe in MB")
     max_chunk_mb: int | None = Field(None, description="Max. Chunk-Größe in MB")
 
@@ -1182,6 +1185,7 @@ def _apply_settings_patch(settings: Settings, patch: SettingsPatch) -> Settings:
         s, patch.pipeline_cpu_cores_reserved, "pipeline_cpu_cores_reserved"
     )
     _set_if_not_none(s, patch.pipeline_low_priority, "pipeline_low_priority")
+    _set_if_not_none(s, patch.queue_aging_seconds, "queue_aging_seconds")
     _set_if_not_none(s, patch.max_upload_mb, "max_upload_mb")
     _set_if_not_none(s, patch.max_chunk_mb, "max_chunk_mb")
 
@@ -1215,6 +1219,13 @@ async def update_settings(
     for name in changed:
         setattr(settings, name, getattr(new_settings, name))
     ctx.settings = settings
+
+    # Warteschlange: Aging sofort übernehmen (der Scheduler liest die Sekunden live).
+    if "queue_aging_seconds" in changed:
+        try:
+            ctx.scheduler.aging_seconds = max(0.0, float(settings.queue_aging_seconds))
+        except (TypeError, ValueError):
+            pass
 
     # Dauerhaft in config.json ablegen, damit die Werte einen Neustart überleben.
     persisted: str | None = None
@@ -1462,6 +1473,7 @@ def _queue_item(
         elapsed_kind = "waiting"
     item = {
         "id": row["id"],
+        "kind": "session",
         "status": status_value,
         "stage_message": row.get("stage_message") or "",
         "progress": max(0, min(100, int(row.get("progress") or 0))),
@@ -1469,6 +1481,11 @@ def _queue_item(
         "source": row.get("source") or "",
         "owner": row.get("owner_name") or "",
         "owner_id": row.get("user_id") or "",
+        "priority": int(row.get("priority") or 2),
+        "effective_priority": int(row.get("priority") or 2),
+        "queue_position": None,
+        "waiting": elapsed_kind == "waiting",
+        "running": elapsed_kind == "running",
         "created_at": row.get("created_at") or "",
         "updated_at": row.get("updated_at") or "",
         "started_at": started_at,
@@ -1487,22 +1504,119 @@ def _queue_item(
     return item
 
 
+class QueuePriorityUpdate(BaseModel):
+    priority: int = Field(ge=1, le=3, description="1 hoch … 3 niedrig")
+
+
+class QueueMove(BaseModel):
+    delta: int = Field(ge=-10, le=10, description="negativ = nach oben")
+
+
+def _scheduler_job(ctx: AppContext, kind: str, job_id: str):
+    """Passenden Auftrag in der zentralen Warteschlange finden."""
+    scheduler = ctx.scheduler
+    if kind == "session":
+        candidates = (f"transcription:{job_id}", f"speakers:{job_id}")
+    elif kind == "analysis":
+        candidates = (f"analysis:{job_id}",)
+    else:
+        candidates = ()
+    for candidate in candidates:
+        job = scheduler.find(candidate)
+        if job is not None:
+            return job
+    return None
+
+
+def _analysis_queue_item(
+    request: Request, ctx: AppContext, row: dict, now: datetime
+) -> dict:
+    """Ein Warteschlangen-Eintrag für eine KI-Auswertung (nur Metadaten)."""
+    session_id = str(row.get("session_id") or "")
+    status_value = str(row.get("status") or "queued")
+    started_at = str(row.get("started_at") or "")
+    if started_at:
+        elapsed = _seconds_since(started_at, now)
+        elapsed_kind = "running"
+    else:
+        elapsed = _seconds_since(row.get("created_at"), now)
+        elapsed_kind = "waiting"
+    item = {
+        "id": row["id"],
+        "kind": "analysis",
+        "status": status_value,
+        "stage_message": "KI-Auswertung",
+        "progress": 0,
+        "duration_ms": int(row.get("duration_ms") or 0),
+        "source": "",
+        "owner": row.get("owner_name") or "",
+        "owner_id": row.get("owner_id") or "",
+        "priority": int(row.get("priority") or 2),
+        "effective_priority": int(row.get("priority") or 2),
+        "queue_position": None,
+        "waiting": elapsed_kind == "waiting",
+        "running": elapsed_kind == "running",
+        "created_at": row.get("created_at") or "",
+        "updated_at": row.get("created_at") or "",
+        "started_at": started_at,
+        "age_seconds": _seconds_since(row.get("created_at"), now),
+        "idle_seconds": _seconds_since(row.get("created_at"), now),
+        "elapsed_seconds": elapsed,
+        "elapsed_kind": elapsed_kind,
+        "stuck": False,
+        "title": "",
+        "mine": False,
+        "session_id": session_id,
+        "template_key": row.get("template_key") or "",
+    }
+    # Titel nur bei eigenen (bzw. im Einzelbetrieb allen) Aufträgen entschlüsseln.
+    if can_access_session(request, {"user_id": row.get("owner_id")}):
+        item["mine"] = True
+        item["title"] = str((repo.get_session(ctx.db, session_id) or {}).get("title") or "")
+    return item
+
+
+def _apply_scheduler_state(item: dict, jobs: dict[str, dict], candidates: tuple[str, ...]) -> None:
+    """Laufende/wartende Positionen aus der zentralen Warteschlange übernehmen."""
+    for candidate in candidates:
+        info = jobs.get(candidate)
+        if info is None:
+            continue
+        item["queue_position"] = info.get("position")
+        item["effective_priority"] = int(info.get("effective_priority") or item["priority"])
+        item["priority"] = int(info.get("priority") or item["priority"])
+        item["waiting"] = bool(info.get("waiting"))
+        item["running"] = bool(info.get("running"))
+        item["lane"] = info.get("lane") or ""
+        item["paused"] = bool(info.get("paused"))
+        return
+
+
+def _queue_sort_key(item: dict) -> tuple:
+    return (
+        0 if item.get("running") else 1,
+        int(item.get("effective_priority") or 2),
+        int(item.get("queue_position") if item.get("queue_position") is not None else 999),
+        str(item.get("created_at") or ""),
+    )
+
+
 @router.get("/system/queue")
 async def system_queue(
     request: Request, _admin: None = Depends(require_admin_in_multi_user)
 ) -> dict:
-    """Warteschlange: serverweite laufende Aufträge (nur Admins).
+    """Warteschlange: serverweit alle laufenden/wartenden Aufträge (nur Admins).
 
-    Bewusst nur Metadaten (Status, Fortschritt, Besitzer, Alter): fremde Titel
-    und Inhalte werden nicht entschlüsselt. So kann der Betrieb hängende Aufträge
-    erkennen und abbrechen/löschen, ohne in fremde Aufnahmen zu sehen.
+    Zeigt Transkriptionen **und** KI-Auswertungen (inkl. Chat) mit Priorität,
+    Position und Drosselungszustand. Bewusst nur Metadaten (Status, Fortschritt,
+    Besitzer, Alter): fremde Titel und Inhalte werden nicht entschlüsselt.
     """
     ctx = context(request)
     placeholders = ",".join("?" for _ in QUEUE_STATUSES)
     rows = ctx.db.query(
         f"""
         SELECT s.id, s.status, s.stage_message, s.progress, s.duration_ms, s.source,
-               s.created_at, s.updated_at, s.started_at, s.user_id,
+               s.created_at, s.updated_at, s.started_at, s.user_id, s.priority,
                u.username AS owner_name
         FROM sessions s
         LEFT JOIN users u ON u.id = s.user_id
@@ -1512,14 +1626,142 @@ async def system_queue(
         tuple(QUEUE_STATUSES),
     )
     now = utcnow()
+    jobs = {entry["id"]: entry for entry in ctx.scheduler.snapshot()}
     items = [_queue_item(request, ctx, row, now) for row in rows]
+    for item in items:
+        _apply_scheduler_state(
+            item,
+            jobs,
+            (f"transcription:{item['id']}", f"speakers:{item['id']}"),
+        )
+    for row in repo.list_active_analyses(ctx.db):
+        analysis_item = _analysis_queue_item(request, ctx, row, now)
+        _apply_scheduler_state(analysis_item, jobs, (f"analysis:{row['id']}",))
+        items.append(analysis_item)
+    items.sort(key=_queue_sort_key)
     return {
         "queue": items,
         "count": len(items),
-        "stuck": sum(1 for item in items if item["stuck"]),
+        "stuck": sum(1 for item in items if item.get("stuck")),
         "stuck_after_seconds": QUEUE_STUCK_SECONDS,
+        "scheduler": ctx.scheduler.describe(),
         "worker": ctx.worker.describe(),
     }
+
+
+@router.post("/system/queue/pause", status_code=status.HTTP_202_ACCEPTED)
+async def system_queue_pause(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Warteschlange anhalten: keine neuen Aufträge starten (laufende laufen weiter)."""
+    context(request).scheduler.pause()
+    return {"paused": True}
+
+
+@router.post("/system/queue/resume", status_code=status.HTTP_202_ACCEPTED)
+async def system_queue_resume(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Angehaltene Warteschlange wieder starten."""
+    context(request).scheduler.resume()
+    return {"paused": False}
+
+
+@router.post("/system/queue/{kind}/{job_id}/priority")
+async def system_queue_priority(
+    request: Request,
+    kind: str,
+    job_id: str,
+    payload: QueuePriorityUpdate,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Priorität eines wartenden/laufenden Auftrags ändern (1 hoch … 3 niedrig)."""
+    ctx = context(request)
+    priority = int(payload.priority)
+    if kind == "session":
+        if repo.get_session(ctx.db, job_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Aufnahme nicht gefunden.")
+        repo.update_session(ctx.db, job_id, priority=priority)
+    elif kind == "analysis":
+        if repo.get_analysis(ctx.db, job_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Auswertung nicht gefunden.")
+        repo.set_analysis_priority(ctx.db, job_id, priority)
+    else:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Unbekannte Auftragsart.")
+    job = _scheduler_job(ctx, kind, job_id)
+    if job is not None:
+        ctx.scheduler.set_priority(job, priority)
+    return {"ok": True, "kind": kind, "id": job_id, "priority": priority}
+
+
+@router.post("/system/queue/{kind}/{job_id}/move")
+async def system_queue_move(
+    request: Request,
+    kind: str,
+    job_id: str,
+    payload: QueueMove,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict:
+    """Wartenden Auftrag innerhalb seiner Prioritätsstufe nach oben/unten schieben."""
+    ctx = context(request)
+    if kind not in {"session", "analysis"}:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Unbekannte Auftragsart.")
+    if ctx.scheduler.paused:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="Die Warteschlange ist angehalten."
+        )
+    job = _scheduler_job(ctx, kind, job_id)
+    if job is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Auftrag wartet nicht (mehr) in der Warteschlange.",
+        )
+    moved = ctx.scheduler.move(job, int(payload.delta))
+    return {"ok": moved, "kind": kind, "id": job_id}
+
+
+@router.post(
+    "/system/queue/analysis/{analysis_id}/cancel", status_code=status.HTTP_202_ACCEPTED
+)
+async def system_queue_analysis_cancel(
+    request: Request, analysis_id: str, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Laufende/wartende KI-Auswertung abbrechen (Status -> Fehler)."""
+    ctx = context(request)
+    analysis = repo.get_analysis(ctx.db, analysis_id)
+    if analysis is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Auswertung nicht gefunden.")
+    if analysis.get("status") not in {"queued", "running"}:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Diese Auswertung läuft nicht (mehr) in der Warteschlange.",
+        )
+    await ctx.analysis.cancel(analysis_id)
+    record_activity(
+        request,
+        kind="analysis_cancelled",
+        entity_kind="session",
+        entity_id=str(analysis.get("session_id") or ""),
+        details={"analysis": analysis_id},
+    )
+    return {"cancelled": analysis_id}
+
+
+@router.delete(
+    "/system/queue/analysis/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def system_queue_analysis_delete(
+    request: Request, analysis_id: str, _admin: None = Depends(require_admin_in_multi_user)
+) -> Response:
+    """Wartende/laufende KI-Auswertung abbrechen und endgültig löschen."""
+    ctx = context(request)
+    analysis = repo.get_analysis(ctx.db, analysis_id)
+    if analysis is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Auswertung nicht gefunden.")
+    if analysis.get("status") in {"queued", "running"}:
+        await ctx.analysis.cancel(analysis_id)
+    repo.delete_analysis(ctx.db, analysis_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/system/queue/{session_id}/cancel", status_code=status.HTTP_202_ACCEPTED)

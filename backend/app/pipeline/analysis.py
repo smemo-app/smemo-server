@@ -15,6 +15,7 @@ from ..languages import label as language_label
 from ..languages import normalize_language
 from ..prompts import load_prompts, render_prompt
 from ..utils import human_duration, ms_to_timestamp, utcnow_iso
+from .scheduler import KIND_ANALYSIS, LLM_LANE, PRIORITY_HIGH, JobScheduler, QueueJob
 
 logger = logging.getLogger(__name__)
 
@@ -29,10 +30,17 @@ CANCELLED_MESSAGE = "Vom Benutzer abgebrochen."
 
 
 class AnalysisService:
-    def __init__(self, settings: Settings, db: Database, llm: LLMRouter) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        llm: LLMRouter,
+        scheduler: JobScheduler | None = None,
+    ) -> None:
         self.settings = settings
         self.db = db
         self.llm = llm
+        self.scheduler = scheduler
         #: Laufende Jobs je Auswertung (für gezieltes Abbrechen).
         self._tasks: dict[str, asyncio.Task] = {}
 
@@ -79,9 +87,13 @@ class AnalysisService:
             model=active_model,
             provider=provider_name,
             language=output_language,
+            status="queued",
+            priority=PRIORITY_HIGH,
         )
         repo.update_session(
-            self.db, session_id, stage_message=f"KI-Auswertung läuft ({template.title}) ..."
+            self.db,
+            session_id,
+            stage_message=f"KI-Auswertung in Warteschlange ({template.title}) ...",
         )
         logger.info(
             "KI-Auswertung angefordert (Session %s, Template %s, Provider %s, Modell %s)",
@@ -91,15 +103,54 @@ class AnalysisService:
             active_model,
         )
         if schedule:
-            task = asyncio.create_task(self.run(analysis["id"]))
+            task = asyncio.create_task(self._scheduled(analysis["id"]))
             self._tasks[analysis["id"]] = task
             task.add_done_callback(
                 lambda _task, key=analysis["id"]: self._tasks.pop(key, None)
             )
         return analysis
 
+    async def _scheduled(self, analysis_id: str) -> None:
+        """Wartet in der zentralen Warteschlange und führt die Auswertung aus."""
+        analysis = repo.get_analysis(self.db, analysis_id)
+        if analysis is None:
+            return
+        session_id = str(analysis.get("session_id") or "")
+        job: QueueJob | None = None
+        if self.scheduler is not None:
+            job = self.scheduler.enqueue(
+                QueueJob(
+                    id=f"analysis:{analysis_id}",
+                    kind=KIND_ANALYSIS,
+                    lane=LLM_LANE,
+                    priority=int(analysis.get("priority") or PRIORITY_HIGH),
+                    session_id=session_id,
+                    label=str(analysis.get("title") or analysis.get("template_key") or "Auswertung"),
+                )
+            )
+        try:
+            if job is not None:
+                await self.scheduler.wait_turn(job)
+            repo.start_analysis(self.db, analysis_id)
+            await self.run(analysis_id)
+        except asyncio.CancelledError:
+            # Abbruch noch vor dem Start (in der Warteschlange) markieren.
+            current = repo.get_analysis(self.db, analysis_id)
+            if current is not None and current.get("status") in {"queued", "running"}:
+                repo.finish_analysis(
+                    self.db, analysis_id, status="failed", error=CANCELLED_MESSAGE
+                )
+                repo.update_session(self.db, session_id, stage_message="")
+                repo.add_event(
+                    self.db, session_id, "KI-Auswertung abgebrochen.", "warning"
+                )
+            raise
+        finally:
+            if job is not None:
+                self.scheduler.finish(job)
+
     async def cancel(self, analysis_id: str) -> dict[str, Any]:
-        """Laufende Auswertung abbrechen (Grund: ``CANCELLED_MESSAGE``).
+        """Laufende/wartende Auswertung abbrechen (Grund: ``CANCELLED_MESSAGE``).
 
         Der Job bekommt ``Task.cancel()``; sein ``CancelledError``-Handler
         schreibt Status/Grund. Gibt es keinen aktiven Task mehr (z. B. nach
@@ -109,7 +160,7 @@ class AnalysisService:
         analysis = repo.get_analysis(self.db, analysis_id)
         if analysis is None:
             raise KeyError("Auswertung nicht gefunden.")
-        if analysis.get("status") != "running":
+        if analysis.get("status") not in {"queued", "running"}:
             return analysis
 
         task = self._tasks.get(analysis_id)
@@ -119,7 +170,7 @@ class AnalysisService:
             await asyncio.wait({task}, timeout=2.0)
 
         current = repo.get_analysis(self.db, analysis_id)
-        if current is not None and current.get("status") == "running":
+        if current is not None and current.get("status") in {"queued", "running"}:
             session_id = str(current.get("session_id") or "")
             repo.finish_analysis(
                 self.db,

@@ -670,7 +670,7 @@
     const session = data.session;
     const analyses = data.analyses || [];
     const runningAnalysis = analyses.filter(function (item) {
-      return item.status === "running";
+      return item.status === "running" || item.status === "queued";
     }).slice(-1)[0];
     const panel = document.getElementById("progress-panel");
     if (!panel) return;
@@ -709,7 +709,21 @@
       subline = S.t("session.capturing_sub");
     } else if (status === "uploaded" || status === "queued") {
       step = "preparing";
-      headline = S.t("session.in_queue");
+      const queue = data.queue;
+      if (queue && queue.waiting) {
+        if (queue.paused) {
+          headline = S.t("session.queue_paused");
+        } else if (queue.position) {
+          headline = S.t("session.queue_position").replace("{position}", queue.position);
+        } else {
+          headline = S.t("session.in_queue");
+        }
+        if (queue.priority) {
+          subline = S.t("session.queue_priority").replace("{priority}", queue.priority);
+        }
+      } else {
+        headline = S.t("session.in_queue");
+      }
     } else if (status === "preparing") {
       step = "preparing";
       headline = S.t("session.preparing_audio");
@@ -723,7 +737,9 @@
       subline = subline || S.t("session.diarizing_sub");
     } else if (status === "completed" && runningAnalysis) {
       step = "analyzing";
-      headline = S.t("session.analyzing_live");
+      headline = runningAnalysis.status === "queued"
+        ? S.t("session.in_queue")
+        : S.t("session.analyzing_live");
       subline = runningAnalysis.title || runningAnalysis.template_key || "";
     }
 
@@ -1205,11 +1221,14 @@
     }
     analyses.forEach(function (analysis) {
       const done = analysis.status === "completed";
+      const pendingLabel = analysis.status === "queued"
+        ? S.t("dashboard.queue_waiting")
+        : S.t("session.analysis_running");
       const header = S.el("header", {},
         S.el("strong", { text: analysis.title || analysis.template_key }),
         S.el("span", {
           class: done ? "badge badge-ok" : analysis.status === "failed" ? "badge badge-error" : "badge badge-warn",
-          text: done ? S.t("status.completed") : analysis.status === "failed" ? S.t("common.error") : S.t("session.analysis_running"),
+          text: done ? S.t("status.completed") : analysis.status === "failed" ? S.t("common.error") : pendingLabel,
         })
       );
       const card = S.el("div", { class: "analysis-card" }, header);
@@ -1488,7 +1507,9 @@
       renderTranscript(data);
       renderAnalyses(data);
       loadEvents();
-      const runningAnalysis = (data.analyses || []).some(function (item) { return item.status === "running"; });
+      const runningAnalysis = (data.analyses || []).some(function (item) {
+        return item.status === "running" || item.status === "queued";
+      });
       if (S.isActive(data.session.status) || runningAnalysis) pollTimer = window.setTimeout(load, 1500);
     } catch (error) {
       S.toast(error.message, "error");

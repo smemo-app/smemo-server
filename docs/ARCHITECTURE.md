@@ -120,16 +120,27 @@ Fehler werden als `status=failed` + `error` + Event gespeichert (kein stiller Ab
 Beim Start markiert das Backend unterbrochene Jobs als `failed` (keine Zombie-Sessions).
 
 **Admin-Warteschlange:** Das Betriebs-Dashboard (`/dashboard`, nur Admins) zeigt unter
-`GET /api/system/queue` alle serverweit laufenden Aufträge (`uploaded`, `queued`,
-`preparing`, `transcribing`, `diarizing`, `analyzing`, `capturing`) mit Status,
-Fortschritt, Besitzer und Laufzeit. Ab Verarbeitungsstart (`sessions.started_at`)
-zählt die **Laufzeit** live mit; wartende Aufträge zeigen die Wartezeit ab dem
-Einreihen, Live-Aufnahmen seit ihrer Erstellung. Ohne Fortschritt über
-`QUEUE_STUCK_SECONDS` (15 min) gilt ein Auftrag als „hängt möglicherweise“.
-`POST /api/system/queue/{id}/cancel` bricht einen Auftrag ab (`status=failed`, Grund
-„Vom Administrator abgebrochen.“), `DELETE /api/system/queue/{id}` bricht ab und
-löscht die Aufnahme. Die Liste zeigt bewusst nur Metadaten – fremde Titel/Inhalte
-werden nicht entschlüsselt.
+`GET /api/system/queue` alle serverweit laufenden/wartenden Aufträge mit Status,
+Typ, Priorität, Position, Fortschritt, Besitzer und Laufzeit – **Transkriptionen
+und KI-Auswertungen** (inkl. Chat) gemeinsam. Ab Verarbeitungsstart
+(`sessions.started_at` bzw. `analyses.started_at`) zählt die **Laufzeit** live
+mit; wartende Aufträge zeigen die Wartezeit ab dem Einreihen. Ohne Fortschritt
+über `QUEUE_STUCK_SECONDS` (15 min) gilt ein Auftrag als „hängt möglicherweise“.
+
+Die Reihenfolge steuert ein zentraler Scheduler (`pipeline/scheduler.py`) mit
+zwei Spuren: `cpu` (Transkription) und `llm` (Auswertung, Chat). Priorität 1
+(hoch) … 3 (niedrig, Standard 2); interaktive Aufträge starten mit 1 und
+überholen wartende Transkriptionen. **Aging** hebt wartende Aufträge nach
+`queue_aging_seconds` automatisch eine Stufe (gegen Starvation). Läuft eine
+LLM-Aufgabe, wird die parallel laufende CPU-Aufgabe **gedrosselt** statt
+abgebrochen (`PipelineWorker.set_throttled`). Admins können die Warteschlange
+per `POST /api/system/queue/pause|resume` anhalten, die Priorität
+(`POST /api/system/queue/{kind}/{id}/priority`, 1–3) und die Position innerhalb
+der Stufe (`.../move`) ändern. `POST /api/system/queue/{id}/cancel` bricht eine
+Aufnahme ab (`status=failed`, Grund „Vom Administrator abgebrochen.“),
+`DELETE /api/system/queue/{id}` bricht ab und löscht die Aufnahme; für
+Auswertungen analog `.../queue/analysis/{id}/cancel` bzw. `DELETE`. Die Liste
+zeigt bewusst nur Metadaten – fremde Titel/Inhalte werden nicht entschlüsselt.
 
 ### D) LLM-Auswertung
 

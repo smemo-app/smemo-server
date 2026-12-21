@@ -21,9 +21,12 @@
 <section class="panel">
   <div class="panel-head">
     <h2>{{ t("dashboard.queue") }}</h2>
-    <span class="muted" id="dash-queue-info"></span>
+    <div class="panel-head-actions">
+      <span class="muted" id="dash-queue-info"></span>
+      <button type="button" class="button ghost" id="dash-queue-pause">{{ t("dashboard.queue_pause") }}</button>
+    </div>
   </div>
-  <p class="muted" id="dash-queue-hint">{{ t("dashboard.queue_hint") }}</p>
+  <p class="muted" id="dash-queue-hint">{{ t("dashboard.queue_hint") }} {{ t("dashboard.queue_aging_hint") }}</p>
   <div class="table-wrap" id="dash-queue"><p class="muted">{{ t("common.loading") }}</p></div>
 </section>
 

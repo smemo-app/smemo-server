@@ -45,7 +45,8 @@ def test_analysis_runs_and_stores_content(client, wav_bytes, wait_for) -> None:
     )
     assert created.status_code == 202, created.text
     analysis = created.json()
-    assert analysis["status"] == "running"
+    # Neu: Auswertungen laufen durch die zentrale Warteschlange (queued -> running).
+    assert analysis["status"] in {"queued", "running"}
     assert analysis["provider"] == "mock"
     assert analysis["model"] == "mock-large"
 
