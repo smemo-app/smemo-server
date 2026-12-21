@@ -990,6 +990,11 @@ a.tree-label:hover { text-decoration: underline; }
 .hw-card td:last-child { text-align: right; }
 .hw-card code { font-size: 12px; }
 .hw-apply { margin-top: 10px; }
+.hw-legend { margin: 6px 0 0; font-size: 12px; }
+.hw-card code.hw-missing { color: var(--danger); font-weight: 600; }
+.hw-status { margin-top: 10px; font-size: 13px; }
+.hw-status.warn { color: var(--danger); }
+.hw-status.ok { color: var(--accent-2); }
 
 /* Verwendete Modelle unter einer Chat-Antwort */
 .chat-models-used {

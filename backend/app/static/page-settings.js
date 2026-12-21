@@ -527,10 +527,51 @@
   }
 
   // -- Hardware + Modell-Empfehlungen (low/medium/high) ---------------------
+  let hardwareReport = null;
+  let hwStatus = null;
+
   function taskLabel(task) {
     const key = "settings.task_models.short_" + task;
     const label = S.t(key);
     return label === key ? task : label;
+  }
+
+  function installedSet() {
+    return new Set(installedModelIds());
+  }
+
+  // Alle Modelle einer Stufe (Aufgaben + Embedding), ohne Duplikate.
+  function tierModels(rec) {
+    const models = [];
+    Object.keys((rec && rec.tasks) || {}).forEach(function (task) {
+      const model = rec.tasks[task];
+      if (model && models.indexOf(model) === -1) models.push(model);
+    });
+    if (rec && rec.embedding && models.indexOf(rec.embedding) === -1) {
+      models.push(rec.embedding);
+    }
+    return models;
+  }
+
+  // Empfohlene Modelle einer Stufe, die noch nicht installiert sind.
+  function missingModelsForTier(tier) {
+    const rec = hardwareReport && hardwareReport.tiers && hardwareReport.tiers[tier];
+    if (!rec) return [];
+    const installed = installedSet();
+    // Ohne bekannte Modellliste (z. B. Provider offline) keine Aussage möglich.
+    if (!installed.size) return [];
+    return tierModels(rec).filter(function (model) { return !installed.has(model); });
+  }
+
+  // Modellname; nicht installierte Modelle werden rot markiert.
+  function modelCode(model, installed) {
+    if (!model || model === "–") return S.el("code", { text: model || "–" });
+    const missing = installed.size > 0 && !installed.has(model);
+    return S.el("code", {
+      class: missing ? "hw-missing" : "",
+      title: missing ? S.t("settings.hardware_rec.not_installed") : "",
+      text: model,
+    });
   }
 
   async function loadHardwareRec() {
@@ -546,9 +587,11 @@
   function renderHardwareRec(report) {
     const container = document.getElementById("hw-rec");
     if (!container) return;
-    const hw = (report && report.hardware) || {};
-    const tiers = (report && report.tiers) || {};
-    const current = (report && report.recommended && report.recommended.tier) || hw.tier || "";
+    hardwareReport = report || {};
+    const hw = hardwareReport.hardware || {};
+    const tiers = hardwareReport.tiers || {};
+    const current = (hardwareReport.recommended && hardwareReport.recommended.tier) || hw.tier || "";
+    const installed = installedSet();
     container.replaceChildren();
 
     const gpuText = hw.gpu_name
@@ -560,6 +603,8 @@
         + " · " + (hw.ram_gb || "?") + " GB " + S.t("dashboard.hardware_rec.ram")
         + " · " + S.t("dashboard.hardware_rec.gpu") + ": " + gpuText
     }));
+    container.appendChild(S.el("p", { class: "muted hw-legend",
+      text: S.t("settings.hardware_rec.legend") }));
 
     const grid = S.el("div", { class: "hw-grid" });
     ["low", "medium", "high"].forEach(function (tier) {
@@ -572,13 +617,15 @@
       Object.keys(rec.tasks || {}).forEach(function (task) {
         tbody.appendChild(S.el("tr", {},
           S.el("td", { text: taskLabel(task) }),
-          S.el("td", {}, S.el("code", { text: rec.tasks[task] }))
+          S.el("td", {}, modelCode(rec.tasks[task], installed))
         ));
       });
       table.appendChild(tbody);
       card.appendChild(table);
-      card.appendChild(S.el("div", { class: "hw-line",
-        text: S.t("dashboard.hardware_rec.embedding") + ": " + (rec.embedding || "–") }));
+      const embedLine = S.el("div", { class: "hw-line" },
+        S.t("dashboard.hardware_rec.embedding") + ": ");
+      embedLine.appendChild(modelCode(rec.embedding || "–", installed));
+      card.appendChild(embedLine);
       card.appendChild(S.el("button", {
         class: "button ghost hw-apply", type: "button",
         text: S.t("dashboard.hardware_rec.apply"),
@@ -587,12 +634,26 @@
       grid.appendChild(card);
     });
     container.appendChild(grid);
+
+    if (hwStatus) {
+      container.appendChild(S.el("p", { class: "hw-status " + hwStatus.kind, text: hwStatus.text }));
+    }
   }
 
   async function applyRecommendation(tier) {
     try {
       await S.jsonPost("/api/llm/tasks/apply-recommendation", { tier: tier });
-      S.toast(S.t("dashboard.hardware_rec.applied"), "ok");
+      const missing = missingModelsForTier(tier);
+      if (missing.length) {
+        hwStatus = {
+          kind: "warn",
+          text: S.t("settings.hardware_rec.missing") + " " + missing.join(", "),
+        };
+        S.toast(S.t("settings.hardware_rec.missing_short"), "error");
+      } else {
+        hwStatus = { kind: "ok", text: S.t("dashboard.hardware_rec.applied") };
+        S.toast(S.t("dashboard.hardware_rec.applied"), "ok");
+      }
       loadProviders();
     } catch (error) {
       S.toast(error.message, "error");

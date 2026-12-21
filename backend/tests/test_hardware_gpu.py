@@ -135,6 +135,36 @@ def test_settings_page_shows_hardware_recommendations(tmp_path: Path) -> None:
     assert page.text.index('id="task-effective"') < page.text.index('id="hw-rec"')
 
 
+def test_settings_hardware_rec_marks_missing_models(tmp_path: Path) -> None:
+    """Empfehlungen: rote Markierung fehlender Modelle + Hinweistext verdrahtet."""
+    from app.i18n import TRANSLATIONS
+
+    de = TRANSLATIONS["de"]
+    en = TRANSLATIONS["en"]
+    assert set(de) == set(en)
+    for key in (
+        "settings.hardware_rec.legend",
+        "settings.hardware_rec.not_installed",
+        "settings.hardware_rec.missing",
+        "settings.hardware_rec.missing_short",
+    ):
+        assert key in de and key in en
+
+    settings = _settings(tmp_path)
+    with TestClient(create_app(settings)) as client:
+        css = client.get("/static/app.css")
+        js = client.get("/static/page-settings.js")
+
+    assert css.status_code == 200
+    assert ".hw-card code.hw-missing" in css.text
+    assert ".hw-status.warn" in css.text
+    assert js.status_code == 200
+    # Rot-Markierung + Hinweistext sind im Frontend verdrahtet.
+    assert "hw-missing" in js.text
+    assert "settings.hardware_rec.missing" in js.text
+    assert "missingModelsForTier" in js.text
+
+
 def test_dashboard_page_shows_hardware_panel(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
 
