@@ -457,6 +457,30 @@ async def delete_session(request: Request, session_id: str) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/{session_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
+async def cancel_session(request: Request, session_id: str) -> dict:
+    """Laufende (Neu-)Verarbeitung der eigenen Aufnahme abbrechen.
+
+    Nutzer dürfen ihre eigene, gerade laufende Verarbeitung stoppen – die
+    Aufnahme bleibt erhalten, der Auftrag wird als abgebrochen markiert.
+    """
+    session = _require_session(request, session_id)
+    ctx = context(request)
+    if str(session.get("status")) not in ACTIVE_STATUSES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Diese Aufnahme wird gerade nicht verarbeitet.",
+        )
+    await ctx.runner.cancel(session_id)
+    record_activity(
+        request,
+        kind="pipeline_cancelled",
+        entity_kind="session",
+        entity_id=session_id,
+    )
+    return session_detail(request, session_id)
+
+
 @router.post("/{session_id}/reprocess", status_code=status.HTTP_202_ACCEPTED)
 async def reprocess(
     request: Request, session_id: str, payload: ReprocessRequest | None = None

@@ -214,12 +214,6 @@ async def control_page(request: Request) -> HTMLResponse:
     return _admin_only_page(request, "/control", "control.html", "control")
 
 
-@router.get("/people", response_class=HTMLResponse)
-async def people_page(request: Request) -> HTMLResponse:
-    """Globale Personen verwalten (nur Admins, nie für Nutzer sichtbar)."""
-    return _admin_only_page(request, "/people", "people.html", "people")
-
-
 @router.get("/sessions/{session_id}", response_class=HTMLResponse)
 async def session_page(request: Request, session_id: str) -> HTMLResponse:
     redirect = _login_redirect(request, f"/sessions/{session_id}")

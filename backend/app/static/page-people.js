@@ -1,4 +1,4 @@
-/* Globale Personen (Plan 06): anlegen, umbenennen, zusammenführen, löschen. */
+/* Globale Personen (Plan 06): in den Einstellungen anlegen, umbenennen, zusammenführen, löschen. */
 (function () {
   "use strict";
   const S = window.Smemo;

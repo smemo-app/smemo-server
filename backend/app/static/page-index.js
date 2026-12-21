@@ -17,7 +17,6 @@
   const filterCount = document.getElementById("filter-count");
   const batchCount = document.getElementById("batch-count");
   const batchTemplate = document.getElementById("batch-template");
-  const batchMoveGroup = document.getElementById("batch-move-group");
   const batchMoveTarget = document.getElementById("batch-move-target");
   const batchMoveButton = document.getElementById("batch-move");
   const fileTree = document.getElementById("file-tree");
@@ -811,9 +810,12 @@
 
   function updateFolderHint() {
     if (!folderHint) return;
-    if (!selectedFolder) { folderHint.textContent = S.t("index.tree_hint", "Ordner auf-/zuklappen. Aufnahmen auswählen oder zum Verschieben auf einen Ordner ziehen."); return; }
-    const folder = folders.find(function (item) { return item.id === selectedFolder; });
-    folderHint.textContent = S.t("index.folder_selected", "Ordner ausgewählt: {name}").replace("{name}", folder ? folder.name : "");
+    if (!selectedFolder) { folderHint.textContent = S.t("index.tree_hint", "Ordner auf-/zuklappen. Aufnahmen auswählen oder zum Verschieben auf einen Ordner ziehen."); }
+    else {
+      const folder = folders.find(function (item) { return item.id === selectedFolder; });
+      folderHint.textContent = S.t("index.folder_selected", "Ordner ausgewählt: {name}").replace("{name}", folder ? folder.name : "");
+    }
+    updateActionState();
   }
 
   async function moveToFolder(draggedId, folderValue) {
@@ -945,15 +947,66 @@
   if (refreshButton) refreshButton.addEventListener("click", reloadAll);
 
   const folderNewButton = document.getElementById("folder-new");
-  const folderRenameButton = document.getElementById("folder-rename");
-  const folderDeleteButton = document.getElementById("folder-delete");
+  const actionRenameButton = document.getElementById("action-rename");
+  const actionDeleteButton = document.getElementById("action-delete");
   if (folderNewButton) folderNewButton.addEventListener("click", createFolder);
-  if (folderRenameButton) folderRenameButton.addEventListener("click", renameFolder);
-  if (folderDeleteButton) folderDeleteButton.addEventListener("click", deleteFolder);
+  if (actionRenameButton) actionRenameButton.addEventListener("click", function () {
+    // Kontext: Ordner umbenennen, wenn ein Ordner die aktive Auswahl ist,
+    // sonst die eine markierte Aufnahme.
+    if (selectedFolder && selected.size === 0) { renameFolder(); return; }
+    const ids = Array.from(selected);
+    if (ids.length === 1) {
+      const found = sessions.find(function (item) { return item.id === ids[0]; });
+      if (found) renameSession(found);
+    }
+  });
+  if (actionDeleteButton) actionDeleteButton.addEventListener("click", function () {
+    // Eine Löschen-Aktion: markierte Aufnahmen haben Vorrang, sonst der Ordner.
+    if (selected.size) {
+      if (!window.confirm(S.t("index.confirm_batch_delete"))) return;
+      runBatch("/api/batch/delete", {}, function (data) {
+        return data.deleted.length + " " + S.t("index.batch_deleted");
+      });
+      return;
+    }
+    deleteFolder();
+  });
 
   function updateBatchCount() {
     if (batchCount) batchCount.textContent = selected.size + " " + S.t("index.selected");
-    if (batchMoveGroup) batchMoveGroup.classList.toggle("hidden", selected.size === 0);
+    updateActionState();
+  }
+
+  // Eine Leiste: nur die zum aktuellen Kontext (Ordner bzw. Aufnahmen) passenden
+  // Aktionen sind aktiv, alles andere bleibt sichtbar aber deaktiviert.
+  function updateActionState() {
+    const hasSessions = selected.size > 0;
+    const folderMode = !!selectedFolder && !hasSessions;
+    const oneSession = selected.size === 1;
+    function setDisabled(id, disabled) {
+      const element = document.getElementById(id);
+      if (element) element.disabled = disabled;
+    }
+    setDisabled("action-rename", !(folderMode || oneSession));
+    setDisabled("action-delete", !(folderMode || hasSessions));
+    setDisabled("batch-select-all", sessions.length === 0);
+    setDisabled("batch-move", !hasSessions);
+    setDisabled("batch-move-target", !hasSessions);
+    setDisabled("batch-reprocess", !hasSessions);
+    setDisabled("batch-analyze", !hasSessions);
+    setDisabled("batch-export", !hasSessions);
+    const renameBtn = document.getElementById("action-rename");
+    if (renameBtn) {
+      renameBtn.title = folderMode
+        ? S.t("index.rename_folder_title")
+        : S.t("index.rename_session_title");
+    }
+    const deleteBtn = document.getElementById("action-delete");
+    if (deleteBtn) {
+      deleteBtn.title = folderMode
+        ? S.t("index.delete_folder_title")
+        : S.t("index.delete_sessions_title");
+    }
   }
 
   async function runBatch(path, payload, okMessage) {
@@ -995,7 +1048,6 @@
     const reprocess = document.getElementById("batch-reprocess");
     const analyze = document.getElementById("batch-analyze");
     const exportBtn = document.getElementById("batch-export");
-    const remove = document.getElementById("batch-delete");
     const selectAll = document.getElementById("batch-select-all");
     if (selectAll) selectAll.addEventListener("click", function () {
       sessions.forEach(function (session) { selected.add(session.id); });
@@ -1015,10 +1067,6 @@
       const ids = Array.from(selected);
       if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
       moveToFolder("", batchMoveTarget ? batchMoveTarget.value : "");
-    });
-    if (remove) remove.addEventListener("click", function () {
-      if (!window.confirm(S.t("index.confirm_batch_delete"))) return;
-      runBatch("/api/batch/delete", {}, function (data) { return data.deleted.length + " " + S.t("index.batch_deleted"); });
     });
     if (batchTemplate) {
       S.api("/api/prompts").then(function (data) {

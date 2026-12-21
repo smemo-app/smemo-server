@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ t("settings.title") }} – Smemo{% endblock %}
-{% block scripts %}<script src="/static/page-settings.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block scripts %}
+<script src="/static/page-settings.js?v={{ asset_version }}" defer></script>
+<script src="/static/page-people.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 
 {% block content %}
 <section class="panel">
@@ -97,6 +100,20 @@
     </div>
   </form>
   <div id="profile-list" class="table-wrap"><p class="muted">{{ t("settings.no_profiles_yet") }}</p></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>{{ t("people.heading") }}</h2>
+    <button type="button" class="button" id="merge-button" disabled>{{ t("people.merge_selected") }}</button>
+  </div>
+  <p class="muted">{{ t("people.hint") | safe }}</p>
+  <form id="person-form" class="row wrap" autocomplete="off">
+    <input type="text" id="person-name" placeholder="{{ t('people.name') }}" maxlength="80" />
+    <button type="submit" class="button primary">{{ t("people.create") }}</button>
+    <span class="muted" id="person-hint"></span>
+  </form>
+  <div id="person-list" class="table-wrap"><p class="muted">{{ t("people.loading") }}</p></div>
 </section>
 
 <section class="panel">

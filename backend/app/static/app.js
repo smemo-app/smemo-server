@@ -404,7 +404,6 @@
         document.getElementById("logs-link"),
         document.getElementById("dashboard-link"),
         document.getElementById("control-link"),
-        document.getElementById("people-link"),
       ].forEach(function (element) {
         if (element) element.classList.toggle("hidden", !isAdmin);
       });

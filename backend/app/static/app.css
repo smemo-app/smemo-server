@@ -725,6 +725,18 @@ button.nav-link:hover { color: var(--text); }
 .batch-bar { gap: 8px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
 .batch-bar .button { padding: 6px 12px; font-size: 13px; }
 
+/* --- Eine kontextabhängige Aktionsleiste (Übersicht) --------------------- */
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.action-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.action-group + .action-group { padding-left: 10px; border-left: 1px solid var(--border); }
+.action-label { text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
+.action-bar .button { padding: 6px 12px; font-size: 13px; }
+.action-bar .button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* --- Titel umbenennen (Aufnahme-Detail) ---------------------------------- */
+.title-row { align-items: center; gap: 8px; }
+.icon-button { padding: 4px 8px; font-size: 15px; line-height: 1; }
+
 /* --- Browser-Aufnahme (Plan 05) ------------------------------------------ */
 .rec-meter-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
 .rec-meter-row .muted { width: 90px; }

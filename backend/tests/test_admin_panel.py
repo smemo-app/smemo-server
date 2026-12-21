@@ -207,6 +207,22 @@ def test_queue_cancel_rejects_finished_job(panel_client: TestClient) -> None:
     assert response.status_code == 409, response.text
 
 
+def test_session_cancel_aborts_own_processing(panel_client: TestClient) -> None:
+    """Nutzer können ihre eigene laufende Verarbeitung abbrechen."""
+    session_id = _queued_session(panel_client, "Eigener Abbruch")
+    response = panel_client.post(f"/api/sessions/{session_id}/cancel")
+    assert response.status_code == 202, response.text
+    session = panel_client.get(f"/api/sessions/{session_id}").json()["session"]
+    assert session["status"] == "failed"
+    assert "abgebrochen" in session["error"].lower()
+
+
+def test_session_cancel_rejects_finished(panel_client: TestClient) -> None:
+    session_id = _queued_session(panel_client, "Fertig gelaufen", status="completed")
+    response = panel_client.post(f"/api/sessions/{session_id}/cancel")
+    assert response.status_code == 409, response.text
+
+
 def test_queue_is_admin_only_in_multi_user(users_client: TestClient) -> None:
     login = users_client.post(
         "/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}

@@ -1546,6 +1546,21 @@
         : S.t("session.reprocess_unchanged");
     }
 
+    // Der Bereich „Sprache, Neu verarbeiten & Chat“ ist während einer laufenden
+    // Verarbeitung gesperrt – abbrechen ist dann über den eigenen Button möglich.
+    const chatButton = document.getElementById("chat-ask");
+    [languageInput, speakerInput, chatButton].forEach(function (element) {
+      if (element) element.disabled = active;
+    });
+    const sttDetails = document.getElementById("stt-details");
+    if (sttDetails) {
+      sttDetails.querySelectorAll("select, input").forEach(function (element) {
+        element.disabled = active;
+      });
+    }
+    const cancelButton = document.getElementById("cancel-processing");
+    if (cancelButton) cancelButton.classList.toggle("hidden", !active);
+
     if (wizardButton) {
       wizardButton.disabled = speakers.length === 0;
     }
@@ -1960,6 +1975,34 @@
       languageTouched = false;
       sttTouched = false;
       S.toast(S.t("session.reprocess_started"), "ok");
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
+  });
+
+  // Eigene laufende (Neu-)Verarbeitung abbrechen – die Aufnahme bleibt erhalten.
+  const cancelProcessing = document.getElementById("cancel-processing");
+  if (cancelProcessing) cancelProcessing.addEventListener("click", async function () {
+    if (!window.confirm(S.t("session.cancel_processing_confirm"))) return;
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId + "/cancel", {});
+      S.toast(S.t("session.processing_cancelled"), "ok");
+      load();
+    } catch (error) { S.toast(error.message, "error"); }
+  });
+
+  // Titel direkt neben der Überschrift umbenennen. Ein eigener Titel verdrängt
+  // serverseitig den KI-Titelvorschlag (der Hinweis verschwindet danach).
+  const titleRename = document.getElementById("title-rename");
+  if (titleRename) titleRename.addEventListener("click", async function () {
+    const session = (lastData && lastData.session) || {};
+    const current = session.title || "";
+    const name = window.prompt(S.t("session.rename_prompt"), current);
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === current) return;
+    try {
+      await S.jsonPost("/api/sessions/" + sessionId, { title: trimmed }, "PATCH");
+      S.toast(S.t("session.renamed"), "ok");
       load();
     } catch (error) { S.toast(error.message, "error"); }
   });
