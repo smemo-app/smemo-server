@@ -2022,7 +2022,7 @@
 })();
 
 
-/* Organisation (Plan 02): Tags + Favorit + Notizen. */
+/* Organisation (Plan 02): Tags + Favorit beim Titel, Notizen unter dem Export. */
 (function () {
   "use strict";
   const S = window.Smemo;
@@ -2032,26 +2032,49 @@
   const sessionId = root.dataset.sessionId;
   const tagInput = document.getElementById("tag-input");
   const tagSuggestions = document.getElementById("tag-suggestions");
+  const tagSuggest = document.getElementById("tag-suggest");
   const tagAdd = document.getElementById("tag-add");
-  const favBox = document.getElementById("session-favorite");
+  const favButton = document.getElementById("session-favorite");
   const notesBox = document.getElementById("session-notes");
   let currentTags = [];
+  let availableTags = [];
 
   async function loadTagSuggestions() {
-    if (!tagSuggestions) return;
     try {
       const data = await S.api("/api/tags");
-      tagSuggestions.replaceChildren();
-      (data.tags || []).forEach(function (tag) {
-        tagSuggestions.appendChild(S.el("option", { value: tag.label }));
-      });
-    } catch (error) { /* Vorschläge sind optional */ }
+      availableTags = (data.tags || []).map(function (tag) { return tag.label; });
+      if (tagSuggestions) {
+        tagSuggestions.replaceChildren();
+        availableTags.forEach(function (label) {
+          tagSuggestions.appendChild(S.el("option", { value: label }));
+        });
+      }
+    } catch (error) { availableTags = []; }
+    renderTagSuggest();
+  }
+
+  // Vorschläge: bereits verwendete Tags, die hier noch fehlen.
+  function renderTagSuggest() {
+    if (!tagSuggest) return;
+    const chosen = new Set(currentTags.map(function (t) { return t.label.toLowerCase(); }));
+    const suggestions = availableTags.filter(function (label) {
+      return !chosen.has(label.toLowerCase());
+    });
+    tagSuggest.replaceChildren();
+    if (!suggestions.length) return;
+    suggestions.forEach(function (label) {
+      tagSuggest.appendChild(S.el("button", {
+        type: "button", class: "tag tag-suggest-item", text: label,
+        onclick: function () { addTag(label); },
+      }));
+    });
   }
 
   function renderTags() {
     editor.replaceChildren();
     if (!currentTags.length) {
       editor.appendChild(S.el("span", { class: "muted", text: S.t("session.tag_none") }));
+      renderTagSuggest();
       return;
     }
     currentTags.forEach(function (tag, index) {
@@ -2062,6 +2085,7 @@
         onclick: function () { currentTags.splice(index, 1); renderTags(); saveTags(); },
       })));
     });
+    renderTagSuggest();
   }
 
   async function saveTags() {
@@ -2070,26 +2094,35 @@
     } catch (error) { S.toast(error.message, "error"); }
   }
 
-  if (tagAdd) {
-    tagAdd.addEventListener("click", function () {
-      const label = tagInput.value.trim();
-      if (!label) return;
-      if (!currentTags.some(function (t) { return t.label.toLowerCase() === label.toLowerCase(); })) {
-        currentTags.push({ label: label });
-      }
-      tagInput.value = "";
-      renderTags();
-      saveTags();
-      loadTagSuggestions();
-    });
+  function addTag(value) {
+    const label = (value || "").trim();
+    if (!label) return;
+    if (!currentTags.some(function (t) { return t.label.toLowerCase() === label.toLowerCase(); })) {
+      currentTags.push({ label: label });
+    }
+    if (tagInput) tagInput.value = "";
+    renderTags();
+    saveTags();
   }
+
+  if (tagAdd) tagAdd.addEventListener("click", function () { addTag(tagInput && tagInput.value); });
   if (tagInput) tagInput.addEventListener("keydown", function (event) {
-    if (event.key === "Enter") { event.preventDefault(); if (tagAdd) tagAdd.click(); }
+    if (event.key === "Enter") { event.preventDefault(); addTag(tagInput.value); }
   });
-  if (favBox) favBox.addEventListener("change", async function () {
-    try { await S.jsonPost("/api/sessions/" + sessionId, { favorite: favBox.checked }, "PATCH"); }
-    catch (error) { S.toast(error.message, "error"); }
+
+  function setFavorite(active) {
+    if (!favButton) return;
+    favButton.classList.toggle("active", !!active);
+    favButton.setAttribute("aria-pressed", active ? "true" : "false");
+    favButton.textContent = active ? "★" : "☆";
+  }
+  if (favButton) favButton.addEventListener("click", async function () {
+    const active = favButton.getAttribute("aria-pressed") !== "true";
+    setFavorite(active);
+    try { await S.jsonPost("/api/sessions/" + sessionId, { favorite: active }, "PATCH"); }
+    catch (error) { setFavorite(!active); S.toast(error.message, "error"); }
   });
+
   let notesTimer = null;
   if (notesBox) notesBox.addEventListener("input", function () {
     if (notesTimer) window.clearTimeout(notesTimer);
@@ -2104,7 +2137,7 @@
       const data = await S.api("/api/sessions/" + sessionId);
       currentTags = (data.tags || []).map(function (t) { return { label: t.label }; });
       renderTags();
-      if (favBox) favBox.checked = !!(data.session && data.session.favorite);
+      setFavorite(!!(data.session && data.session.favorite));
       if (notesBox) notesBox.value = (data.session && data.session.notes) || "";
     } catch (error) { /* Organisation ist optional */ }
   })();

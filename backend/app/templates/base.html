@@ -27,9 +27,6 @@
       {% endif %}
       <div class="topbar-right">
         {% if mock_pipeline %}<span class="badge badge-warn" title="Mock-Modus aktiv">Demo</span>{% endif %}
-        {% if page != "login" %}
-        <span class="badge" id="status-badge">{{ t("status.completed") }}</span>
-        {% endif %}
         <div class="user-menu hidden" id="user-menu">
           <button type="button" class="nav-link user-menu-toggle" id="user-menu-toggle"
                   aria-haspopup="true" aria-expanded="false">

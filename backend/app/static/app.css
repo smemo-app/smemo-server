@@ -720,6 +720,22 @@ button.nav-link:hover { color: var(--text); }
 .tag-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tag-editor .tag { cursor: pointer; }
 .tag-input-row { display: flex; gap: 6px; align-items: center; }
+/* Tags & Favorit sitzen beim Titel; Eingabe und Knopf bleiben kompakt. */
+.title-row .star-button { font-size: 20px; }
+.title-tags { align-items: center; gap: 8px; margin: 2px 0 4px; }
+.tag-input-row input[type="text"] {
+  padding: 3px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 999px;
+  min-width: 130px;
+}
+.tag-input-row .button { padding: 3px 9px; font-size: 13px; line-height: 1.2; }
+.tag-suggest { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+.tag-suggest:empty { display: none; }
+.tag-suggest-item { cursor: pointer; opacity: 0.85; }
+.tag-suggest-item:hover { opacity: 1; border-color: var(--accent-2); color: var(--accent-2); }
+.form .hint { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
 
 /* --- Batch-Aktionen (Plan 04) -------------------------------------------- */
 .batch-bar { gap: 8px; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }

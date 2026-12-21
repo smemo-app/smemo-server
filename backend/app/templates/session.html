@@ -10,12 +10,23 @@
         <h1 id="session-title">{{ t("session.heading") }}</h1>
         <button type="button" class="button ghost icon-button" id="title-rename"
                 title="{{ t('session.rename_title') }}" aria-label="{{ t('session.rename_title') }}">✏️</button>
+        <button type="button" class="star-button" id="session-favorite" aria-pressed="false"
+                title="{{ t('session.favorite') }}" aria-label="{{ t('session.favorite') }}">☆</button>
       </div>
       <div class="row wrap">
         <span class="badge" id="session-status">…</span>
         <button type="button" class="button danger" id="delete-button">{{ t("session.delete") }}</button>
       </div>
     </div>
+    <div class="row wrap title-tags">
+      <div class="tag-editor" id="tag-editor"></div>
+      <div class="tag-input-row">
+        <input type="text" id="tag-input" list="tag-suggestions" placeholder="{{ t('session.tag_add') }}" maxlength="50" autocomplete="off" />
+        <datalist id="tag-suggestions"></datalist>
+        <button type="button" class="button" id="tag-add" title="{{ t('common.add') }}" aria-label="{{ t('common.add') }}">＋</button>
+      </div>
+    </div>
+    <div class="tag-suggest" id="tag-suggest"></div>
     <p class="muted" id="session-meta"></p>
 
     <div class="row wrap hidden" id="title-suggestion">
@@ -71,6 +82,10 @@
       <a class="button ghost export-link" data-format="json" href="#">JSON</a>
       <a class="button ghost export-link" data-format="srt" href="#">SRT</a>
     </div>
+
+    <label class="mt-12" id="session-notes-label">{{ t("session.notes") }}
+      <textarea id="session-notes" rows="3" placeholder="{{ t('session.notes_placeholder') }}"></textarea>
+    </label>
   </section>
 
   <section class="panel" id="processing-panel">
@@ -197,24 +212,6 @@
         </label>
       </div>
     </details>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <h2>{{ t("session.organisation") }}</h2>
-      <label class="inline-check">
-        <input type="checkbox" id="session-favorite" /> {{ t("session.favorite") }}
-      </label>
-    </div>
-    <div class="tag-editor" id="tag-editor"></div>
-    <div class="tag-input-row mt-8">
-      <input type="text" id="tag-input" list="tag-suggestions" placeholder="{{ t('session.tag_add') }}" maxlength="50" autocomplete="off" />
-      <datalist id="tag-suggestions"></datalist>
-      <button type="button" class="button" id="tag-add">{{ t("common.add") }}</button>
-    </div>
-    <label class="mt-12">{{ t("session.notes") }}
-      <textarea id="session-notes" rows="3" placeholder="{{ t('session.notes_placeholder') }}"></textarea>
-    </label>
   </section>
 
   <section class="panel">

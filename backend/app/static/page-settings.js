@@ -487,21 +487,57 @@
     } catch (error) { S.toast(error.message, "error"); }
   });
 
+  // Key aus Titel ableiten: nur a–z, 0–9, _ und - sind erlaubt.
+  function slugify(value) {
+    return (value || "")
+      .toLowerCase()
+      .replace(/[äàâ]/g, "a").replace(/[öòô]/g, "o").replace(/[üùû]/g, "u").replace(/ß/g, "ss")
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .replace(/^[^a-z0-9]+/, "")
+      .replace(/_+$/g, "")
+      .slice(0, 40);
+  }
+
+  const promptKeyInput = document.getElementById("prompt-key");
+  const promptTitleInput = document.getElementById("prompt-title");
+  let promptKeyTouched = false;
+  if (promptKeyInput) {
+    promptKeyInput.addEventListener("input", function () { promptKeyTouched = true; });
+  }
+  if (promptTitleInput && promptKeyInput) {
+    promptTitleInput.addEventListener("input", function () {
+      if (!promptKeyTouched) promptKeyInput.value = slugify(promptTitleInput.value);
+    });
+  }
+
   document.getElementById("prompt-form").addEventListener("submit", async function (event) {
     event.preventDefault();
+    const title = document.getElementById("prompt-title").value.trim();
+    const key = slugify(document.getElementById("prompt-key").value) || slugify(title);
+    if (key.length < 2) {
+      S.toast(S.t("settings.key_invalid"), "error");
+      if (promptKeyInput) promptKeyInput.focus();
+      return;
+    }
     const payload = {
-      key: document.getElementById("prompt-key").value.trim(),
-      title: document.getElementById("prompt-title").value.trim(),
+      key: key,
+      title: title,
       description: document.getElementById("prompt-description").value.trim(),
       body: document.getElementById("prompt-body").value,
       provider: document.getElementById("prompt-provider").value,
       model: document.getElementById("prompt-model").value.trim(),
       categories: document.getElementById("prompt-categories").value.trim(),
     };
+    if (payload.body.indexOf("{{transcript}}") === -1) {
+      S.toast(S.t("settings.prompt_needs_placeholder"), "error");
+      document.getElementById("prompt-body").focus();
+      return;
+    }
     try {
       await S.jsonPost("/api/prompts", payload);
       S.toast(S.t("settings.template_saved"), "ok");
       document.getElementById("prompt-form").reset();
+      promptKeyTouched = false;
       loadPrompts();
     } catch (error) { S.toast(error.message, "error"); }
   });
