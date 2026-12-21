@@ -16,7 +16,6 @@
   const filterSort = document.getElementById("filter-sort");
   const filterCount = document.getElementById("filter-count");
   const batchCount = document.getElementById("batch-count");
-  const batchTemplate = document.getElementById("batch-template");
   const batchMoveTarget = document.getElementById("batch-move-target");
   const batchMoveButton = document.getElementById("batch-move");
   const fileTree = document.getElementById("file-tree");
@@ -621,6 +620,20 @@
     row.appendChild(S.el("span", {
       class: "muted tree-count", text: ids.length ? String(ids.length) : "",
     }));
+    // Ordner lassen sich direkt in der Zeile umbenennen und löschen – genau wie
+    // einzelne Aufnahmen. Die Klicks dürfen die Ordner-Auswahl nicht auslösen.
+    row.appendChild(S.el("span", { class: "tree-actions" },
+      S.el("button", {
+        class: "button ghost", type: "button", text: S.t("common.rename"),
+        title: S.t("index.rename_folder_title", "Ordner umbenennen"),
+        onclick: function (event) { event.stopPropagation(); renameFolder(folder); },
+      }),
+      S.el("button", {
+        class: "button danger", type: "button", text: S.t("common.delete"),
+        title: S.t("index.delete_folder_title", "Ordner löschen"),
+        onclick: function (event) { event.stopPropagation(); deleteFolder(folder); },
+      })
+    ));
     row.addEventListener("click", function () {
       selectedFolder = selectedFolder === folder.id ? "" : folder.id;
       updateFolderHint();
@@ -851,12 +864,7 @@
     }
   }
 
-  async function renameFolder() {
-    if (!selectedFolder) {
-      S.toast(S.t("index.folder_select_hint"), "error");
-      return;
-    }
-    const folder = folders.find(function (item) { return item.id === selectedFolder; });
+  async function renameFolder(folder) {
     if (!folder) return;
     const name = window.prompt(S.t("index.folder_rename_prompt"), folder.name || "");
     if (name === null || !name.trim() || name.trim() === folder.name) return;
@@ -871,15 +879,12 @@
     }
   }
 
-  async function deleteFolder() {
-    if (!selectedFolder) {
-      S.toast(S.t("index.folder_select_hint"), "error");
-      return;
-    }
+  async function deleteFolder(folder) {
+    if (!folder) return;
     if (!window.confirm(S.t("index.folder_confirm_delete"))) return;
     try {
-      await S.api("/api/folders/" + encodeURIComponent(selectedFolder), { method: "DELETE" });
-      selectedFolder = "";
+      await S.api("/api/folders/" + encodeURIComponent(folder.id), { method: "DELETE" });
+      if (selectedFolder === folder.id) selectedFolder = "";
       S.toast(S.t("index.folder_deleted"), "ok");
       await reloadAll();
     } catch (error) {
@@ -947,66 +952,27 @@
   if (refreshButton) refreshButton.addEventListener("click", reloadAll);
 
   const folderNewButton = document.getElementById("folder-new");
-  const actionRenameButton = document.getElementById("action-rename");
-  const actionDeleteButton = document.getElementById("action-delete");
   if (folderNewButton) folderNewButton.addEventListener("click", createFolder);
-  if (actionRenameButton) actionRenameButton.addEventListener("click", function () {
-    // Kontext: Ordner umbenennen, wenn ein Ordner die aktive Auswahl ist,
-    // sonst die eine markierte Aufnahme.
-    if (selectedFolder && selected.size === 0) { renameFolder(); return; }
-    const ids = Array.from(selected);
-    if (ids.length === 1) {
-      const found = sessions.find(function (item) { return item.id === ids[0]; });
-      if (found) renameSession(found);
-    }
-  });
-  if (actionDeleteButton) actionDeleteButton.addEventListener("click", function () {
-    // Eine Löschen-Aktion: markierte Aufnahmen haben Vorrang, sonst der Ordner.
-    if (selected.size) {
-      if (!window.confirm(S.t("index.confirm_batch_delete"))) return;
-      runBatch("/api/batch/delete", {}, function (data) {
-        return data.deleted.length + " " + S.t("index.batch_deleted");
-      });
-      return;
-    }
-    deleteFolder();
-  });
 
   function updateBatchCount() {
     if (batchCount) batchCount.textContent = selected.size + " " + S.t("index.selected");
     updateActionState();
   }
 
-  // Eine Leiste: nur die zum aktuellen Kontext (Ordner bzw. Aufnahmen) passenden
-  // Aktionen sind aktiv, alles andere bleibt sichtbar aber deaktiviert.
+  // Aktionen für markierte Aufnahmen: nur passende Knöpfe aktiv, der Rest bleibt
+  // sichtbar aber deaktiviert.
   function updateActionState() {
     const hasSessions = selected.size > 0;
-    const folderMode = !!selectedFolder && !hasSessions;
-    const oneSession = selected.size === 1;
     function setDisabled(id, disabled) {
       const element = document.getElementById(id);
       if (element) element.disabled = disabled;
     }
-    setDisabled("action-rename", !(folderMode || oneSession));
-    setDisabled("action-delete", !(folderMode || hasSessions));
     setDisabled("batch-select-all", sessions.length === 0);
     setDisabled("batch-move", !hasSessions);
     setDisabled("batch-move-target", !hasSessions);
-    setDisabled("batch-reprocess", !hasSessions);
-    setDisabled("batch-analyze", !hasSessions);
     setDisabled("batch-export", !hasSessions);
-    const renameBtn = document.getElementById("action-rename");
-    if (renameBtn) {
-      renameBtn.title = folderMode
-        ? S.t("index.rename_folder_title")
-        : S.t("index.rename_session_title");
-    }
-    const deleteBtn = document.getElementById("action-delete");
-    if (deleteBtn) {
-      deleteBtn.title = folderMode
-        ? S.t("index.delete_folder_title")
-        : S.t("index.delete_sessions_title");
-    }
+    setDisabled("batch-delete", !hasSessions);
+    setDisabled("batch-ask-chat", !hasSessions);
   }
 
   async function runBatch(path, payload, okMessage) {
@@ -1044,37 +1010,43 @@
     } catch (error) { S.toast(error.message, "error"); }
   }
 
+  // Markierte Aufnahmen als Kontext an einen neuen Chat übergeben.
+  async function askInChat() {
+    const ids = Array.from(selected);
+    if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
+    try {
+      const data = await S.jsonPost("/api/chats", { context_session_ids: ids });
+      const chatId = data && data.chat ? data.chat.id : "";
+      if (!chatId) { S.toast(S.t("index.chat_failed"), "error"); return; }
+      window.location.href = "/chat?chat=" + encodeURIComponent(chatId);
+    } catch (error) { S.toast(error.message, "error"); }
+  }
+
   (function initBatch() {
-    const reprocess = document.getElementById("batch-reprocess");
-    const analyze = document.getElementById("batch-analyze");
     const exportBtn = document.getElementById("batch-export");
+    const askChatBtn = document.getElementById("batch-ask-chat");
+    const deleteBtn = document.getElementById("batch-delete");
     const selectAll = document.getElementById("batch-select-all");
     if (selectAll) selectAll.addEventListener("click", function () {
       sessions.forEach(function (session) { selected.add(session.id); });
       renderTree();
       updateBatchCount();
     });
-    if (reprocess) reprocess.addEventListener("click", function () {
-      runBatch("/api/batch/reprocess", {}, function (data) { return data.started.length + " eingeplant."; });
-    });
-    if (analyze) analyze.addEventListener("click", function () {
-      const key = batchTemplate ? batchTemplate.value : "";
-      if (!key) { S.toast(S.t("index.choose_analysis"), "error"); return; }
-      runBatch("/api/batch/analyze", { template_key: key }, function (data) { return data.created.length + " gestartet."; });
+    if (deleteBtn) deleteBtn.addEventListener("click", function () {
+      const ids = Array.from(selected);
+      if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
+      if (!window.confirm(S.t("index.confirm_batch_delete"))) return;
+      runBatch("/api/batch/delete", {}, function (data) {
+        return data.deleted.length + " " + S.t("index.batch_deleted");
+      });
     });
     if (exportBtn) exportBtn.addEventListener("click", exportZip);
+    if (askChatBtn) askChatBtn.addEventListener("click", askInChat);
     if (batchMoveButton) batchMoveButton.addEventListener("click", function () {
       const ids = Array.from(selected);
       if (!ids.length) { S.toast(S.t("index.no_selected"), "error"); return; }
       moveToFolder("", batchMoveTarget ? batchMoveTarget.value : "");
     });
-    if (batchTemplate) {
-      S.api("/api/prompts").then(function (data) {
-        (data.prompts || []).forEach(function (prompt) {
-          batchTemplate.appendChild(S.el("option", { value: prompt.key, text: prompt.title }));
-        });
-      }).catch(function () { /* optional */ });
-    }
     updateBatchCount();
   })();
 
