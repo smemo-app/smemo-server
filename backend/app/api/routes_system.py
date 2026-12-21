@@ -38,7 +38,8 @@ from ..config import Settings, persist_config_values
 from ..config import __version__ as app_version
 from ..exporters import FORMATS
 from ..gpu import gpu_stats as _gpu_stats
-from ..llm import is_local_llm_url
+from ..hardware import hardware_report as _hardware_report
+from ..llm import TaskConfig, is_local_llm_url
 from ..logs import read_entries
 from ..ratelimit import RateLimiter
 from ..security import extract_session_token
@@ -918,6 +919,14 @@ async def system_gpu(
     }
 
 
+@router.get("/system/hardware")
+async def system_hardware(
+    request: Request, _admin: None = Depends(require_admin_in_multi_user)
+) -> dict:
+    """Erkannte Hardware + Modellempfehlungen je Stufe (low/medium/high)."""
+    return _hardware_report()
+
+
 @router.get("/system/info")
 async def system_info(
     request: Request, _admin: None = Depends(require_admin_in_multi_user)
@@ -1410,6 +1419,13 @@ async def dashboard(
         for name, status in health.items()
     ]
     pull = getattr(request.app.state, "model_pull", {}) or {}
+    # Aufgaben je Modell (welches Modell übernimmt welche Aufgabe).
+    task_config = TaskConfig(settings)
+    task_models: dict[str, list[str]] = {}
+    for task, entry in task_config.map.items():
+        model = str(entry.get("model") or "")
+        if model:
+            task_models.setdefault(model, []).append(task)
     return {
         "sessions": {
             "total": int(totals.get("total") or 0),
@@ -1423,6 +1439,10 @@ async def dashboard(
         "worker": ctx.worker.describe(),
         "storage_bytes": storage,
         "models": models,
+        # Welches Modell übernimmt welche Aufgabe (task -> model).
+        "task_models": task_models,
+        # Hardware + Modellempfehlungen für die aktuelle Maschine.
+        "hardware": _hardware_report(),
         # Hardware/GPU live fürs Dashboard (Auslastung, Speicher, CUDA-Status).
         "gpu": _gpu_stats(),
         "transcription": _transcription_status(ctx, settings),

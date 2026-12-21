@@ -219,6 +219,65 @@ def test_gpu_stats_uses_nvml(monkeypatch) -> None:
     assert stats["temperature_c"] == 61
 
 
+def test_hardware_classify_tiers() -> None:
+    from app.hardware import classify
+
+    assert classify(4, 0) == "low"
+    assert classify(8, 0) == "low"
+    assert classify(16, 0) == "medium"
+    assert classify(0, 8) == "medium"
+    assert classify(32, 0) == "high"
+    assert classify(0, 12) == "high"
+
+
+def test_hardware_report_shape() -> None:
+    from app.hardware import TIERS, hardware_report
+
+    report = hardware_report()
+    assert report["hardware"]["tier"] in TIERS
+    assert set(report["tiers"].keys()) == set(TIERS)
+    for tier in TIERS:
+        assert report["tiers"][tier]["tasks"]["router_eval"]
+        assert report["tiers"][tier]["embedding"]
+    assert report["recommended"]["tier"] == report["hardware"]["tier"]
+
+
+def test_system_hardware_endpoint(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        data = client.get("/api/system/hardware").json()
+
+    assert "hardware" in data and "recommended" in data
+    assert data["hardware"]["tier"] in ("low", "medium", "high")
+
+
+def test_dashboard_includes_task_models_and_hardware(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        data = client.get("/api/dashboard").json()
+
+    assert "task_models" in data
+    assert "hardware" in data
+    assert data["hardware"]["hardware"]["tier"] in ("low", "medium", "high")
+
+
+def test_apply_recommendation_sets_tasks(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/llm/tasks/apply-recommendation", json={"tier": "medium"}
+        )
+        assert response.status_code == 200
+        applied = response.json()["applied"]
+        assert applied["protocol"] == "llama3.1:8b"
+        # Danach sind die Aufgaben dem Modell zugeordnet.
+        by_model = client.get("/api/llm/tasks/by-model").json()["by_model"]
+        assert "protocol" in by_model.get("llama3.1:8b", [])
+
+
 def test_gpu_stats_falls_back_to_nvidia_smi(monkeypatch) -> None:
     from app import gpu
 

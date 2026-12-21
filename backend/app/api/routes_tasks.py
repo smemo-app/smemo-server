@@ -16,6 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from .deps import AppContext, context, require_admin_in_multi_user
+from ..config import persist_config_values
+from ..hardware import TIERS, detect as detect_hardware, recommendations_for
 from ..llm import TaskConfig, TaskModelError, TASKS
 from ..pipeline import TaskDispatcher
 
@@ -52,6 +54,14 @@ class ModelTasksPatch(BaseModel):
     model: str = Field(min_length=1, max_length=120)
     provider: str = Field(default="local", max_length=40)
     tasks: list[str] = Field(default_factory=list)
+
+
+class ApplyRecommendation(BaseModel):
+    """Empfohlene Modelle für die aktuelle (oder gewählte) Hardware übernehmen."""
+
+    tier: str | None = Field(default=None, pattern="^(low|medium|high)$")
+    provider: str = Field(default="local", max_length=40)
+    set_embedding: bool = True
 
 
 class LocationSet(BaseModel):
@@ -142,6 +152,44 @@ async def tasks_by_model(
         if model:
             result.setdefault(model, []).append(task)
     return {"by_model": result, "tasks": list(TASKS)}
+
+
+@router.post("/llm/tasks/apply-recommendation")
+async def apply_recommendation(
+    request: Request,
+    payload: ApplyRecommendation,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict[str, Any]:
+    """Setzt die Aufgaben-Modelle auf die zur Hardware passende Empfehlung.
+
+    Ohne ``tier`` wird die erkannte Stufe der aktuellen Maschine verwendet.
+    """
+    ctx = context(request)
+    tc = _task_config(ctx)
+    tier = payload.tier or detect_hardware().tier
+    if tier not in TIERS:
+        tier = "low"
+    rec = recommendations_for(tier)
+    changed: dict[str, str] = {}
+    for task, model in rec["tasks"].items():
+        try:
+            tc.set(task, provider=payload.provider, model=model, persist=False)
+            changed[task] = model
+        except TaskModelError:
+            continue
+    # Alle Änderungen einmal persistieren.
+    persist_config_values({"task_model_map": tc.task_model_map_json})
+    if payload.set_embedding and rec.get("embedding"):
+        ctx.settings.rag_embedding_model = str(rec["embedding"])
+        persist_config_values({"rag_embedding_model": ctx.settings.rag_embedding_model})
+    return {
+        "ok": True,
+        "tier": tier,
+        "label": rec.get("label", tier),
+        "applied": changed,
+        "embedding": rec.get("embedding") if payload.set_embedding else None,
+        "message": f"Empfehlung für '{tier}' übernommen.",
+    }
 
 
 @router.post("/llm/tasks/location")

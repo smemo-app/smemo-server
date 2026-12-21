@@ -395,6 +395,56 @@ sonst `tiny`.
 Für GPU-Beschleunigung muss Docker die NVIDIA-GPU sehen (NVIDIA Container
 Toolkit); ohne GPU läuft alles auf der CPU (langsamer, aber voll funktionsfähig).
 
+#### Hardware-Stufen und empfohlene Modelle (low / medium / high)
+
+Smemo nutzt pro Aufgabe ein eigenes Modell (Router, Tagging, Übersetzen,
+Protokoll, REG, Chat). Das **Dashboard** erkennt die Hardware automatisch, zeigt
+die passende Stufe und die empfohlenen Modelle und kann sie mit einem Klick
+übernehmen (`POST /api/llm/tasks/apply-recommendation`). Die Stufe ergibt sich
+aus VRAM bzw. RAM:
+
+| Stufe | RAM | VRAM (GPU) | CPU | Typische Hardware |
+|---|---|---|---|---|
+| **low** | 4–8 GB | – (CPU) | 2–4 Kerne | Laptop, Mini-PC, VM |
+| **medium** | 16–32 GB | 6–10 GB | 4–8 Kerne | Arbeitsplatz-PC mit Mittelklasse-GPU |
+| **high** | ≥ 32 GB | ≥ 10 GB | ≥ 8 Kerne | Workstation / Server mit starker GPU |
+
+Empfohlene Modelle je Stufe (Ollama-Tags; ein Modell kann mehrere Aufgaben
+übernehmen):
+
+| Aufgabe | low | medium | high |
+|---|---|---|---|
+| **Router / Entscheider** (`router_eval`) | `qwen2.5:1.5b` | `llama3.2:3b` | `llama3.2:3b` |
+| **Sprecher / wer sagt was** (`tagging`) | `llama3.2:3b` | `llama3.1:8b` | `qwen2.5:14b` |
+| **Übersetzen** (`translate`) | `qwen2.5:3b` | `qwen2.5:7b` | `qwen2.5:14b` |
+| **Protokoll & Zusammenfassung** (`protocol`) | `llama3.2:3b` | `llama3.1:8b` | `qwen2.5:14b` |
+| **Fragen über Text / REG** (`reg`) | `llama3.2:3b` | `llama3.1:8b` | `qwen2.5:14b` |
+| **Normaler Chat** (`chat`) | `llama3.2:3b` | `llama3.1:8b` | `qwen2.5:14b` |
+| **Embeddings (RAG)** | `nomic-embed-text` | `mxbai-embed-large` | `bge-m3` |
+
+Grobe Speicherrichtwerte (Q4-Quantisierung, Modell + Kontext):
+
+| Modell | RAM/VRAM | Einsatz |
+|---|---|---|
+| `qwen2.5:1.5b` | ~2 GB | Router auf schwacher Hardware |
+| `llama3.2:3b` | ~4 GB | low-Stufe, alle Aufgaben |
+| `qwen2.5:3b` | ~4 GB | Übersetzen auf low |
+| `llama3.1:8b` | ~6–8 GB | medium-Stufe (**Standard**) |
+| `qwen2.5:7b` | ~6–8 GB | Übersetzen auf medium |
+| `qwen2.5:14b` | ~10–12 GB | high-Stufe |
+| `nomic-embed-text` | < 1 GB | Embeddings (RAG), low |
+| `mxbai-embed-large` | ~1 GB | Embeddings (RAG), medium |
+| `bge-m3` | ~2 GB | Embeddings (RAG), high |
+
+> **Hinweis:** Für den Betrieb mit mehreren Modellen gleichzeitig (z. B. Router
+> und Spezialmodell) sollte ausreichend RAM/VRAM vorhanden sein. Ollama lädt
+> Modelle bei Bedarf nach; mit `OLLAMA_MAX_LOADED_MODELS=1` bleibt der Speicher
+> knapp. Die Empfehlungen sind Richtwerte – kleinere Modelle laufen immer,
+> größere nur mit genug Speicher.
+
+Die Modelle lassen sich in der Web-UI unter **Einstellungen → Ollama-Modellliste**
+je Modell den Aufgaben zuordnen (mehrere Aufgaben pro Modell möglich).
+
 ### Aufnahme-Fenster (GUI)
 
 Das Aufnahme-Fenster gibt es in **zwei Varianten** – derselbe Code, unterschiedlich

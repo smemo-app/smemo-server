@@ -976,6 +976,20 @@ a.tree-label:hover { text-decoration: underline; }
 .task-check input { margin: 0; }
 .task-check.assigned { color: var(--accent); font-weight: 600; }
 
+.dash-subhead { margin: 18px 0 8px; font-size: 15px; }
+
+/* Hardware-Empfehlungen (Dashboard) */
+.hw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.hw-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--panel-2); }
+.hw-card.current { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hw-card h4 { margin: 0 0 8px; font-size: 14px; }
+.hw-card .hw-line { font-size: 13px; color: var(--muted); }
+.hw-card table { width: 100%; margin-top: 8px; font-size: 12px; }
+.hw-card td { padding: 2px 4px; }
+.hw-card td:last-child { text-align: right; }
+.hw-card code { font-size: 12px; }
+.hw-apply { margin-top: 10px; }
+
 /* Verwendete Modelle unter einer Chat-Antwort */
 .chat-models-used {
   display: block;
