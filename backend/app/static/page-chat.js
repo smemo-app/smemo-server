@@ -15,6 +15,7 @@
     searchTimer: null,
     busy: false,
     renderQueued: false,
+    streamAbort: null,
     // Kontext-Auswahl (Aufnahmen): Quelle, Ordner und „letzte N“-Grenze.
     contextData: null,
     contextFolders: [],
@@ -237,6 +238,7 @@
     if (!state.current) return;
     if (!window.confirm(S.t("chat.confirm_delete"))) return;
     try {
+      stopStream();
       await S.api("/api/chats/" + encodeURIComponent(state.current.id), { method: "DELETE" });
       state.current = null;
       state.pending = [];
@@ -269,6 +271,7 @@
   async function selectChat(chatId) {
     try {
       clearError();
+      stopStream();
       state.pending = [];
       renderPending();
       const data = await S.api("/api/chats/" + encodeURIComponent(chatId));
@@ -276,6 +279,7 @@
       state.messages = data.messages || [];
       renderChat();
       renderChatList();
+      resumeStreaming();
     } catch (error) {
       showError(error);
     }
@@ -649,7 +653,7 @@
         body.textContent = message.content;
         body.append(S.el("span", { class: "chat-cursor", text: "▍" }));
       } else {
-        body.append(S.el("span", { class: "chat-typing", text: "denkt nach …" }));
+        body.append(S.el("span", { class: "chat-typing", text: S.t("chat.thinking") }));
       }
     } else {
       body.append(S.renderMarkdown(message.content || ""));
@@ -1015,29 +1019,9 @@
     return match ? decodeURIComponent(match[1]) : "";
   }
 
-  // POST mit Server-Sent-Events: liest den Antwortstrom und ruft ``onEvent``
-  // für jedes Ereignis auf. (S.api parst JSON und ist für SSE nicht geeignet.)
-  async function streamChat(path, payload, onEvent) {
-    const headers = { "Content-Type": "application/json" };
-    const token = csrfToken();
-    if (token) headers["X-CSRF-Token"] = token;
-    const response = await fetch(path, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: headers,
-      body: JSON.stringify(payload),
-    });
-    if (response.status === 401) {
-      window.location.href =
-        "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
-      throw new Error("Anmeldung erforderlich");
-    }
-    if (!response.ok || !response.body) {
-      const data = await response.json().catch(function () {
-        return {};
-      });
-      throw new Error((data && data.detail) || "Serverfehler (" + response.status + ").");
-    }
+  // Server-Sent-Events eines Requests lesen und ``onEvent`` je Ereignis aufrufen.
+  // (S.api parst JSON und ist für SSE nicht geeignet.)
+  async function readEventStream(response, onEvent) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -1062,10 +1046,164 @@
     }
   }
 
+  // POST mit Server-Sent-Events: startet die Antwort und liest den Strom.
+  async function streamChat(path, payload, onEvent, signal) {
+    const headers = { "Content-Type": "application/json" };
+    const token = csrfToken();
+    if (token) headers["X-CSRF-Token"] = token;
+    const response = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers,
+      body: JSON.stringify(payload),
+      signal: signal,
+    });
+    if (response.status === 401) {
+      window.location.href =
+        "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+      throw new Error("Anmeldung erforderlich");
+    }
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(function () {
+        return {};
+      });
+      throw new Error((data && data.detail) || "Serverfehler (" + response.status + ").");
+    }
+    await readEventStream(response, onEvent);
+  }
+
+  // GET mit Server-Sent-Events: laufende Antwort erneut verfolgen (nach
+  // Seitenwechsel/Neuladen) – der bisherige Text ist bereits geladen.
+  async function followChatStream(path, onEvent, signal) {
+    const response = await fetch(path, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "text/event-stream" },
+      signal: signal,
+    });
+    if (response.status === 401) {
+      window.location.href =
+        "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+      throw new Error("Anmeldung erforderlich");
+    }
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(function () {
+        return {};
+      });
+      throw new Error((data && data.detail) || "Serverfehler (" + response.status + ").");
+    }
+    await readEventStream(response, onEvent);
+  }
+
   function replaceMessage(target, replacement) {
     const index = state.messages.indexOf(target);
     if (index === -1 || !replacement) return;
     state.messages[index] = replacement;
+  }
+
+  function streamingMessage() {
+    if (!state.messages.length) return null;
+    const last = state.messages[state.messages.length - 1];
+    return last && last.role === "assistant" && last.status === "streaming" ? last : null;
+  }
+
+  function setSending(active) {
+    state.busy = active;
+    els.send.disabled = active;
+    els.send.textContent = active ? "Antwortet …" : S.t("common.send");
+  }
+
+  // Bricht einen laufenden POST/GET-Stream ab (z. B. beim Chatwechsel). Der
+  // Server arbeitet im Hintergrund weiter – beim Zurückkommen wird nachgeholt.
+  function stopStream() {
+    if (state.streamAbort) {
+      state.streamAbort.abort();
+      state.streamAbort = null;
+    }
+    setSending(false);
+  }
+
+  // Kommt man in einen Chat zurück, in dem noch geantwortet wird: „denkt nach …“
+  // (bzw. den Teiltext) anzeigen und den Strom wieder verfolgen.
+  function resumeStreaming() {
+    const message = streamingMessage();
+    if (!message) return;
+    setSending(true);
+    followStream(message);
+  }
+
+  // Verbindung unterbrochen, Auftrag läuft weiter: nach kurzer Pause erneut folgen.
+  function scheduleRefollow(chatId) {
+    setSending(true);
+    window.setTimeout(function () {
+      if (state.current && state.current.id === chatId) {
+        const again = streamingMessage();
+        if (again) followStream(again);
+      }
+    }, 1500);
+  }
+
+  async function followStream(message) {
+    const chatId = state.current.id;
+    const controller = new AbortController();
+    state.streamAbort = controller;
+    try {
+      await followChatStream(
+        "/api/chats/" + encodeURIComponent(chatId) + "/messages/stream",
+        function (event) {
+          if (!state.current || state.current.id !== chatId) return;
+          if (event.type === "snapshot") {
+            if (event.message) {
+              message.content = event.message.content || "";
+              message.reasoning = event.message.reasoning || "";
+            }
+          } else if (event.type === "content") {
+            message.content = (message.content || "") + event.delta;
+          } else if (event.type === "thinking") {
+            message.reasoning = (message.reasoning || "") + event.delta;
+          } else if (event.type === "done") {
+            if (event.sources && event.message) event.message.sources = event.sources;
+            replaceMessage(message, event.message);
+            state.current = event.chat || state.current;
+          } else if (event.type === "error") {
+            message.status = "failed";
+            message.error = event.error || "Antwort fehlgeschlagen.";
+            if (event.message) replaceMessage(message, event.message);
+          }
+          scheduleRender();
+        },
+        controller.signal
+      );
+    } catch (error) {
+      if (!error || error.name !== "AbortError") showError(error);
+    } finally {
+      const isActive = state.streamAbort === controller;
+      if (isActive) state.streamAbort = null;
+      if (isActive && state.current && state.current.id === chatId) {
+        await refreshChat(chatId);
+        if (streamingMessage()) {
+          // Verbindung unterbrochen, Auftrag läuft weiter: erneut verfolgen.
+          scheduleRefollow(chatId);
+        } else {
+          setSending(false);
+        }
+        renderMessages();
+        renderChatMeta();
+        loadChats();
+      }
+    }
+  }
+
+  // Gespeicherten Stand nachladen (fertige Antwort oder unterbrochene Nachricht).
+  async function refreshChat(chatId) {
+    try {
+      const data = await S.api("/api/chats/" + encodeURIComponent(chatId));
+      if (!state.current || state.current.id !== chatId) return;
+      state.current = data.chat;
+      state.messages = data.messages || [];
+    } catch (error) {
+      /* Netzfehler: bisherigen Stand behalten */
+    }
   }
 
   async function send() {
@@ -1109,11 +1247,11 @@
     els.input.value = "";
     els.input.style.height = "auto";
     renderPending();
-    state.busy = true;
-    els.send.disabled = true;
-    els.send.textContent = "Antwortet …";
+    setSending(true);
     renderMessages();
 
+    const controller = new AbortController();
+    state.streamAbort = controller;
     try {
       await streamChat(
         "/api/chats/" + encodeURIComponent(chatId) + "/messages/stream",
@@ -1126,6 +1264,7 @@
           }),
         },
         function (event) {
+          if (!state.current || state.current.id !== chatId) return;
           if (event.type === "user") {
             optimistic.id = event.message.id;
             optimistic.attachments = event.message.attachments || [];
@@ -1141,19 +1280,29 @@
             if (event.message) replaceMessage(placeholder, event.message);
           }
           scheduleRender();
-        }
+        },
+        controller.signal
       );
     } catch (error) {
-      placeholder.status = "failed";
-      placeholder.error = error.message || String(error);
-      showError(error);
+      if (!error || error.name !== "AbortError") {
+        placeholder.status = "failed";
+        placeholder.error = error.message || String(error);
+        showError(error);
+      }
     } finally {
-      state.busy = false;
-      els.send.disabled = false;
-      els.send.textContent = "Senden";
-      renderMessages();
-      renderChatMeta();
-      loadChats();
+      const isActive = state.streamAbort === controller;
+      if (isActive) state.streamAbort = null;
+      if (isActive && state.current && state.current.id === chatId) {
+        if (streamingMessage()) {
+          // Verbindung unterbrochen, Auftrag läuft weiter: erneut verfolgen.
+          scheduleRefollow(chatId);
+        } else {
+          setSending(false);
+        }
+        renderMessages();
+        renderChatMeta();
+        loadChats();
+      }
     }
   }
 

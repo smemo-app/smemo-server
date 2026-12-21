@@ -258,12 +258,17 @@ class ChatService:
         provider: str | None = None,
         model: str | None = None,
         attachment_ids: list[str] | None = None,
+        message_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Wie :meth:`send`, liefert die Antwort aber stückweise (Events).
 
         Ereignisse: ``user`` (gespeicherte Nutzernachricht), ``thinking`` (Delta
         des Denktexts), ``content`` (Antwort-Delta), ``done``/``error``. Der
         Denktext wird mitgespeichert, damit er im UI ein-/ausblendbar bleibt.
+
+        ``message_id`` erlaubt dem Aufrufer, die Assistenten-Nachricht vorab zu
+        benennen (Hintergrund-Aufträge, siehe :mod:`app.pipeline.chat_jobs`), damit
+        dieselbe Zeile später final gespeichert wird.
         """
         chat = repo.get_chat(self.db, chat_id)
         if chat is None:
@@ -315,6 +320,7 @@ class ChatService:
             )
         yield {"type": "user", "message": user_message}
 
+        assistant_id = message_id or repo.new_id()
         messages = self._build_messages(system_prompt, history, text, images)
         reasoning_parts: list[str] = []
         content_parts: list[str] = []
@@ -343,13 +349,14 @@ class ChatService:
                 model=active_model,
                 status="failed",
                 error=str(exc),
+                message_id=assistant_id,
             )
             repo.touch_chat(self.db, chat_id)
             logger.warning("Chat %s: Streaming fehlgeschlagen: %s", chat_id, exc)
             yield {"type": "error", "error": str(exc), "message": assistant}
             return
         except BaseException:
-            # Verbindungsabbruch/Abbruch: Teilergebnis dennoch sichern.
+            # Abbruch (z. B. Server-Shutdown): Teilergebnis dennoch sichern.
             if content_parts or reasoning_parts:
                 repo.add_chat_message(
                     self.db,
@@ -359,6 +366,7 @@ class ChatService:
                     reasoning="".join(reasoning_parts),
                     provider=provider_name,
                     model=active_model,
+                    message_id=assistant_id,
                 )
                 repo.touch_chat(self.db, chat_id)
             raise
@@ -374,6 +382,7 @@ class ChatService:
             sources=json.dumps(rag_sources, ensure_ascii=False),
             provider=provider_name,
             model=active_model,
+            message_id=assistant_id,
         )
         self._maybe_title(chat, text, images)
         repo.update_chat(self.db, chat_id, provider=provider_name, model=active_model)

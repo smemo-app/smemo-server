@@ -19,6 +19,7 @@ from ..engines import Engines
 from ..llm import LLMRouter
 from ..pipeline import (
     AnalysisService,
+    ChatJobManager,
     ChatService,
     JobScheduler,
     LiveTranscriber,
@@ -38,6 +39,7 @@ class AppContext:
     llm: LLMRouter
     analysis: AnalysisService
     chat: ChatService
+    chat_jobs: ChatJobManager
     rag: RAGService
     runner: PipelineRunner
     live: LiveTranscriber

@@ -189,3 +189,64 @@ def test_reasoning_is_sealed_in_db(client, settings) -> None:
     assert "überlege" not in (row[0] or "")
     assert (row[0] or "").startswith("{")
 
+
+def test_stale_streaming_message_marked_interrupted(client) -> None:
+    """Hängende Antwort (z. B. nach Serverneustart) wird als unterbrochen gezeigt."""
+    from app import repository as repo
+    from app.pipeline.chat_jobs import ChatStream
+
+    ctx = client.app.state.context
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    repo.add_chat_message(
+        ctx.db, chat_id=chat_id, role="assistant", status="streaming"
+    )
+
+    messages = client.get(f"/api/chats/{chat_id}").json()["messages"]
+    assert len(messages) == 1
+    assert messages[-1]["role"] == "assistant"
+    assert messages[-1]["status"] == "failed"
+    assert "unterbrochen" in messages[-1]["error"].lower()
+
+    # Kein doppelter Eintrag beim erneuten Abruf.
+    again = client.get(f"/api/chats/{chat_id}").json()["messages"]
+    assert len(again) == 1
+
+
+def test_running_answer_is_visible_and_followable(client) -> None:
+    """Eine laufende Antwort steht in der Chat-Ansicht und ist abonnierbar."""
+    from app.pipeline.chat_jobs import ChatStream
+
+    ctx = client.app.state.context
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    job = ChatStream(
+        chat_id=chat_id, message_id="msg-laufend", provider="mock", model="mock"
+    )
+    job.content = "Teil"
+    ctx.chat_jobs._jobs[chat_id] = job  # laufenden Auftrag simulieren
+
+    detail = client.get(f"/api/chats/{chat_id}").json()["messages"]
+    assert detail[-1]["id"] == "msg-laufend"
+    assert detail[-1]["status"] == "streaming"
+    assert detail[-1]["content"] == "Teil"
+
+    # Abonnieren liefert zuerst den aktuellen Stand (snapshot).
+    with client.stream("GET", f"/api/chats/{chat_id}/messages/stream") as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+
+
+def test_second_stream_message_is_rejected(client) -> None:
+    """Während eine Antwort läuft, wird kein zweiter Auftrag gestartet."""
+    from app.pipeline.chat_jobs import ChatStream
+
+    ctx = client.app.state.context
+    chat_id = client.post("/api/chats", json={}).json()["chat"]["id"]
+    ctx.chat_jobs._jobs[chat_id] = ChatStream(chat_id=chat_id, message_id="msg-laufend")
+
+    response = client.post(
+        f"/api/chats/{chat_id}/messages/stream", json={"content": "Nochmal?"}
+    )
+    assert response.status_code == 409
+    assert "läuft" in response.json()["detail"]
+
+

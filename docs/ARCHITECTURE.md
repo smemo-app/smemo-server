@@ -174,6 +174,23 @@ Die KI schlägt ausserdem aus dem Inhalt einen **Titel** vor
 `POST /api/sessions/{id}/title-suggestion/accept|reject`). Der Vorschlag setzt
 nichts automatisch; ein manuelles Umbenennen verwirft ihn.
 
+### E) Chat (Web)
+
+Freie Unterhaltungen (`/chat`) laufen über `POST /api/chats/{id}/messages/stream`
+(Server-Sent-Events). Die Antwort wird als **Hintergrund-Auftrag** erzeugt
+(`pipeline/chat_jobs.py`) und ist damit vom HTTP-Request entkoppelt: Ein
+Seitenwechsel des Browsers bricht die Antwort **nicht** mehr ab – der LLM-Aufruf
+läuft in der zentralen Warteschlange (Spur `llm`, Priorität 1) weiter. Der
+Streaming-Endpunkt *abonniert* den Auftrag nur noch (Nachspielen + live).
+
+Während der Auftrag läuft, liefert `GET /api/chats/{id}` eine noch nicht
+gespeicherte Assistenten-Nachricht (`status=streaming`); der Client zeigt „denkt
+nach …“ bzw. den Teiltext. `GET /api/chats/{id}/messages/stream` verbindet sich
+neu (zuerst ein `snapshot`, danach die neuen Deltas bis `done`/`error`). So sieht
+man beim Zurückkommen den laufenden Stand oder das fertige Ergebnis. Hängende
+`streaming`-Nachrichten ohne Auftrag (z. B. nach Serverneustart) werden als
+`failed` markiert.
+
 ## 4. Sprechererkennung (Diarization + Mapping)
 
 1. **Segmentierung** mit `pyannote-segmentation-3.0` (sherpa-onnx, ONNX, öffentlich).

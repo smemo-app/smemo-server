@@ -2,6 +2,7 @@
 
 from .analysis import AnalysisService
 from .chat import ChatService
+from .chat_jobs import ChatBusyError, ChatJobManager, ChatStream
 from .live import LiveTranscriber
 from .rag import RAGService
 from .runner import PipelineError, PipelineRunner
@@ -25,6 +26,9 @@ from .worker import PipelineWorker
 __all__ = [
     "AnalysisService",
     "ChatService",
+    "ChatBusyError",
+    "ChatJobManager",
+    "ChatStream",
     "CPU_LANE",
     "DEFAULT_PRIORITY",
     "JobScheduler",

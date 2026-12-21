@@ -24,6 +24,7 @@ from ..pipeline.chat import (
     kind_for_mime,
     parse_skills,
 )
+from ..pipeline.chat_jobs import ChatBusyError, ChatStream
 from .deps import (
     can_access_chat,
     context,
@@ -163,6 +164,51 @@ def _message_dict(
         ],
         "created_at": str(row.get("created_at") or ""),
     }
+
+
+def _streaming_message(chat_id: str, job: ChatStream) -> dict[str, Any]:
+    """Noch nicht gespeicherte Assistenten-Nachricht eines laufenden Auftrags."""
+    return {
+        "id": job.message_id,
+        "role": "assistant",
+        "content": job.content,
+        "reasoning": job.reasoning,
+        "provider": job.provider,
+        "model": job.model,
+        "status": "streaming",
+        "error": "",
+        "attachments": [],
+        "sources": [],
+        "created_at": "",
+    }
+
+
+def _chat_messages(request: Request, chat_id: str) -> list[dict[str, Any]]:
+    """Nachrichten eines Chats inkl. laufender Hintergrund-Antwort.
+
+    Hängende ``streaming``-Nachrichten ohne laufenden Auftrag (z. B. nach einem
+    Serverneustart) werden als unterbrochen markiert; ein aktiver Auftrag wird als
+    noch nicht gespeicherte Assistenten-Nachricht angehängt.
+    """
+    ctx = context(request)
+    source_ids = _source_ids(request, chat_id)
+    job = ctx.chat_jobs.active(chat_id)
+    messages: list[dict[str, Any]] = []
+    for row in repo.list_chat_messages(ctx.db, chat_id):
+        if str(row.get("status") or "") == "streaming" and (
+            job is None or str(row.get("id")) != job.message_id
+        ):
+            repo.finish_chat_message(
+                ctx.db,
+                str(row.get("id")),
+                status="failed",
+                error="Durch Serverneustart unterbrochen – bitte erneut senden.",
+            )
+            row = repo.get_chat_message(ctx.db, str(row.get("id"))) or row
+        messages.append(_message_dict(chat_id, row, source_ids))
+    if job is not None and not any(item["id"] == job.message_id for item in messages):
+        messages.append(_streaming_message(chat_id, job))
+    return messages
 
 
 def _attachment_dict(row: dict[str, Any]) -> dict[str, Any]:
@@ -442,11 +488,9 @@ async def get_chat(request: Request, chat_id: str) -> dict:
     chat["tags"] = repo.list_entity_tags(
         ctx.db, owner_id=chat.get("user_id"), entity_kind="chat", entity_id=chat_id
     )
-    messages = repo.list_chat_messages(ctx.db, chat_id)
-    source_ids = _source_ids(request, chat_id)
     return {
         "chat": _chat_dict(chat),
-        "messages": [_message_dict(chat_id, row, source_ids) for row in messages],
+        "messages": _chat_messages(request, chat_id),
     }
 
 
@@ -511,24 +555,53 @@ async def send_message(request: Request, chat_id: str, payload: MessageCreate) -
 async def stream_message(
     request: Request, chat_id: str, payload: MessageCreate
 ) -> StreamingResponse:
-    """Antwort als Server-Sent-Events streamen (optimistische UI, „Denken“)."""
+    """Antwort als Server-Sent-Events streamen (optimistische UI, „Denken“).
+
+    Die Antwort wird als **Hintergrund-Auftrag** erzeugt und überlebt damit einen
+    Seitenwechsel des Browsers. Hier wird nur abonniert und nachgespielt.
+    """
     _require_chat(request, chat_id)
     ctx = context(request)
+    try:
+        job = ctx.chat_jobs.start(
+            chat_id,
+            content=payload.content,
+            provider=payload.provider or None,
+            model=payload.model or None,
+            attachment_ids=payload.attachments,
+        )
+    except ChatBusyError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     async def event_source():
-        try:
-            async for event in ctx.chat.stream_send(
-                chat_id,
-                content=payload.content,
-                provider=payload.provider or None,
-                model=payload.model or None,
-                attachment_ids=payload.attachments,
-            ):
-                yield _sse(_serialize_event(request, chat_id, event))
-        except KeyError as exc:
-            yield _sse({"type": "error", "error": str(exc), "message": None})
-        except LLMError as exc:
-            yield _sse({"type": "error", "error": str(exc), "message": None})
+        async for event in ctx.chat_jobs.stream(job, replay=True):
+            yield _sse(_serialize_event(request, chat_id, event))
+
+    return StreamingResponse(
+        event_source(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/chats/{chat_id}/messages/stream")
+async def follow_message(request: Request, chat_id: str) -> StreamingResponse:
+    """Laufende Antwort erneut verfolgen (nach Seitenwechsel/Neuladen).
+
+    Der Client kennt den bisherigen Text bereits über ``GET /api/chats/{id}`` und
+    erhält hier nur noch die neuen Ereignisse – zuerst einen ``snapshot`` mit dem
+    aktuellen Stand, danach die weiteren Deltas und ``done``/``error``.
+    """
+    _require_chat(request, chat_id)
+    ctx = context(request)
+    job = ctx.chat_jobs.active(chat_id)
+
+    async def event_source():
+        if job is None:
+            return
+        yield _sse({"type": "snapshot", "message": _streaming_message(chat_id, job)})
+        async for event in ctx.chat_jobs.stream(job, replay=False):
+            yield _sse(_serialize_event(request, chat_id, event))
 
     return StreamingResponse(
         event_source(),

@@ -51,6 +51,7 @@ from .llm import build_llm_router
 from .logs import configure_logging
 from .pipeline import (
     AnalysisService,
+    ChatJobManager,
     ChatService,
     JobScheduler,
     LiveTranscriber,
@@ -156,6 +157,17 @@ def _recover_interrupted_sessions(db: Database) -> None:
             "UPDATE analyses SET status = 'failed', error = ?, started_at = NULL WHERE id = ?",
             (
                 "Durch Serverneustart unterbrochen – bitte erneut starten.",
+                row["id"],
+            ),
+        )
+    # Chat-Antworten laufen im Speicher; nach einem Neustart gibt es keinen Job
+    # mehr. Hängende „streaming“-Nachrichten als unterbrochen markieren.
+    messages = db.query("SELECT id FROM chat_messages WHERE status = 'streaming'")
+    for row in messages:
+        db.execute(
+            "UPDATE chat_messages SET status = 'failed', error = ? WHERE id = ?",
+            (
+                "Durch Serverneustart unterbrochen – bitte erneut senden.",
                 row["id"],
             ),
         )
@@ -291,6 +303,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     analysis = AnalysisService(settings, database, llm, scheduler=scheduler)
     rag = RAGService(settings, database, llm)
     chat = ChatService(settings, database, storage, llm, rag=rag, scheduler=scheduler)
+    chat_jobs = ChatJobManager(chat)
     auth = AuthService(settings, database, keyring, keys=keys)
     runner = PipelineRunner(
         settings,
@@ -312,6 +325,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         llm=llm,
         analysis=analysis,
         chat=chat,
+        chat_jobs=chat_jobs,
         rag=rag,
         runner=runner,
         live=live,
