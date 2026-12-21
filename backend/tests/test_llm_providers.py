@@ -167,3 +167,26 @@ def test_ollama_killed_model_reports_memory_hint(tmp_path) -> None:
     assert "RAM" in text and "VRAM" in text
     assert "llama3.2:3b" in text
     assert "docker compose logs ollama" in text
+
+
+def test_ollama_missing_model_reports_pull_hint(tmp_path) -> None:
+    """Fehlendes Modell -> klarer Hinweis, wo man es lädt/ändert."""
+    settings = _settings(tmp_path, ollama_model="llama3.1:8b")
+    client = OllamaClient(settings)
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                404,
+                json={"error": "model 'llama3.1:8b' not found, try pulling it first"},
+            )
+        ),
+    )
+
+    with pytest.raises(LLMError) as excinfo:
+        asyncio.run(client.chat([ChatMessage(role="user", content="hallo")]))
+
+    text = str(excinfo.value)
+    assert "llama3.1:8b" in text
+    assert "nicht vorhanden" in text
+    assert "Einstellungen" in text

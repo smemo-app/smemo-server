@@ -194,6 +194,8 @@
       renderSuggestions();
       await loadTaskMap();
       renderModelList();
+      await loadDefaultModel();
+      await loadEffectiveTasks();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
         S.el("p", { class: "error-line", text: S.t("settings.llm_provider_error") + ": " + error.message })
@@ -439,8 +441,87 @@
       );
       taskMapByModel[model.id] = tasks;
       S.toast(S.t("settings.task_models.saved"), "ok");
+      loadEffectiveTasks();
     } catch (error) {
       S.toast(error.message, "error");
+    }
+  }
+
+  // -- Standard-Modell (Fallback) und effektive Zuordnung -------------------
+  function installedModelIds() {
+    const seen = [];
+    providerData.forEach(function (provider) {
+      (provider.models || []).forEach(function (model) {
+        if (model && model.id && model.installed !== false && seen.indexOf(model.id) === -1) {
+          seen.push(model.id);
+        }
+      });
+    });
+    return seen;
+  }
+
+  async function loadDefaultModel() {
+    const select = document.getElementById("default-model");
+    if (!select) return;
+    let current = "";
+    try {
+      const info = await S.api("/api/system/info");
+      current = (info.config && info.config.ollama_model) || "";
+    } catch (error) {
+      /* optional */
+    }
+    select.replaceChildren();
+    const ids = installedModelIds();
+    if (current && ids.indexOf(current) === -1) ids.unshift(current);
+    if (!ids.length) {
+      select.appendChild(S.el("option", { value: "", text: S.t("settings.no_models") }));
+      return;
+    }
+    ids.forEach(function (id) {
+      select.appendChild(S.el("option", { value: id, text: id }));
+    });
+    select.value = current || ids[0];
+  }
+
+  const defaultModelSave = document.getElementById("default-model-save");
+  if (defaultModelSave) {
+    defaultModelSave.addEventListener("click", async function () {
+      const select = document.getElementById("default-model");
+      const model = select ? select.value.trim() : "";
+      if (!model) return;
+      try {
+        await S.jsonPost("/api/settings", { ollama_model: model }, "PATCH");
+        S.toast(S.t("settings.default_model_saved"), "ok");
+        loadEffectiveTasks();
+      } catch (error) {
+        S.toast(error.message, "error");
+      }
+    });
+  }
+
+  async function loadEffectiveTasks() {
+    const container = document.getElementById("task-effective");
+    if (!container) return;
+    try {
+      const data = await S.api("/api/llm/tasks");
+      const effective = data.effective_for_location || {};
+      const table = S.el("table");
+      table.appendChild(S.el("thead", {}, S.el("tr", {},
+        S.el("th", { text: S.t("settings.task_models.task") }),
+        S.el("th", { text: S.t("settings.task_models.model") })
+      )));
+      const body = S.el("tbody");
+      TASK_KEYS.forEach(function (task) {
+        const entry = effective[task] || {};
+        body.appendChild(S.el("tr", {},
+          S.el("td", { text: S.t("settings.task_models.full_" + task) }),
+          S.el("td", {}, S.el("code", { text: entry.model || "–" }))
+        ));
+      });
+      table.appendChild(body);
+      container.replaceChildren(table);
+    } catch (error) {
+      container.replaceChildren(S.el("p", { class: "muted", text: "–" }));
     }
   }
 

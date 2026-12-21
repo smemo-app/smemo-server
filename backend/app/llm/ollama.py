@@ -136,6 +136,14 @@ class OllamaClient:
         if response.status_code >= 400:
             detail = response.text[:500].strip()
             lowered = detail.lower()
+            if "not found" in lowered or "no such model" in lowered:
+                raise LLMError(
+                    f"Modell '{model or self.settings.ollama_model}' ist in Ollama nicht "
+                    "vorhanden. In der Web-UI unter Einstellungen → "
+                    "„Ollama-Modell herunterladen“ laden, ein anderes Modell als "
+                    "Standard wählen oder die Aufgabe einem installierten Modell "
+                    f"zuordnen. Original: {detail}"
+                )
             if (
                 "signal: killed" in lowered
                 or "process has terminated" in lowered
@@ -197,6 +205,13 @@ class OllamaClient:
             ) as response:
                 if response.status_code >= 400:
                     detail = (await response.aread()).decode("utf-8", "replace")[:500].strip()
+                    if "not found" in detail.lower() or "no such model" in detail.lower():
+                        raise LLMError(
+                            f"Modell '{model or self.settings.ollama_model}' ist in Ollama "
+                            "nicht vorhanden. In der Web-UI unter Einstellungen → "
+                            "„Ollama-Modell herunterladen“ laden oder ein anderes Modell "
+                            f"wählen. Original: {detail}"
+                        )
                     raise LLMError(f"Ollama-Fehler {response.status_code}: {detail}")
                 async for line in response.aiter_lines():
                     text = line.strip()

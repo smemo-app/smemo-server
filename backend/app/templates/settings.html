@@ -79,6 +79,18 @@
   <progress id="model-pull-progress" class="hidden model-progress" max="100" value="0"></progress>
   <p class="muted" id="task-models-hint">{{ t("settings.task_models.hint") }}</p>
   <div id="model-list" class="table-wrap"><p class="muted">{{ t("settings.loading_models") }}</p></div>
+  <div class="grid-3 mt-12">
+    <label>{{ t("settings.default_model") }}
+      <select id="default-model"></select>
+      <span class="muted hint">{{ t("settings.default_model_hint") }}</span>
+    </label>
+    <label class="checkbox-label">
+      <span>&nbsp;</span>
+      <button type="button" class="button primary" id="default-model-save">{{ t("common.save") }}</button>
+    </label>
+  </div>
+  <h3 class="dash-subhead">{{ t("settings.task_models.effective_title") }}</h3>
+  <div id="task-effective" class="table-wrap"><p class="muted">{{ t("common.loading") }}</p></div>
 </section>
 
 <section class="panel">
