@@ -174,13 +174,9 @@ class ChatService:
         if self.task_router is not None and self.task_dispatcher is not None:
             try:
                 decision = await self.task_router.evaluate(text)
-                if decision.task != "chat":
+                if decision.is_special:
                     location = str(chat.get("location") or self.settings.task_location or "")
-                    dispatch = await self.task_dispatcher.dispatch(
-                        task=decision.task,
-                        text=text,
-                        location=location or None,
-                    )
+                    dispatch = await self._run_tasks(decision.tasks, text, location or None)
                     models_used = dispatch.models_used
                     # Spezial-Modell hat geantwortet -> speichern und zurückgeben.
                     user_message = repo.add_chat_message(
@@ -340,13 +336,9 @@ class ChatService:
         if self.task_router is not None and self.task_dispatcher is not None:
             try:
                 decision = await self.task_router.evaluate(text)
-                if decision.task != "chat":
+                if decision.is_special:
                     location = str(chat.get("location") or self.settings.task_location or "")
-                    dispatch = await self.task_dispatcher.dispatch(
-                        task=decision.task,
-                        text=text,
-                        location=location or None,
-                    )
+                    dispatch = await self._run_tasks(decision.tasks, text, location or None)
                     # Spezial-Modell hat geantwortet -> als Stream-Events zurückgeben.
                     user_message = repo.add_chat_message(
                         self.db,
@@ -508,6 +500,20 @@ class ChatService:
         }
 
     # -- Helfer --------------------------------------------------------------
+    async def _run_tasks(
+        self, tasks: list[str], text: str, location: str | None
+    ) -> Any:
+        """Eine oder mehrere Spezialaufgaben ausführen (mix = nacheinander)."""
+        if self.task_dispatcher is None:
+            raise LLMError("Kein Task-Dispatcher konfiguriert.")
+        if len(tasks) > 1:
+            return await self.task_dispatcher.dispatch_mix(
+                tasks=tasks, text=text, location=location
+            )
+        return await self.task_dispatcher.dispatch(
+            task=tasks[0], text=text, location=location
+        )
+
     def _maybe_title(self, chat: dict[str, Any], text: str, images: list[dict[str, Any]]) -> None:
         title = str(chat.get("title") or "").strip()
         if title and title != DEFAULT_TITLE:

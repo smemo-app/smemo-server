@@ -152,6 +152,21 @@
   let providerData = [];
   let defaultProvider = "";
 
+  // Aufgaben, die einem Modell zugewiesen werden können (Reihenfolge = Anzeige).
+  const TASK_KEYS = ["router_eval", "tagging", "translate", "protocol", "reg", "chat"];
+  // Modell -> zugewiesene Aufgaben (aus /api/llm/tasks/by-model).
+  let taskMapByModel = {};
+
+  async function loadTaskMap() {
+    try {
+      const data = await S.api("/api/llm/tasks/by-model");
+      taskMapByModel = data.by_model || {};
+    } catch (error) {
+      // Nur Admins dürfen das; ohne Rechte bleibt die Spalte leer.
+      taskMapByModel = {};
+    }
+  }
+
   async function loadProviders() {
     const select = document.getElementById("prompt-provider");
     const list = document.getElementById("prompt-model-list");
@@ -177,6 +192,7 @@
       });
       renderProviderStatus();
       renderSuggestions();
+      await loadTaskMap();
       renderModelList();
     } catch (error) {
       document.getElementById("engine-list").appendChild(
@@ -340,6 +356,7 @@
       S.el("th", { text: S.t("settings.model") }),
       S.el("th", { text: S.t("settings.strength") }),
       S.el("th", { text: S.t("dashboard.status") }),
+      S.el("th", { text: S.t("settings.task_models.tasks_col") }),
       S.el("th", { text: "" })
     )));
     const body = S.el("tbody");
@@ -366,6 +383,9 @@
               modelInput.focus();
             },
           });
+      const tasksCell = installed
+        ? S.el("td", {}, taskChecks(model))
+        : S.el("td", { class: "muted", text: "–" });
       body.appendChild(S.el("tr", {},
         S.el("td", {}, S.el("code", { text: model.id })),
         S.el("td", { class: "muted", text: model.strength || S.t("settings.unknown") }),
@@ -373,11 +393,55 @@
           class: installed ? "badge badge-ok" : "badge",
           text: installed ? S.t("settings.installed") : S.t("settings.suggestion"),
         })),
+        tasksCell,
         S.el("td", {}, action)
       ));
     });
     table.appendChild(body);
     modelList.appendChild(table);
+  }
+
+  // Checkboxen je Aufgabe für ein Modell (mehrere Aufgaben möglich).
+  function taskChecks(model) {
+    const assigned = new Set(taskMapByModel[model.id] || []);
+    const wrap = S.el("div", { class: "task-checks" });
+    TASK_KEYS.forEach(function (task) {
+      const label = S.el("label", {
+        class: "task-check" + (assigned.has(task) ? " assigned" : ""),
+        title: S.t("settings.task_models.full_" + task),
+      });
+      const box = S.el("input", { type: "checkbox" });
+      box.dataset.task = task;
+      box.checked = assigned.has(task);
+      box.addEventListener("change", function () {
+        label.classList.toggle("assigned", box.checked);
+        saveModelTasks(model, wrap);
+      });
+      label.appendChild(box);
+      label.appendChild(S.el("span", { text: S.t("settings.task_models.short_" + task) }));
+      wrap.appendChild(label);
+    });
+    return wrap;
+  }
+
+  async function saveModelTasks(model, wrap) {
+    const tasks = [];
+    wrap.querySelectorAll("input[type=checkbox]").forEach(function (box) {
+      if (box.checked) tasks.push(box.dataset.task);
+    });
+    const provider = currentProvider();
+    const providerName = (provider && provider.name) || "local";
+    try {
+      await S.jsonPost(
+        "/api/llm/tasks/model",
+        { model: model.id, provider: providerName, tasks: tasks },
+        "PATCH"
+      );
+      taskMapByModel[model.id] = tasks;
+      S.toast(S.t("settings.task_models.saved"), "ok");
+    } catch (error) {
+      S.toast(error.message, "error");
+    }
   }
 
   function renderPull(job) {

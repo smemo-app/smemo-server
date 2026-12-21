@@ -48,6 +48,11 @@ class TaskConfig:
 
     # -- Persistente Rohwerte ------------------------------------------------
     @property
+    def map(self) -> dict[str, dict[str, str]]:
+        """Kopie der aktuellen Aufgabe->(Provider, Modell)-Zuordnung."""
+        return {task: dict(entry) for task, entry in self._map.items()}
+
+    @property
     def task_model_map_json(self) -> str:
         return json.dumps(self._map, ensure_ascii=False, sort_keys=True)
 
@@ -205,6 +210,59 @@ class TaskConfig:
             persist_config_values({"task_location": self.settings.task_location})
         logger.info("Aktiver Task-Standort gesetzt: %s or location")
         return location
+
+    # -- Modell-zentrierte Sicht --------------------------------------------
+    def tasks_for_model(self, model: str, *, provider: str | None = None) -> list[str]:
+        """Welche Aufgaben erledigt dieses Modell? (aus task_model_map)"""
+        name = (model or "").strip()
+        if not name:
+            return []
+        result: list[str] = []
+        for task in TASKS:
+            entry = self._map.get(task)
+            if not entry:
+                continue
+            if str(entry.get("model") or "") != name:
+                continue
+            if provider is not None and str(entry.get("provider") or "") != provider:
+                continue
+            result.append(task)
+        return result
+
+    def set_model_tasks(
+        self,
+        model: str,
+        tasks: list[str],
+        *,
+        provider: str | None = None,
+        persist: bool = True,
+    ) -> dict[str, list[str]]:
+        """Weist einem Modell die angegebenen Aufgaben zu (ein Modell, mehrere Tasks).
+
+        Aufgaben in ``tasks`` zeigen danach auf dieses Modell. Aufgaben, die
+        vorher auf dieses Modell zeigten, aber nicht mehr in ``tasks`` stehen,
+        werden aus der Map entfernt (sie fallen auf den Standard zurück). So
+        bleibt pro Aufgabe genau ein Modell zuständig.
+        """
+        name = (model or "").strip()
+        if not name:
+            raise TaskModelError("Modellname darf nicht leer sein.")
+        wanted = [t for t in dict.fromkeys(tasks or []) if t in TASKS]
+        prov = (provider or DEFAULT_PROVIDER).strip() or DEFAULT_PROVIDER
+
+        for task in TASKS:
+            current = self._map.get(task)
+            if task in wanted:
+                self._map[task] = {"provider": prov, "model": name}
+            elif current and str(current.get("model") or "") == name:
+                # Nicht mehr zugewiesen -> Eintrag entfernen (Standard greift).
+                self._map.pop(task, None)
+
+        self.settings.task_model_map = self.task_model_map_json
+        if persist:
+            persist_config_values({"task_model_map": self.settings.task_model_map})
+        logger.info("Modell %s -> Aufgaben %s", name, ", ".join(wanted) or "keine")
+        return {"model": name, "tasks": wanted}
 
     def defaults_for_location(self, location: str) -> dict[str, dict[str, str]]:
         """Gibt alle Defaults für einen Standort zurück."""

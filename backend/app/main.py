@@ -307,7 +307,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     rag = RAGService(settings, database, llm)
     task_config = TaskConfig(settings)
     task_dispatcher = TaskDispatcher(settings=settings, llm=llm, task_config=task_config)
-    task_router = TaskRouter(settings=settings, llm=llm)
+    task_router = TaskRouter(settings=settings, llm=llm, task_config=task_config)
     chat = ChatService(
         settings,
         database,

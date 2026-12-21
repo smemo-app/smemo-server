@@ -131,7 +131,7 @@ class TaskDispatcher:
         location = location or self.settings.task_location or ""
         entry = self.task_config.get(task, location=location)
         model = str(entry.get("model") or "")
-        provider = str(entry.get("provider") or "local")
+        provider = self._resolve_provider(str(entry.get("provider") or ""))
 
         result = DispatchResult(decision_task=task, router_model="")
         if not model:
@@ -151,8 +151,8 @@ class TaskDispatcher:
             prompt = self._build_prompt(task, text, target_language=target_language, question=question)
             answer = await self.llm.chat(
                 [
-                    {"role": "system", "content": TASK_PROMPTS.get(task, "")},
-                    {"role": "user", "content": prompt},
+                    ChatMessage(role="system", content=TASK_PROMPTS.get(task, "")),
+                    ChatMessage(role="user", content=prompt),
                 ],
                 provider=provider,
                 model=model,
@@ -243,6 +243,16 @@ class TaskDispatcher:
         return count
 
     # -- Helfer -------------------------------------------------------------
+    def _resolve_provider(self, provider: str) -> str:
+        """Provider-Name auflösen; unbekannt/leer -> lokaler bzw. Standard-Provider."""
+        name = (provider or "").strip()
+        names = self.llm.provider_names()
+        if name and name in names:
+            return name
+        if "local" in names:
+            return "local"
+        return self.llm.default_provider
+
     @staticmethod
     def _iso_now() -> str:
         from datetime import datetime, timezone

@@ -7,6 +7,7 @@
   const queueInfo = document.getElementById("dash-queue-info");
   const storageBox = document.getElementById("dash-storage");
   const modelsBox = document.getElementById("dash-models");
+  const taskLogBox = document.getElementById("dash-task-log");
   const eventsBox = document.getElementById("dash-events");
   const hardwareBox = document.getElementById("dash-hardware");
   const hardwareInfo = document.getElementById("dash-hardware-info");
@@ -146,6 +147,61 @@
       renderHardware(await S.api("/api/system/gpu"));
     } catch (error) {
       /* GPU-Werte sind optional – Fehler hier nicht störend anzeigen. */
+    }
+  }
+
+  function taskLabel(task) {
+    const key = "settings.task_models.short_" + task;
+    const label = S.t(key);
+    return label === key ? task : label;
+  }
+
+  function renderTaskLog(data) {
+    if (!taskLogBox) return;
+    const entries = (data && data.entries) || [];
+    taskLogBox.replaceChildren();
+    if (!entries.length) {
+      taskLogBox.appendChild(
+        S.el("p", { class: "muted", text: S.t("dashboard.task_log.empty") })
+      );
+      return;
+    }
+    const table = S.el("table");
+    table.appendChild(S.el("thead", {}, S.el("tr", {},
+      S.el("th", { text: S.t("logs.time") }),
+      S.el("th", { text: S.t("dashboard.task_log.task") }),
+      S.el("th", { text: S.t("dashboard.task_log.model") }),
+      S.el("th", { text: S.t("dashboard.task_log.location") }),
+      S.el("th", { text: S.t("dashboard.task_log.duration") }),
+      S.el("th", { text: S.t("dashboard.task_log.status") })
+    )));
+    const body = S.el("tbody");
+    entries.forEach(function (entry) {
+      const statusOk = entry.status === "ok";
+      body.appendChild(S.el("tr", {},
+        S.el("td", { class: "muted", text: (entry.started_at || "").replace("T", " ").slice(0, 19) }),
+        S.el("td", { text: taskLabel(entry.task) }),
+        S.el("td", {}, S.el("code", { text: entry.model || "–" })),
+        S.el("td", { class: "muted", text: entry.location || "–" }),
+        S.el("td", { class: "muted", text: S.formatDuration(entry.duration_ms || 0) }),
+        S.el("td", {}, S.el("span", {
+          class: statusOk ? "badge badge-ok" : "badge badge-error",
+          text: statusOk ? "ok" : (entry.status || "–"),
+        }))
+      ));
+    });
+    table.appendChild(body);
+    taskLogBox.appendChild(table);
+  }
+
+  async function loadTaskLog() {
+    if (!taskLogBox) return;
+    try {
+      renderTaskLog(await S.api("/api/llm/task-log?limit=50"));
+    } catch (error) {
+      taskLogBox.replaceChildren(
+        S.el("p", { class: "muted", text: S.t("dashboard.task_log.empty") })
+      );
     }
   }
 
@@ -417,6 +473,7 @@
       cards.replaceChildren(S.el("p", { class: "error-line", text: error.message }));
     }
     await loadQueue();
+    await loadTaskLog();
     timer = window.setTimeout(load, 10000);
   }
 

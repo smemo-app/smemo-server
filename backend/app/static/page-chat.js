@@ -671,10 +671,39 @@
     if (!isUser && Array.isArray(message.sources) && message.sources.length) {
       appendSources(bubble, body, message.sources);
     }
-    if (message.model && !isUser) {
-      bubble.append(S.el("span", { class: "chat-bubble-model muted", text: message.model }));
+    if (!isUser) {
+      const used = renderModelsUsed(message);
+      if (used) bubble.append(used);
     }
     return bubble;
+  }
+
+  function taskShortLabel(task) {
+    const key = "settings.task_models.short_" + task;
+    const label = S.t(key);
+    return label === key ? task : label;
+  }
+
+  // Zeigt immer, welches Modell die Antwort erzeugt hat – bei Spezialaufgaben
+  // zusätzlich je Aufgabe (Router, Übersetzen, Protokoll, REG …).
+  function renderModelsUsed(message) {
+    const used = Array.isArray(message.models_used) ? message.models_used : [];
+    const wrap = S.el("span", { class: "chat-models-used" });
+    if (used.length) {
+      wrap.append(S.el("span", { text: S.t("chat.models_used") + " " }));
+      used.forEach(function (item) {
+        const chip = S.el("span", { class: "chat-model-chip" });
+        chip.append(S.el("strong", { text: taskShortLabel(item.task) }));
+        chip.append(document.createTextNode(" " + (item.model || "")));
+        wrap.append(chip);
+      });
+      return wrap;
+    }
+    if (message.model) {
+      wrap.textContent = message.model;
+      return wrap;
+    }
+    return null;
   }
 
   function renderAttachment(attachment) {

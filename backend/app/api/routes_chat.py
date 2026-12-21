@@ -130,6 +130,31 @@ def _parse_records(value: object) -> list[dict[str, Any]]:
     return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
 
+def _parse_sources(value: object) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Spalte ``sources`` in (RAG-Quellen, verwendete Modelle) zerlegen.
+
+    Neuere Antworten speichern ein Objekt ``{"sources": [...], "models_used": [...]}``;
+    ältere nur eine Liste von Quellen. Beides wird unterstützt.
+    """
+    if isinstance(value, dict):
+        return (
+            [item for item in (value.get("sources") or []) if isinstance(item, dict)],
+            [item for item in (value.get("models_used") or []) if isinstance(item, dict)],
+        )
+    text = str(value or "").strip()
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            return (
+                [item for item in (data.get("sources") or []) if isinstance(item, dict)],
+                [item for item in (data.get("models_used") or []) if isinstance(item, dict)],
+            )
+    return _parse_records(value), []
+
+
 def _source_ids(request: Request, chat_id: str) -> set[str]:
     # Der Chat wurde bereits autorisiert. Quellen können seit der Antwort
     # gelöscht oder einem anderen Benutzer zugeordnet worden sein.
@@ -148,6 +173,7 @@ def _message_dict(
     attachments = _parse_records(row.get("attachments"))
     for item in attachments:
         item["url"] = f"/api/chats/{chat_id}/attachments/{item.get('id')}"
+    parsed_sources, models_used = _parse_sources(row.get("sources"))
     return {
         "id": str(row.get("id")),
         "role": str(row.get("role") or "user"),
@@ -159,9 +185,10 @@ def _message_dict(
         "error": str(row.get("error") or ""),
         "attachments": attachments,
         "sources": [
-            item for item in _parse_records(row.get("sources"))
+            item for item in parsed_sources
             if source_ids and str(item.get("session_id")) in source_ids
         ],
+        "models_used": models_used,
         "created_at": str(row.get("created_at") or ""),
     }
 
@@ -179,6 +206,7 @@ def _streaming_message(chat_id: str, job: ChatStream) -> dict[str, Any]:
         "error": "",
         "attachments": [],
         "sources": [],
+        "models_used": [],
         "created_at": "",
     }
 

@@ -27,15 +27,9 @@ def _task_config(ctx: AppContext) -> TaskConfig:
 
 
 def _dispatcher(ctx: AppContext) -> TaskDispatcher:
-    # TaskDispatcher ist nicht Teil des AppContexts; wir instanziieren ihn
-    # hier pro Request mit dem gleichen LLMRouter (zustandslos genug für Log).
-    from ..llm import LLMRouter
-
-    return TaskDispatcher(
-        settings=ctx.settings,
-        llm=ctx.llm,
-        task_config=_task_config(ctx),
-    )
+    # Denselben Dispatcher wie der Chat nutzen – nur so enthält der Task-Log
+    # die tatsächlich ausgeführten Aufrufe.
+    return ctx.task_dispatcher
 
 
 # --- Pydantic-Modelle -----------------------------------------------------
@@ -50,6 +44,14 @@ class TaskMapPatch(BaseModel):
     task: str = Field(pattern=r"^(router_eval|tagging|translate|protocol|reg|chat)$")
     provider: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=120)
+
+
+class ModelTasksPatch(BaseModel):
+    """Einem Modell Aufgaben zuweisen (ein Modell, mehrere Aufgaben)."""
+
+    model: str = Field(min_length=1, max_length=120)
+    provider: str = Field(default="local", max_length=40)
+    tasks: list[str] = Field(default_factory=list)
 
 
 class LocationSet(BaseModel):
@@ -74,7 +76,7 @@ async def get_tasks(
     tc = _task_config(ctx)
     location = request.query_params.get("location") or ctx.settings.task_location or ""
     return {
-        "task_model_map": tc._map,
+        "task_model_map": tc.map,
         "task_defaults": tc.all_defaults(),
         "task_location": ctx.settings.task_location,
         "effective_for_location": tc.all_for_location(location=location or None),
@@ -106,6 +108,40 @@ async def set_task(
         "entry": entry,
         "message": f"Aufgabe '{patch.task}' nutzt nun {entry['provider']}:{entry['model']}.",
     }
+
+
+@router.patch("/llm/tasks/model")
+async def set_model_tasks(
+    request: Request,
+    patch: ModelTasksPatch,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict[str, Any]:
+    """Weist einem Modell die angegebenen Aufgaben zu (mehrere möglich)."""
+    ctx = context(request)
+    tc = _task_config(ctx)
+    try:
+        result = tc.set_model_tasks(
+            patch.model, patch.tasks, provider=patch.provider, persist=True
+        )
+    except TaskModelError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"ok": True, **result}
+
+
+@router.get("/llm/tasks/by-model")
+async def tasks_by_model(
+    request: Request,
+    _admin: None = Depends(require_admin_in_multi_user),
+) -> dict[str, Any]:
+    """Aufgaben je Modell (für die Anzeige in der Modellliste)."""
+    ctx = context(request)
+    tc = _task_config(ctx)
+    result: dict[str, list[str]] = {}
+    for task, entry in tc.map.items():
+        model = str(entry.get("model") or "")
+        if model:
+            result.setdefault(model, []).append(task)
+    return {"by_model": result, "tasks": list(TASKS)}
 
 
 @router.post("/llm/tasks/location")
